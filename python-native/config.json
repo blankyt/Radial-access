@@ -183,6 +183,122 @@
           "description": "Launch PowerShell Window"
         }
       ]
+    },
+    {
+      "id": "github",
+      "slot": 8,
+      "label": "GitHub",
+      "icon": "🔗",
+      "color": "#a855f7",
+      "shortcutKey": "Q",
+      "type": "url",
+      "payload": "https://github.com",
+      "description": "Open GitHub Dashboard"
+    },
+    {
+      "id": "task_mgr_direct",
+      "slot": 9,
+      "label": "Task Mgr",
+      "icon": "📊",
+      "color": "#ef4444",
+      "shortcutKey": "W",
+      "type": "system",
+      "payload": "taskmgr",
+      "description": "Open Windows Task Manager"
+    },
+    {
+      "id": "powershell_direct",
+      "slot": 10,
+      "label": "PowerShell",
+      "icon": "💻",
+      "color": "#06b6d4",
+      "shortcutKey": "E",
+      "type": "command",
+      "payload": "start powershell.exe",
+      "description": "Launch PowerShell"
+    },
+    {
+      "id": "downloads_direct",
+      "slot": 11,
+      "label": "Downloads",
+      "icon": "📥",
+      "color": "#34d399",
+      "shortcutKey": "R",
+      "type": "folder_path",
+      "payload": "%USERPROFILE%\\Downloads",
+      "description": "Open Downloads Folder"
+    },
+    {
+      "id": "docs_direct",
+      "slot": 12,
+      "label": "Documents",
+      "icon": "📄",
+      "color": "#38bdf8",
+      "shortcutKey": "A",
+      "type": "folder_path",
+      "payload": "%USERPROFILE%\\Documents",
+      "description": "Open Documents Folder"
+    },
+    {
+      "id": "win_settings",
+      "slot": 13,
+      "label": "Win Settings",
+      "icon": "🛠️",
+      "color": "#3b82f6",
+      "shortcutKey": "S",
+      "type": "command",
+      "payload": "start ms-settings:",
+      "description": "Open Windows Settings"
+    },
+    {
+      "id": "lock_pc",
+      "slot": 14,
+      "label": "Lock PC",
+      "icon": "🔒",
+      "color": "#f97316",
+      "shortcutKey": "D",
+      "type": "system",
+      "payload": "lock",
+      "description": "Lock Windows Workstation"
+    },
+    {
+      "id": "radial_prefs",
+      "slot": 15,
+      "label": "Preferences",
+      "icon": "🎛️",
+      "color": "#94a3b8",
+      "shortcutKey": "F",
+      "type": "custom",
+      "payload": "open_settings",
+      "description": "Open Radial Access Settings"
     }
-  ]
+  ],
+  "context_profiles": {
+    "code.exe": {
+      "title": "VS Code Wheel",
+      "items": [
+        {"id": "dev_build", "label": "Run Build", "icon": "⚡", "color": "#0ea5e9", "shortcutKey": "1", "type": "command", "payload": "npm run build", "description": "Run project build"},
+        {"id": "dev_terminal", "label": "Terminal", "icon": "💻", "color": "#10b981", "shortcutKey": "2", "type": "command", "payload": "start wt.exe", "description": "Open Terminal"},
+        {"id": "dev_git", "label": "Git Status", "icon": "🌿", "color": "#f97316", "shortcutKey": "3", "type": "command", "payload": "git status", "description": "Git Status"},
+        {"id": "dev_dev", "label": "Dev Server", "icon": "🚀", "color": "#eab308", "shortcutKey": "4", "type": "command", "payload": "npm run dev", "description": "Start Dev Server"},
+        {"id": "dev_format", "label": "Format", "icon": "✨", "color": "#8b5cf6", "shortcutKey": "5", "type": "command", "payload": "npx prettier --write .", "description": "Format code"},
+        {"id": "dev_docker", "label": "Docker", "icon": "🐳", "color": "#38bdf8", "shortcutKey": "6", "type": "command", "payload": "docker ps", "description": "Docker Containers"},
+        {"id": "dev_github", "label": "GitHub", "icon": "🔗", "color": "#a855f7", "shortcutKey": "7", "type": "url", "payload": "https://github.com", "description": "Open GitHub"},
+        {"id": "dev_notes", "label": "Scratchpad", "icon": "📝", "color": "#64748b", "shortcutKey": "8", "type": "system", "payload": "notepad", "description": "Dev Scratchpad"}
+      ]
+    },
+    "figma.exe": {
+      "title": "Figma Wheel",
+      "items": [
+        {"id": "des_snip", "label": "Screen Snip", "icon": "✂️", "color": "#8b5cf6", "shortcutKey": "1", "type": "system", "payload": "screenshot", "description": "Screen Snipping Tool"},
+        {"id": "des_color", "label": "Calculator", "icon": "🔢", "color": "#fbbf24", "shortcutKey": "2", "type": "system", "payload": "calc", "description": "Quick Calculator"},
+        {"id": "des_docs", "label": "Notepad", "icon": "📋", "color": "#ec4899", "shortcutKey": "3", "type": "system", "payload": "notepad", "description": "Design Notes"},
+        {"id": "des_explorer", "label": "Assets", "icon": "📁", "color": "#10b981", "shortcutKey": "4", "type": "folder_path", "payload": "%USERPROFILE%\\Pictures", "description": "Open Pictures Folder"},
+        {"id": "des_downloads", "label": "Downloads", "icon": "📥", "color": "#34d399", "shortcutKey": "5", "type": "folder_path", "payload": "%USERPROFILE%\\Downloads", "description": "Open Downloads Folder"},
+        {"id": "des_browser", "label": "Browser", "icon": "🌐", "color": "#0284c7", "shortcutKey": "6", "type": "url", "payload": "https://figma.com", "description": "Open Figma in Browser"},
+        {"id": "des_taskmgr", "label": "Task Mgr", "icon": "📊", "color": "#ef4444", "shortcutKey": "7", "type": "system", "payload": "taskmgr", "description": "Open Task Manager"},
+        {"id": "des_settings", "label": "Settings", "icon": "⚙️", "color": "#94a3b8", "shortcutKey": "8", "type": "custom", "payload": "open_settings", "description": "User Settings"}
+      ]
+    }
+  }
 }

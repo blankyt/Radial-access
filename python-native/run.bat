@@ -34,7 +34,7 @@ if exist "venv\Scripts\python.exe" (
     pip install -r requirements.txt --quiet
     echo.
     echo [*] Starting Radial Access Native Overlay...
-    echo [*] Global Hotkey: Alt+Space (or click the tray icon in taskbar)
+    echo [*] Global Hotkey: Alt+G (or click the tray icon in taskbar)
     echo.
     python main.py %*
     goto end
@@ -45,7 +45,7 @@ echo [*] Checking requirements on system python...
 pip install -r requirements.txt --quiet
 echo.
 echo [*] Starting Radial Access Native Overlay...
-echo [*] Global Hotkey: Alt+Space (or click the tray icon in taskbar)
+echo [*] Global Hotkey: Alt+G (or click the tray icon in taskbar)
 echo.
 python main.py %*
 

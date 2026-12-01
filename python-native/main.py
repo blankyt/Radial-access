@@ -383,7 +383,8 @@ def trim_process_memory():
     gc.collect()
     try:
         if sys.platform == "win32":
-            ctypes.windll.kernel32.SetProcessWorkingSetSize(-1, -1)
+            handle = ctypes.windll.kernel32.GetCurrentProcess()
+            ctypes.windll.kernel32.SetProcessWorkingSetSize(handle, ctypes.c_size_t(-1), ctypes.c_size_t(-1))
     except Exception:
         pass
 
@@ -642,11 +643,15 @@ class RadialMenuWidget(QWidget):
         else:
             self.root_items = config.get("items", [])
 
+        # Submenu navigation stack: list of (parent_title, items_list)
+        self.menu_stack: List[Tuple[str, List[Dict[str, Any]]]] = []
+
         # Dimensions (clamp slot_count 4..16; ensure 510px canvas for dual-ring so outer ring never clips)
         self.slot_count = max(4, min(16, int(self.settings.get("slot_count", len(self.root_items) or 8))))
         if not self.is_safe_mode:
             self.root_items = self.root_items[:self.slot_count]
-        self.current_items = list(self.root_items)
+        self.current_items: List[Dict[str, Any]] = list(self.root_items)
+        self.current_title: str = "Safe Mode" if self.is_safe_mode else self.settings.get("app_name", "Radial Access")
 
         self.outer_radius = self.settings.get("outer_radius", 170)
         self.inner_radius = self.settings.get("inner_radius", 62)
@@ -726,7 +731,11 @@ class RadialMenuWidget(QWidget):
         self.update()
 
     def show_at_cursor(self):
-        """Centers radial wheel directly on cursor coordinates and starts animation loop."""
+        """Centers radial wheel directly on cursor coordinates (or toggles closed if already open)."""
+        if self.isVisible():
+            self.hide_menu()
+            return
+
         # Context-Aware Profile Auto-Switching based on active foreground application
         if not self.is_safe_mode and self.settings.get("context_switching_enabled", True):
             proc_name = get_foreground_process_name()
@@ -1199,9 +1208,11 @@ class RadialMenuWidget(QWidget):
                     painter.drawText(QRectF(hx - 16, hy - 7, 32, 14), Qt.AlignmentFlag.AlignCenter, dir_names[i])
 
         # 3. Ripple Ring Animation
+        hub_r = 42.0 if is_dual else self.inner_radius
+        wheel_outer_r = 210.0 if is_dual else self.outer_radius
 
         if self.ripple_active and not self.is_safe_mode:
-            progress = (self.ripple_radius - self.inner_radius) / max(1.0, (self.outer_radius - self.inner_radius))
+            progress = (self.ripple_radius - hub_r) / max(1.0, (wheel_outer_r - hub_r))
             alpha = max(0, int((1.0 - progress) * 140))
             ripple_pen = QPen(QColor(theme.get("accent_color", "#0284c7")), 2.0)
             ripple_color = QColor(theme.get("accent_color", "#0284c7"))
@@ -1217,7 +1228,7 @@ class RadialMenuWidget(QWidget):
         painter.setBrush(QBrush(hub_bg))
         hub_pen = QPen(QColor(theme.get("accent_color", "#0284c7")), 1.5)
         painter.setPen(hub_pen)
-        painter.drawEllipse(self.center_pt, self.inner_radius, self.inner_radius)
+        painter.drawEllipse(self.center_pt, hub_r, hub_r)
 
         if self.menu_stack:
             painter.setFont(QFont("Segoe UI", 13, QFont.Weight.Bold))
@@ -1236,7 +1247,7 @@ class RadialMenuWidget(QWidget):
 
         # 5. Safe Mode Badge Banner
         if self.is_safe_mode:
-            banner_rect = QRectF(cx - 65, cy - self.outer_radius - 22, 130, 20)
+            banner_rect = QRectF(cx - 65, max(4.0, cy - wheel_outer_r - 24), 130, 20)
             painter.setBrush(QBrush(QColor(245, 158, 11, 240)))
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawRoundedRect(banner_rect, 4.0, 4.0)
@@ -1253,10 +1264,10 @@ class RadialMenuWidget(QWidget):
                 desc = item.get("description", item.get("label", ""))
                 if desc:
                     fm = QFontMetrics(QFont("Segoe UI", 9))
-                    txt_w = fm.horizontalAdvance(desc) + 24
+                    txt_w = min(self.dialog_size - 16.0, fm.horizontalAdvance(desc) + 24)
                     txt_h = 28
-                    tip_x = cx - (txt_w / 2.0)
-                    tip_y = cy + self.outer_radius + 18
+                    tip_x = max(8.0, min(cx - (txt_w / 2.0), self.dialog_size - txt_w - 8.0))
+                    tip_y = min(cy + wheel_outer_r + 12, self.dialog_size - txt_h - 6.0)
 
                     tip_rect = QRectF(tip_x, tip_y, txt_w, txt_h)
                     painter.setBrush(QBrush(QColor(15, 23, 42, 245)))
@@ -1693,7 +1704,10 @@ class SettingsDialog(QDialog):
         items = self.config.get("items", [])
         self.slots_table.setRowCount(len(items))
         for row, item in enumerate(items):
-            self.slots_table.setItem(row, 0, QTableWidgetItem(str(item.get("icon", "✦"))))
+            icon_item = QTableWidgetItem(str(item.get("icon", "✦")))
+            # Preserve full original item metadata (children, color, description, id) across edits
+            icon_item.setData(Qt.ItemDataRole.UserRole, json.loads(json.dumps(item)))
+            self.slots_table.setItem(row, 0, icon_item)
             self.slots_table.setItem(row, 1, QTableWidgetItem(str(item.get("label", f"Slot {row+1}"))))
             self.slots_table.setItem(row, 2, QTableWidgetItem(str(item.get("shortcutKey", str(row + 1) if row < 9 else chr(65 + row - 9)))))
             self.slots_table.setItem(row, 3, QTableWidgetItem(str(item.get("type", "command"))))
@@ -1904,9 +1918,9 @@ class SettingsDialog(QDialog):
         """Saves values into self.config and notifies main controller."""
         s = self.config.setdefault("settings", {})
         s["app_name"] = self.edit_app_name.text().strip() or "Radial Access"
-        s["hotkey"] = self.edit_hotkey.text().strip() or "<alt>+g"
+        s["hotkey"] = normalize_pynput_hotkey(self.edit_hotkey.text().strip() or "<alt>+g")
         s["mouse_trigger"] = self.combo_mouse_trigger.currentData() or "none"
-        s["slot_count"] = self.spin_slot_count.value()
+        s["slot_count"] = max(4, min(16, int(self.spin_slot_count.value())))
         s["close_on_action"] = self.chk_close_on_action.isChecked()
         s["sound_enabled"] = self.chk_sound.isChecked()
 
@@ -1930,22 +1944,28 @@ class SettingsDialog(QDialog):
         fps_choice = self.combo_fps.currentIndex()
         s["fps_limit"] = 60 if fps_choice == 0 else (30 if fps_choice == 1 else 15)
 
-        # Collect and update items from the interactive table
+        # Collect and update items while preserving nested children, colors, ids, and descriptions
         new_items = []
         for r in range(self.slots_table.rowCount()):
-            icon = self.slots_table.item(r, 0).text().strip() if self.slots_table.item(r, 0) else "✦"
+            cell0 = self.slots_table.item(r, 0)
+            base_item = cell0.data(Qt.ItemDataRole.UserRole) if cell0 else None
+            entry = json.loads(json.dumps(base_item)) if isinstance(base_item, dict) else {}
+
+            icon = cell0.text().strip() if cell0 else "✦"
             label = self.slots_table.item(r, 1).text().strip() if self.slots_table.item(r, 1) else f"Slot {r+1}"
             shortcut = self.slots_table.item(r, 2).text().strip() if self.slots_table.item(r, 2) else ""
             itype = self.slots_table.item(r, 3).text().strip() if self.slots_table.item(r, 3) else "command"
             payload = self.slots_table.item(r, 4).text().strip() if self.slots_table.item(r, 4) else ""
-            new_items.append({
-                "slot": r,
-                "icon": icon,
-                "label": label,
-                "shortcutKey": shortcut,
-                "type": itype,
-                "payload": payload
-            })
+
+            entry.setdefault("id", f"slot_{r}")
+            entry.setdefault("color", "#38bdf8")
+            entry["slot"] = r
+            entry["icon"] = icon
+            entry["label"] = label
+            entry["shortcutKey"] = shortcut
+            entry["type"] = itype
+            entry["payload"] = payload
+            new_items.append(entry)
         if new_items:
             self.config["items"] = new_items
 
@@ -1961,8 +1981,34 @@ class SettingsDialog(QDialog):
 # HOTKEY LISTENER THREAD (PYNPUT WITH CLEAN SHUTDOWN)
 # ============================================================================
 
+def normalize_pynput_hotkey(hotkey_str: str, fallback: str = "<alt>+g") -> str:
+    """Normalizes 'Alt+G' or 'Ctrl+Shift+Space' into valid pynput '<alt>+g' format."""
+    raw = (hotkey_str or "").strip().lower()
+    if not raw:
+        return fallback
+    special_keys = {
+        "alt", "ctrl", "control", "shift", "cmd", "win", "super",
+        "space", "tab", "enter", "return", "esc", "escape", "backspace",
+        "up", "down", "left", "right",
+        "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12"
+    }
+    alias_map = {"control": "ctrl", "return": "enter", "escape": "esc", "win": "cmd", "super": "cmd"}
+    tokens = []
+    for part in raw.split("+"):
+        t = part.strip()
+        if not t:
+            continue
+        bare = t.strip("<>")
+        bare = alias_map.get(bare, bare)
+        if bare in special_keys:
+            tokens.append(f"<{bare}>")
+        else:
+            tokens.append(bare)
+    return "+".join(tokens) if tokens else fallback
+
+
 class HotkeyListenerThread:
-    """Listens for global summon hotkey, middle mouse clicks, and settings hotkey."""
+    """Listens for global summon hotkey, optional mouse trigger, and settings hotkey."""
     def __init__(self, hotkey_str: str, settings_hotkey_str: str, mouse_trigger: str, bridge: SignalBridge):
         self.hotkey_str = hotkey_str
         self.settings_hotkey_str = settings_hotkey_str
@@ -1982,8 +2028,8 @@ class HotkeyListenerThread:
         # Keyboard listener
         if keyboard:
             try:
-                combo_radial = self.hotkey_str.lower().strip() or "<alt>+g"
-                combo_settings = self.settings_hotkey_str.lower().strip() or "<ctrl>+<alt>+s"
+                combo_radial = normalize_pynput_hotkey(self.hotkey_str, "<alt>+g")
+                combo_settings = normalize_pynput_hotkey(self.settings_hotkey_str, "<ctrl>+<alt>+s")
 
                 mapping = {
                     combo_radial: on_radial_trigger,
@@ -2063,25 +2109,8 @@ def main():
     radial_window = RadialMenuWidget(config, is_safe_mode=is_safe, bridge=bridge)
     bridge.trigger_radial.connect(radial_window.show_at_cursor)
 
-    # Settings Dialog Controller
+    # Settings Dialog Controller (always reads & updates current radial_window.config)
     settings_dialog_ref: List[Optional[SettingsDialog]] = [None]
-
-    def open_settings_window():
-        if settings_dialog_ref[0] is not None and settings_dialog_ref[0].isVisible():
-            settings_dialog_ref[0].raise_()
-            settings_dialog_ref[0].activateWindow()
-            return
-
-        def on_settings_saved(new_cfg: Dict[str, Any]):
-            radial_window.reload_config(new_cfg, is_safe_mode=False)
-            print("[Radial Access] Configuration updated via Settings dialog.")
-
-        dlg = SettingsDialog(config, is_safe_mode=is_safe, on_save_callback=on_settings_saved)
-        settings_dialog_ref[0] = dlg
-        dlg.exec()
-        settings_dialog_ref[0] = None
-
-    bridge.open_settings.connect(open_settings_window)
 
     # Hotkey Thread Worker (mutable container for hot-reloading on Settings save)
     settings_sec = config.get("settings", {})
@@ -2119,25 +2148,6 @@ def main():
     action_summon = tray_menu.addAction(f"Summon Radial Wheel ({hotkey_str})")
     action_summon.triggered.connect(radial_window.show_at_cursor)
 
-    action_settings = tray_menu.addAction("⚙️ Settings & Preferences (Ctrl+,)")
-    action_settings.triggered.connect(open_settings_window)
-
-    tray_menu.addSeparator()
-
-    if is_safe:
-        def on_exit_safe_mode():
-            CrashGuard.remove_running_flag()
-            cfg_clean, _ = load_config(force_safe_mode=False)
-            cfg_clean["settings"]["safe_mode"] = False
-            save_config(cfg_clean)
-            radial_window.reload_config(cfg_clean, is_safe_mode=False)
-            hk = cfg_clean.get("settings", {}).get("hotkey", hotkey_str)
-            tray_icon.setToolTip(f"Radial Access ({hk})")
-            QMessageBox.information(None, "Safe Mode", "Restored normal configuration mode.")
-
-        action_exit_safe = tray_menu.addAction("🛡️ Exit Safe Mode (Restore Normal)")
-        action_exit_safe.triggered.connect(on_exit_safe_mode)
-
     def restart_listeners_from_config(updated_cfg: Dict[str, Any]):
         """Stops existing pynput hooks and restarts with updated hotkeys/triggers immediately."""
         nonlocal hotkey_str, settings_hotkey_str, mouse_trigger_str
@@ -2157,7 +2167,6 @@ def main():
         action_summon.setText(f"Summon Radial Wheel ({hotkey_str})")
         tray_icon.setToolTip(f"Radial Access ({hotkey_str})")
 
-    # Wire live listener reload into SettingsDialog save handler
     def open_settings_window_live():
         if settings_dialog_ref[0] is not None and settings_dialog_ref[0].isVisible():
             settings_dialog_ref[0].raise_()
@@ -2165,29 +2174,47 @@ def main():
             return
 
         def on_settings_saved(new_cfg: Dict[str, Any]):
+            nonlocal config, is_safe
+            config = new_cfg
+            is_safe = False
             radial_window.reload_config(new_cfg, is_safe_mode=False)
             restart_listeners_from_config(new_cfg)
             print("[Radial Access] Configuration & global listeners hot-reloaded.")
 
-        dlg = SettingsDialog(config, is_safe_mode=is_safe, on_save_callback=on_settings_saved)
+        dlg = SettingsDialog(radial_window.config, is_safe_mode=is_safe, on_save_callback=on_settings_saved)
         settings_dialog_ref[0] = dlg
         dlg.exec()
         settings_dialog_ref[0] = None
 
-    try:
-        bridge.open_settings.disconnect()
-    except Exception:
-        pass
     bridge.open_settings.connect(open_settings_window_live)
-    try:
-        action_settings.triggered.disconnect()
-    except Exception:
-        pass
+
+    action_settings = tray_menu.addAction("⚙️ Settings & Preferences (Ctrl+,)")
     action_settings.triggered.connect(open_settings_window_live)
+
+    tray_menu.addSeparator()
+
+    if is_safe:
+        def on_exit_safe_mode():
+            nonlocal config, is_safe
+            CrashGuard.remove_running_flag()
+            cfg_clean, _ = load_config(force_safe_mode=False)
+            cfg_clean["settings"]["safe_mode"] = False
+            save_config(cfg_clean)
+            config = cfg_clean
+            is_safe = False
+            radial_window.reload_config(cfg_clean, is_safe_mode=False)
+            restart_listeners_from_config(cfg_clean)
+            QMessageBox.information(None, "Safe Mode", "Restored normal configuration mode.")
+
+        action_exit_safe = tray_menu.addAction("🛡️ Exit Safe Mode (Restore Normal)")
+        action_exit_safe.triggered.connect(on_exit_safe_mode)
 
     action_reload = tray_menu.addAction("Reload config.json")
     def on_reload_config():
+        nonlocal config, is_safe
         fresh_cfg, safe_flag = load_config(force_safe_mode=False)
+        config = fresh_cfg
+        is_safe = safe_flag
         radial_window.reload_config(fresh_cfg, is_safe_mode=safe_flag)
         restart_listeners_from_config(fresh_cfg)
         print("[Radial Access] Reloaded configuration & hotkeys from disk.")
