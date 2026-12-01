@@ -1,23 +1,17 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
 import { RadialItem, RadialSettings } from '../../types/radial';
 import {
   DEAD_ZONE,
-  INNER_MIN,
-  INNER_MAX,
   OUTER_MAX,
   hitTest,
   ringRadius,
-  sectorIndex,
-  getPointerPolar,
-  getSectorIndexForAngle,
   polarToCartesian,
 } from '../../utils/radialMath';
 import { soundManager } from '../../utils/audio';
 import { THEME_CONFIG } from '../../utils/themeConfig';
 import { RadialSector } from './RadialSector';
 import { DynamicIcon } from '../common/DynamicIcon';
-import { X, ArrowLeft, ChevronRight, MousePointerClick, Folder, FileText, Settings } from 'lucide-react';
+import { X, ArrowLeft, ChevronRight, MousePointerClick, Settings } from 'lucide-react';
 
 interface RadialMenuOverlayProps {
   isOpen: boolean;
@@ -58,12 +52,15 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
     { title: settings.customRadialName || 'Radial Access', icon: 'Compass', items },
   ]);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
-  const [pointerCoord, setPointerCoord] = useState<{ x: number; y: number } | null>(null);
   const [secondaryTooltip, setSecondaryTooltip] = useState<SecondaryTooltipData | null>(null);
+  const [rippleKey, setRippleKey] = useState<number>(0);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const pointerLineRef = useRef<SVGLineElement>(null);
   const prevHoveredIndexRef = useRef<number | null>(null);
   const hoverTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const submenuCooldownUntilRef = useRef<number>(0);
+  const ignoreNextClickRef = useRef<boolean>(false);
 
   // Sync root items when props change
   useEffect(() => {
@@ -114,7 +111,6 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
     activeItems.length > 12;
 
   // Concentric radial thresholds (in px)
-  const deadZoneRadius = settings.centerDeadzone || DEAD_ZONE; // 28 px
   const innerRingMinR = 46;
   const innerRingMaxR = 126; // boundary at INNER_MAX = 130
   const outerRingMinR = 132;
@@ -129,18 +125,24 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
 
   const dynamicRadius = isDualRing ? outerRingMaxR : singleOuterRadius;
   const dynamicInnerRadius = isDualRing ? innerRingMinR : singleInnerRadius;
+  const svgSize = (dynamicRadius + 28) * 2;
+  const svgCenter = svgSize / 2;
 
   // Reset state on open / sub-menu change
   useEffect(() => {
     if (isOpen) {
       setHoveredIndex(null);
       setSecondaryTooltip(null);
-      setPointerCoord({ x: clampedX, y: clampedY });
+      setRippleKey((k) => k + 1);
+      if (pointerLineRef.current) {
+        pointerLineRef.current.setAttribute('x2', String(svgCenter));
+        pointerLineRef.current.setAttribute('y2', String(svgCenter));
+      }
       if (hoverTimerRef.current) {
         clearTimeout(hoverTimerRef.current);
       }
     }
-  }, [isOpen, clampedX, clampedY, menuStack.length]);
+  }, [isOpen, clampedX, clampedY, menuStack.length, svgCenter]);
 
   // Audio tick on sector hover change
   useEffect(() => {
@@ -200,9 +202,17 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
     };
   }, [hoveredIndex, activeItems, clampedX, clampedY, dynamicRadius, isDualRing, innerRingMaxR, outerRingMaxR]);
 
-  // Handle item activation — ONLY ON CLICK!
+  // Handle item activation (guarded against pointerup+click double-fire into subfolders)
   const handleItemClick = useCallback(
-    (item: RadialItem) => {
+    (item: RadialItem, fromSectorClick: boolean = false) => {
+      if (Date.now() < submenuCooldownUntilRef.current) {
+        return;
+      }
+      if (fromSectorClick && ignoreNextClickRef.current) {
+        ignoreNextClickRef.current = false;
+        return;
+      }
+
       // Clear tooltip on click
       setSecondaryTooltip(null);
       if (hoverTimerRef.current) {
@@ -218,8 +228,10 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
         return;
       }
 
-      // If item is a folder or sub-menu with children, drill down to its suboptions on click!
+      // If item is a folder or sub-menu with children, drill down to its suboptions
       if ((item.type === 'folder' || item.type === 'sub_menu') && item.children && item.children.length > 0) {
+        submenuCooldownUntilRef.current = Date.now() + 260;
+        ignoreNextClickRef.current = true;
         soundManager.playActionChime(true);
         setMenuStack((prev) => [
           ...prev,
@@ -233,6 +245,8 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
         setHoveredIndex(null);
       } else if (item.type === 'folder' && (!item.children || item.children.length === 0)) {
         // Empty folder
+        submenuCooldownUntilRef.current = Date.now() + 260;
+        ignoreNextClickRef.current = true;
         soundManager.playActionChime(true);
         setMenuStack((prev) => [
           ...prev,
@@ -280,17 +294,21 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
     }
   }, [isSubMenu, onClose]);
 
-  // Track mouse coordinates for angle and distance relative to center
+  // Track mouse coordinates via direct SVG line DOM mutation (zero React re-render per pixel)
   const handleMouseMove = useCallback(
     (e: React.MouseEvent) => {
       const dx = e.clientX - clampedX;
       const dy = e.clientY - clampedY;
-      setPointerCoord({ x: e.clientX, y: e.clientY });
 
-      // Hit-testing using radial distance thresholds:
-      // dist < DEAD_ZONE: hub area
-      // Single-ring: 4..12 slots with dynamically scaled radius
-      // Dual-ring: 13..16 slots (inner ring < 130px, outer ring >= 130px) with radial hysteresis & fallback
+      if (pointerLineRef.current) {
+        const dist = Math.hypot(dx, dy);
+        const maxLen = dynamicRadius * 0.92;
+        const scale = dist > maxLen && dist > 0 ? maxLen / dist : 0.72;
+        pointerLineRef.current.setAttribute('x2', String(svgCenter + dx * scale));
+        pointerLineRef.current.setAttribute('y2', String(svgCenter + dy * scale));
+      }
+
+      // Hit-testing using radial distance thresholds with hysteresis
       const newHover = hitTest(
         dx,
         dy,
@@ -299,19 +317,39 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
         isDualRing ? 'dual' : 'single',
         settings.holdToFlickMode ?? true
       );
-      setHoveredIndex(newHover);
+      if (newHover !== hoveredIndex) {
+        setHoveredIndex(newHover);
+      }
     },
-    [clampedX, clampedY, activeItems.length, hoveredIndex, isDualRing, settings.holdToFlickMode]
+    [clampedX, clampedY, dynamicRadius, svgCenter, activeItems.length, hoveredIndex, isDualRing, settings.holdToFlickMode]
   );
 
-  // Hold-to-flick marking menu: releasing mouse button outside deadzone fires hovered item!
+  const handleSectorSelect = useCallback(
+    (item: RadialItem) => {
+      handleItemClick(item, true);
+    },
+    [handleItemClick]
+  );
+
+  const handleSectorHover = useCallback((idx: number) => {
+    setHoveredIndex((prev) => (prev === idx ? prev : idx));
+  }, []);
+
+  // Hold-to-flick marking menu: releasing mouse button outside deadzone fires hovered item once
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement> | React.MouseEvent<HTMLDivElement>) => {
+      if (Date.now() < submenuCooldownUntilRef.current) {
+        return;
+      }
       if (settings.holdToFlickMode && hoveredIndex !== null && activeItems[hoveredIndex]) {
         e.preventDefault();
         e.stopPropagation();
+        ignoreNextClickRef.current = true;
+        setTimeout(() => {
+          ignoreNextClickRef.current = false;
+        }, 60);
         const selected = activeItems[hoveredIndex];
-        handleItemClick(selected);
+        handleItemClick(selected, false);
       }
     },
     [settings.holdToFlickMode, hoveredIndex, activeItems, handleItemClick]
@@ -445,54 +483,75 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
   if (!isOpen) return null;
 
   const currentHoveredItem = hoveredIndex !== null ? activeItems[hoveredIndex] : null;
-  const svgSize = (dynamicRadius + 28) * 2;
-  const svgCenter = svgSize / 2;
+  const reducedMotion = Boolean(settings.reducedMotion);
 
   return (
-    <AnimatePresence>
+    <div
+      ref={containerRef}
+      className={`fixed inset-0 z-50 overflow-hidden select-none ${reducedMotion ? 'radial-reduced-motion' : ''}`}
+      role="menu"
+      aria-label={currentLevel.title || 'Radial Menu'}
+      onMouseMove={handleMouseMove}
+      onPointerDown={() => {
+        ignoreNextClickRef.current = false;
+      }}
+      onPointerUp={handlePointerUp}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+    >
+      {/* Hardware-accelerated backdrop overlay */}
       <div
-        ref={containerRef}
-        className="fixed inset-0 z-50 overflow-hidden select-none"
-        role="menu"
-        aria-label={currentLevel.title || 'Radial Menu'}
-        onMouseMove={handleMouseMove}
-        onPointerUp={handlePointerUp}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
+        className="absolute inset-0 bg-black/45 radial-backdrop-enter"
+        onClick={onClose}
+      />
+
+      {/* Floating Radial Wheel centered EXACTLY at cursor position (GPU-composited transform + opacity) */}
+      <div
+        className="absolute pointer-events-auto radial-wheel-enter"
+        style={{
+          left: `${clampedX}px`,
+          top: `${clampedY}px`,
+          transform: 'translate3d(-50%, -50%, 0)',
+          width: `${svgSize}px`,
+          height: `${svgSize}px`,
         }}
       >
-        {/* Backdrop overlay */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: settings.reducedMotion ? 0 : 0.12 }}
-          className="absolute inset-0 bg-black/45 backdrop-blur-[2px]"
-          onClick={onClose}
+        {/* Static GPU-backed ambient wheel shadow layer (avoids expensive SVG filter re-rasterization) */}
+        <div
+          className="absolute left-1/2 top-1/2 rounded-full pointer-events-none"
+          style={{
+            width: `${dynamicRadius * 2}px`,
+            height: `${dynamicRadius * 2}px`,
+            transform: 'translate3d(-50%, -50%, 0)',
+            boxShadow: '0 24px 70px rgba(0, 0, 0, 0.78)',
+          }}
         />
 
-        {/* Floating Radial Wheel centered EXACTLY at cursor position */}
-        <motion.div
-          initial={settings.reducedMotion ? { opacity: 1 } : { scale: 0.6, opacity: 0 }}
-          animate={settings.reducedMotion ? { opacity: 1 } : { scale: 1, opacity: 1 }}
-          exit={settings.reducedMotion ? { opacity: 0 } : { scale: 0.65, opacity: 0 }}
-          transition={settings.reducedMotion ? { duration: 0 } : { type: 'spring', damping: 26, stiffness: 380 }}
-          className="absolute pointer-events-auto"
-          style={{
-            left: `${clampedX}px`,
-            top: `${clampedY}px`,
-            transform: 'translate(-50%, -50%)',
-            width: `${svgSize}px`,
-            height: `${svgSize}px`,
-          }}
+        {/* Reduced-frame 3-step ripple burst on open / subfolder drilldown */}
+        {!reducedMotion && rippleKey > 0 && (
+          <div
+            key={rippleKey}
+            className="absolute left-1/2 top-1/2 rounded-full border border-white/45 radial-ripple-burst"
+            style={{
+              width: `${dynamicRadius * 2}px`,
+              height: `${dynamicRadius * 2}px`,
+            }}
+          />
+        )}
+
+        {/* Submenu GPU transition layer */}
+        <div
+          key={`level-${menuStack.length}`}
+          className="w-full h-full radial-submenu-enter"
         >
           {/* SVG Canvas for Wheel Slices */}
           <svg
             width={svgSize}
             height={svgSize}
             viewBox={`0 0 ${svgSize} ${svgSize}`}
-            className="overflow-visible filter drop-shadow-2xl"
+            className="overflow-visible"
           >
             {/* Subtle background radar circles */}
             <circle
@@ -513,26 +572,20 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
               strokeDasharray="3 3"
             />
 
-            {/* Direction pointer laser line (clamped inside outer wheel rim) */}
-            {settings.showDirectionLine && pointerCoord && (() => {
-              const dx = pointerCoord.x - clampedX;
-              const dy = pointerCoord.y - clampedY;
-              const dist = Math.hypot(dx, dy);
-              const maxLen = dynamicRadius * 0.92;
-              const scale = dist > maxLen && dist > 0 ? maxLen / dist : 0.72;
-              return (
-                <line
-                  x1={svgCenter}
-                  y1={svgCenter}
-                  x2={svgCenter + dx * scale}
-                  y2={svgCenter + dy * scale}
-                  stroke={currentHoveredItem?.color || theme.accent}
-                  strokeWidth="2"
-                  strokeDasharray="2 3"
-                  className="opacity-75 pointer-events-none"
-                />
-              );
-            })()}
+            {/* Direction pointer vector line updated directly via ref */}
+            {settings.showDirectionLine && (
+              <line
+                ref={pointerLineRef}
+                x1={svgCenter}
+                y1={svgCenter}
+                x2={svgCenter}
+                y2={svgCenter}
+                stroke={currentHoveredItem?.color || theme.accent}
+                strokeWidth="2"
+                strokeDasharray="2 3"
+                className="opacity-75 pointer-events-none"
+              />
+            )}
 
             {/* Radial Sectors */}
             {isDualRing ? (
@@ -565,11 +618,11 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                     themeSectorHover={theme.sectorHover}
                     themeSectorActive={theme.sectorActive}
                     showDirectionHints={settings.showDirectionHints ?? true}
-                    reducedMotion={settings.reducedMotion ?? false}
+                    reducedMotion={reducedMotion}
                     isDualRing={true}
                     ring={0}
-                    onSelect={() => handleItemClick(item)}
-                    onHover={() => setHoveredIndex(index)}
+                    onSelect={handleSectorSelect}
+                    onHover={handleSectorHover}
                   />
                 ))}
 
@@ -592,11 +645,11 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                       themeSectorHover={theme.sectorHover}
                       themeSectorActive={theme.sectorActive}
                       showDirectionHints={settings.showDirectionHints ?? true}
-                      reducedMotion={settings.reducedMotion ?? false}
+                      reducedMotion={reducedMotion}
                       isDualRing={true}
                       ring={1}
-                      onSelect={() => handleItemClick(item)}
-                      onHover={() => setHoveredIndex(slotIdx)}
+                      onSelect={handleSectorSelect}
+                      onHover={handleSectorHover}
                     />
                   );
                 })}
@@ -618,242 +671,222 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                   themeSectorHover={theme.sectorHover}
                   themeSectorActive={theme.sectorActive}
                   showDirectionHints={settings.showDirectionHints ?? true}
-                  reducedMotion={settings.reducedMotion ?? false}
+                  reducedMotion={reducedMotion}
                   isDualRing={false}
-                  onSelect={() => handleItemClick(item)}
-                  onHover={() => setHoveredIndex(index)}
+                  onSelect={handleSectorSelect}
+                  onHover={handleSectorHover}
                 />
               ))
             )}
           </svg>
+        </div>
 
-
-          {/* Center Hub Button */}
-          <div
-            className="absolute rounded-full flex flex-col items-center justify-center cursor-pointer transition-all duration-150 border z-10 shadow-lg text-center"
-            style={{
-              width: `${isDualRing ? 84 : dynamicInnerRadius * 1.85}px`,
-              height: `${isDualRing ? 84 : dynamicInnerRadius * 1.85}px`,
-              left: '50%',
-              top: '50%',
-              transform: 'translate(-50%, -50%)',
-              backgroundColor: theme.hubBg,
-              borderColor: currentHoveredItem?.color || (isSubMenu ? '#38bdf8' : 'rgba(255, 255, 255, 0.18)'),
-              boxShadow: currentHoveredItem
-                ? `0 0 16px ${currentHoveredItem.color}55`
-                : isSubMenu
-                ? '0 0 16px rgba(56, 189, 248, 0.3)'
-                : '0 4px 20px rgba(0,0,0,0.5)',
-            }}
-            onClick={handleBack}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onClose();
-              onOpenSettings?.();
-            }}
-            title={isSubMenu ? 'Click to go back to parent menu' : 'Click to close · Right-click for Settings'}
-          >
-            {currentHoveredItem ? (
-              <div className="flex flex-col items-center justify-center text-center px-1.5 select-none animate-in fade-in zoom-in duration-100">
-                <DynamicIcon
-                  name={currentHoveredItem.icon || (currentHoveredItem.type === 'folder' ? 'Folder' : 'Circle')}
-                  className="w-4 h-4 mb-0.5"
-                  color={currentHoveredItem.color || theme.accent}
+        {/* Center Hub Button */}
+        <div
+          className="absolute rounded-full flex flex-col items-center justify-center cursor-pointer transition-transform duration-75 ease-out border backdrop-blur-2xl z-10 shadow-2xl text-center radial-gpu-layer"
+          style={{
+            width: `${isDualRing ? 84 : dynamicInnerRadius * 1.85}px`,
+            height: `${isDualRing ? 84 : dynamicInnerRadius * 1.85}px`,
+            left: '50%',
+            top: '50%',
+            transform: 'translate3d(-50%, -50%, 0)',
+            backgroundColor: theme.hubBg,
+            borderColor: currentHoveredItem?.color || (isSubMenu ? 'rgba(255,255,255,0.55)' : 'rgba(255, 255, 255, 0.25)'),
+            boxShadow: '0 12px 40px rgba(0,0,0,0.75)',
+          }}
+          onClick={handleBack}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onClose();
+            onOpenSettings?.();
+          }}
+          title={isSubMenu ? 'Click to go back to parent menu' : 'Click to close · Right-click for Settings'}
+        >
+          {currentHoveredItem ? (
+            <div className="flex flex-col items-center justify-center text-center px-1.5 select-none">
+              <DynamicIcon
+                name={currentHoveredItem.icon || (currentHoveredItem.type === 'folder' ? 'Folder' : 'Circle')}
+                className="w-4 h-4 mb-0.5"
+                color={currentHoveredItem.color || theme.accent}
+              />
+              <span className="text-[10px] font-semibold text-white tracking-tight line-clamp-1 max-w-[80px]">
+                {currentHoveredItem.label}
+              </span>
+              <span className="text-[8px] text-zinc-400 font-mono mt-0.5 flex items-center gap-0.5">
+                <MousePointerClick className="w-2.5 h-2.5 inline" /> Click to open
+              </span>
+            </div>
+          ) : isSubMenu ? (
+            <div className="flex flex-col items-center justify-center text-zinc-200 hover:text-white px-1">
+              <ArrowLeft className="w-4 h-4 mb-0.5 text-white" />
+              <span className="text-[10px] font-semibold tracking-tight line-clamp-1 max-w-[78px]">
+                {currentLevel.title}
+              </span>
+              <span className="text-[8px] text-zinc-400 font-mono">
+                {activeItems.length} options · [Back]
+              </span>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center justify-center text-zinc-400 hover:text-white px-1">
+              {settings.customRadialLogoUrl ? (
+                <img
+                  src={settings.customRadialLogoUrl}
+                  alt="radial logo"
+                  className="w-5 h-5 rounded-full object-cover mb-0.5 border border-white/20 shadow-sm"
                 />
-                <span className="text-[10px] font-semibold text-white tracking-tight line-clamp-1 max-w-[80px]">
-                  {currentHoveredItem.label}
-                </span>
-                <span className="text-[8px] text-slate-400 font-mono mt-0.5 flex items-center gap-0.5">
-                  <MousePointerClick className="w-2.5 h-2.5 inline" /> Click to open
-                </span>
-              </div>
-            ) : isSubMenu ? (
-              <div className="flex flex-col items-center justify-center text-sky-300 hover:text-white px-1">
-                <ArrowLeft className="w-4 h-4 mb-0.5 text-sky-400" />
-                <span className="text-[10px] font-semibold tracking-tight line-clamp-1 max-w-[78px]">
-                  {currentLevel.title}
-                </span>
-                <span className="text-[8px] text-slate-400 font-mono">
-                  {activeItems.length} options · [Back]
-                </span>
-              </div>
-            ) : (
-              <div className="flex flex-col items-center justify-center text-slate-400 hover:text-white px-1">
-                {settings.customRadialLogoUrl ? (
-                  <img
-                    src={settings.customRadialLogoUrl}
-                    alt="radial logo"
-                    className="w-5 h-5 rounded-full object-cover mb-0.5 border border-white/20 shadow-sm"
-                  />
-                ) : (
-                  <DynamicIcon
-                    name={settings.customRadialLogoIcon || 'Compass'}
-                    className="w-5 h-5 text-sky-400 mb-0.5 animate-spin-slow"
-                  />
-                )}
-                <span className="text-[10px] font-bold tracking-tight text-white line-clamp-1 max-w-[80px]">
-                  {settings.customRadialName || 'Radial Access'}
-                </span>
-                <span className="text-[8px] text-slate-400 font-mono mt-0.5 flex items-center gap-1">
-                  <span>{activeItems.length} slots</span>
-                  <span>·</span>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onClose();
-                      onOpenSettings?.();
-                    }}
-                    className="hover:text-sky-300 underline flex items-center gap-0.5 text-[8px]"
-                    title="User Settings (Ctrl+, or S)"
-                  >
-                    <Settings className="w-2.5 h-2.5 inline" />
-                    <span>Settings</span>
-                  </button>
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* Faint Marking Menu & Flick gesture guidance badge */}
-          <div className="absolute -bottom-9 left-1/2 -translate-x-1/2 whitespace-nowrap px-3 py-1 bg-slate-950/90 backdrop-blur-md border border-slate-800/80 rounded-full text-[10px] text-slate-300 flex items-center gap-1.5 shadow-xl pointer-events-none select-none">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            <span className="font-medium">Hold & Flick to Release · Or Click Slot</span>
-            <span className="text-slate-500 font-mono text-[9px]">[Esc to Cancel]</span>
-          </div>
-        </motion.div>
-
-
-        {/* Secondary Description Tooltip (Appears when hovering a slot for > 500ms) */}
-        <AnimatePresence>
-          {secondaryTooltip && (
-            <motion.div
-              initial={{ opacity: 0, scale: 0.9, y: 6 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.92, y: 4 }}
-              transition={{ duration: 0.15 }}
-              className="fixed z-50 pointer-events-none"
-              style={{
-                left: `${secondaryTooltip.x}px`,
-                top: `${secondaryTooltip.y}px`,
-                transform: 'translate(-50%, -50%)',
-              }}
-            >
-              <div className="bg-slate-900/95 border border-slate-700/90 shadow-2xl backdrop-blur-md rounded-xl p-3.5 max-w-[260px] text-left text-slate-100 flex flex-col gap-2">
-                {/* Header: Icon + Full Name */}
-                <div className="flex items-start gap-2.5">
-                  <div
-                    className="w-7 h-7 rounded-lg flex items-center justify-center text-white shrink-0 shadow-sm"
-                    style={{ backgroundColor: secondaryTooltip.item.color || theme.accent }}
-                  >
-                    <DynamicIcon
-                      name={
-                        secondaryTooltip.item.icon ||
-                        (secondaryTooltip.item.type === 'folder' ? 'Folder' : 'FileText')
-                      }
-                      size={15}
-                    />
-                  </div>
-
-                  <div className="min-w-0 flex-1">
-                    <h4 className="font-bold text-xs text-white break-words leading-tight">
-                      {secondaryTooltip.item.label}
-                    </h4>
-                    <span className="text-[10px] text-sky-400 font-mono mt-0.5 block">
-                      {secondaryTooltip.item.type === 'folder'
-                        ? `📁 Folder · ${secondaryTooltip.item.children?.length || 0} suboptions`
-                        : secondaryTooltip.item.type === 'file'
-                        ? '📄 Custom Document'
-                        : secondaryTooltip.item.type === 'tool'
-                        ? '🛠️ Instant Tool'
-                        : secondaryTooltip.item.type === 'add_slot'
-                        ? '+ Add Wedge'
-                        : '⚡ System Command'}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Full Description & File Identifier Details */}
-                {secondaryTooltip.item.description && (
-                  <p className="text-[11px] text-slate-300 leading-snug border-t border-slate-800/80 pt-2">
-                    {secondaryTooltip.item.description}
-                  </p>
-                )}
-
-                {/* Shortcut & Click Cue */}
-                <div className="flex items-center justify-between pt-1 border-t border-slate-800/60 text-[10px] text-slate-400 font-mono">
-                  <span className="flex items-center gap-1 text-sky-300">
-                    <MousePointerClick className="w-3 h-3 text-sky-400" />
-                    <span>Click to open</span>
-                  </span>
-                  {secondaryTooltip.item.shortcutKey && (
-                    <span className="bg-slate-800 px-1.5 py-0.2 rounded border border-slate-700 text-slate-300">
-                      Key [{secondaryTooltip.item.shortcutKey}]
-                    </span>
-                  )}
-                </div>
-              </div>
-            </motion.div>
+              ) : (
+                <DynamicIcon
+                  name={settings.customRadialLogoIcon || 'Compass'}
+                  className={`w-5 h-5 text-white mb-0.5 ${reducedMotion ? '' : 'animate-spin-slow'}`}
+                />
+              )}
+              <span className="text-[10px] font-bold tracking-tight text-white line-clamp-1 max-w-[80px]">
+                {settings.customRadialName || 'Radial Access'}
+              </span>
+              <span className="text-[8px] text-zinc-400 font-mono mt-0.5 flex items-center gap-1">
+                <span>{activeItems.length} slots</span>
+                <span>·</span>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onClose();
+                    onOpenSettings?.();
+                  }}
+                  className="hover:text-white underline flex items-center gap-0.5 text-[8px] cursor-pointer"
+                  title="User Settings (Ctrl+, or S)"
+                >
+                  <Settings className="w-2.5 h-2.5 inline" />
+                  <span>Settings</span>
+                </button>
+              </span>
+            </div>
           )}
-        </AnimatePresence>
+        </div>
 
-        {/* Bottom Floating Info Pill with Breadcrumbs */}
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 pointer-events-none">
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="flex items-center gap-3 px-4 py-2 rounded-xl bg-slate-900/95 border border-slate-700/80 shadow-2xl backdrop-blur-md text-xs text-slate-200"
-          >
-            {/* Breadcrumb Trail */}
-            <div className="flex items-center gap-1.5 font-medium">
-              {menuStack.map((level, idx) => (
-                <React.Fragment key={idx}>
-                  {idx > 0 && <ChevronRight className="w-3 h-3 text-slate-600" />}
-                  <span
-                    className={
-                      idx === menuStack.length - 1 ? 'text-sky-400 font-semibold' : 'text-slate-400'
-                    }
-                  >
-                    {level.title}
-                  </span>
-                </React.Fragment>
-              ))}
+        {/* Guidance Pill */}
+        <div className="absolute -bottom-10 left-1/2 -translate-x-1/2 whitespace-nowrap px-3.5 py-1.5 bg-neutral-950/85 backdrop-blur-2xl border border-white/20 rounded-full text-[11px] text-zinc-300 flex items-center gap-2 shadow-2xl pointer-events-none select-none">
+          <span className="font-medium text-zinc-200">Hold &amp; Flick or Click Slot</span>
+          <span className="text-zinc-500 font-mono text-[10px]">[Esc]</span>
+        </div>
+      </div>
+
+      {/* Secondary Description Tooltip (Appears when hovering a slot for > 500ms) */}
+      {secondaryTooltip && (
+        <div
+          className="fixed z-50 pointer-events-none radial-tooltip-enter"
+          style={{
+            left: `${secondaryTooltip.x}px`,
+            top: `${secondaryTooltip.y}px`,
+            transform: 'translate3d(-50%, -50%, 0)',
+          }}
+        >
+          <div className="bg-neutral-950/88 border border-white/25 shadow-2xl backdrop-blur-2xl rounded-xl p-3.5 max-w-[260px] text-left text-zinc-100 flex flex-col gap-2">
+            <div className="flex items-start gap-2.5">
+              <div
+                className="w-7 h-7 rounded-lg flex items-center justify-center text-neutral-950 shrink-0 border border-white/20"
+                style={{ backgroundColor: secondaryTooltip.item.color || '#f4f4f5' }}
+              >
+                <DynamicIcon
+                  name={
+                    secondaryTooltip.item.icon ||
+                    (secondaryTooltip.item.type === 'folder' ? 'Folder' : 'FileText')
+                  }
+                  size={15}
+                />
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <h4 className="font-semibold text-xs text-white break-words leading-tight">
+                  {secondaryTooltip.item.label}
+                </h4>
+                <span className="text-[10px] text-zinc-400 font-mono mt-0.5 block">
+                  {secondaryTooltip.item.type === 'folder'
+                    ? `Folder · ${secondaryTooltip.item.children?.length || 0} suboptions`
+                    : secondaryTooltip.item.type === 'file'
+                    ? 'Custom Document'
+                    : secondaryTooltip.item.type === 'tool'
+                    ? 'Instant Tool'
+                    : secondaryTooltip.item.type === 'add_slot'
+                    ? 'Add Wedge'
+                    : 'System Command'}
+                </span>
+              </div>
             </div>
 
-            <div className="w-px h-3.5 bg-slate-700" />
+            {secondaryTooltip.item.description && (
+              <p className="text-[11px] text-zinc-300 leading-snug border-t border-white/15 pt-2">
+                {secondaryTooltip.item.description}
+              </p>
+            )}
 
-            <div className="text-slate-300 flex items-center gap-2">
-              <MousePointerClick className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-              {currentHoveredItem ? (
-                <span>
-                  <strong className="text-white">{currentHoveredItem.label}</strong>
-                  {currentHoveredItem.type === 'folder'
-                    ? ' — Click to open folder suboptions'
-                    : currentHoveredItem.description
-                    ? ` — ${currentHoveredItem.description}`
-                    : ' — Click to select'}
-                </span>
-              ) : isSubMenu ? (
-                <span className="text-sky-300">
-                  Click a file to open, or click center hub to go back
-                </span>
-              ) : (
-                <span className="text-slate-400">
-                  Hover for 500ms to preview details · <strong>Click any slot to select/open</strong>
+            <div className="flex items-center justify-between pt-1 border-t border-white/10 text-[10px] text-zinc-400 font-mono">
+              <span className="flex items-center gap-1 text-zinc-200">
+                <MousePointerClick className="w-3 h-3 text-white" />
+                <span>Click to open</span>
+              </span>
+              {secondaryTooltip.item.shortcutKey && (
+                <span className="bg-white/[0.08] px-1.5 py-0.5 rounded border border-white/20 text-zinc-200">
+                  [{secondaryTooltip.item.shortcutKey}]
                 </span>
               )}
             </div>
+          </div>
+        </div>
+      )}
 
-            <button
-              onClick={onClose}
-              className="pointer-events-auto ml-2 p-1 text-slate-400 hover:text-white rounded-md hover:bg-slate-800 transition-colors"
-              title="Close menu"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </motion.div>
+      {/* Bottom Floating Breadcrumb Bar */}
+      <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 pointer-events-none">
+        <div className="flex items-center gap-3.5 px-4 py-2.5 rounded-xl bg-neutral-950/85 border border-white/20 shadow-2xl backdrop-blur-2xl text-xs text-zinc-200 radial-bar-enter">
+          <div className="flex items-center gap-1.5 font-medium">
+            {menuStack.map((level, idx) => (
+              <React.Fragment key={idx}>
+                {idx > 0 && <ChevronRight className="w-3 h-3 text-zinc-600" />}
+                <span
+                  className={
+                    idx === menuStack.length - 1 ? 'text-white font-semibold' : 'text-zinc-400'
+                  }
+                >
+                  {level.title}
+                </span>
+              </React.Fragment>
+            ))}
+          </div>
+
+          <div className="w-px h-3.5 bg-white/15" />
+
+          <div className="text-zinc-300 flex items-center gap-2">
+            <MousePointerClick className="w-3.5 h-3.5 text-white shrink-0" />
+            {currentHoveredItem ? (
+              <span>
+                <strong className="text-white">{currentHoveredItem.label}</strong>
+                {currentHoveredItem.type === 'folder'
+                  ? ' — Click to open folder suboptions'
+                  : currentHoveredItem.description
+                  ? ` — ${currentHoveredItem.description}`
+                  : ' — Click to select'}
+              </span>
+            ) : isSubMenu ? (
+              <span className="text-zinc-200">
+                Click an item to open, or click center hub to go back
+              </span>
+            ) : (
+              <span className="text-zinc-400">
+                Click or flick any slot to execute
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="pointer-events-auto ml-1 p-1 text-zinc-400 hover:text-white rounded-md hover:bg-white/[0.08] transition-colors cursor-pointer"
+            title="Close menu"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
-    </AnimatePresence>
+    </div>
   );
 };

@@ -36,9 +36,10 @@ try:
     )
     from PyQt6.QtWidgets import (
         QApplication, QWidget, QSystemTrayIcon, QMenu, QMessageBox, QDialog,
-        QVBoxLayout, QHBoxLayout, QTabWidget, QLabel, QLineEdit, QSpinBox,
-        QDoubleSpinBox, QSlider, QCheckBox, QComboBox, QPushButton, QTableWidget,
-        QTableWidgetItem, QHeaderView, QGroupBox, QFrame
+        QVBoxLayout, QHBoxLayout, QTabWidget, QStackedWidget, QButtonGroup,
+        QScrollArea, QLabel, QLineEdit, QSpinBox, QDoubleSpinBox, QSlider,
+        QCheckBox, QComboBox, QPushButton, QTableWidget, QTableWidgetItem,
+        QHeaderView, QGroupBox, QFrame, QSizePolicy
     )
 except ImportError:
     print("PyQt6 is required. Run 'pip install PyQt6 pynput' or execute 'run.bat'.")
@@ -664,8 +665,9 @@ class RadialMenuWidget(QWidget):
         self.hovered_index = -1
         self.hover_start_time = 0.0
         self.mouse_trail: List[Tuple[float, float, float]] = []
-        self.ripple_radius = 0.0
-        self.ripple_active = False
+        self._suppress_next_release = False
+        self._flick_cooldown_until = 0.0
+        self._tooltip_shown_for_hover = False
 
         # Memory Optimization: Cached Sector Paths dictionary
         # Key: (count, inner_radius, outer_radius, is_hovered) -> QPainterPath
@@ -681,11 +683,9 @@ class RadialMenuWidget(QWidget):
         self.setMouseTracking(True)
         self.resize(int(self.dialog_size), int(self.dialog_size))
 
-        # Animation Timer (Only active when widget is VISIBLE)
-        fps = 30 if self.is_safe_mode else self.settings.get("fps_limit", 60)
-        interval_ms = max(16, int(1000 / max(15, fps)))
+        # Lightweight Dwell Timer (Only active when widget is VISIBLE, zero ripple frame bloat)
         self.anim_timer = QTimer(self)
-        self.anim_timer.setInterval(interval_ms)
+        self.anim_timer.setInterval(50)
         self.anim_timer.timeout.connect(self.on_anim_tick)
 
         # Idle Memory Watchdog Timer (Triggers gc.collect and trims memory when hidden)
@@ -725,9 +725,6 @@ class RadialMenuWidget(QWidget):
 
         # Invalidate geometry path cache
         self._path_cache.clear()
-
-        fps = 30 if self.is_safe_mode else self.settings.get("fps_limit", 60)
-        self.anim_timer.setInterval(max(16, int(1000 / max(15, fps))))
         self.update()
 
     def show_at_cursor(self):
@@ -768,19 +765,22 @@ class RadialMenuWidget(QWidget):
         self.move(tx, ty)
         self.hovered_index = -1
         self.mouse_trail.clear()
+        self._suppress_next_release = False
+        self._flick_cooldown_until = 0.0
+        self._tooltip_shown_for_hover = False
         self.show()
         self.raise_()
 
         self.activateWindow()
 
-        # Start animation timer ONLY while visible (CPU & battery conservation)
+        # Start dwell timer ONLY while visible (CPU & battery conservation)
         if not self.anim_timer.isActive():
             self.anim_timer.start()
 
     def hide_menu(self):
         """Hides menu, stops animation timers, and performs memory trim if enabled."""
         self.hide()
-        # Immediately halt animation loop to save CPU
+        # Immediately halt dwell timer to save CPU
         if self.anim_timer.isActive():
             self.anim_timer.stop()
 
@@ -789,6 +789,9 @@ class RadialMenuWidget(QWidget):
         self.current_title = "Safe Mode" if self.is_safe_mode else self.settings.get("app_name", "Radial Access")
         self.hovered_index = -1
         self.mouse_trail.clear()
+        self._suppress_next_release = False
+        self._flick_cooldown_until = 0.0
+        self._tooltip_shown_for_hover = False
 
         # Quick memory trim when returning to background
         if self.settings.get("auto_trim_memory", True):
@@ -804,17 +807,12 @@ class RadialMenuWidget(QWidget):
             self.anim_timer.stop()
             return
 
-        # Ripple pulse animation
-        if self.ripple_active and not self.is_safe_mode:
-            self.ripple_radius += 7.0
-            if self.ripple_radius > self.outer_radius:
-                self.ripple_active = False
-                self.ripple_radius = 0.0
-            self.update()
-
-        # Tooltip dwell update
-        if self.hovered_index != -1:
-            self.update()
+        # Repaint ONCE when hover tooltip dwell delay elapses (avoids continuous 60fps repaints)
+        if 0 <= self.hovered_index < len(self.current_items) and not self._tooltip_shown_for_hover:
+            delay = self.settings.get("hover_tooltip_delay", 0.35)
+            if (time.time() - self.hover_start_time) >= delay:
+                self._tooltip_shown_for_hover = True
+                self.update()
 
     def get_sector_path(self, index: int, count: int, is_hovered: bool) -> QPainterPath:
         """Returns cached QPainterPath wedge geometry or creates and caches it."""
@@ -932,8 +930,12 @@ class RadialMenuWidget(QWidget):
         if len(self.mouse_trail) > 8:
             self.mouse_trail.pop(0)
 
-        # Flick Gesture Detection Engine (with infinite outer depth capture)
-        if self.settings.get("flick_gestures_enabled", True) and len(self.mouse_trail) >= 3:
+        # Flick Gesture Detection Engine (with infinite outer depth capture & subfolder cooldown)
+        if (
+            self.settings.get("flick_gestures_enabled", True)
+            and now >= self._flick_cooldown_until
+            and len(self.mouse_trail) >= 3
+        ):
             first_x, first_y, first_t = self.mouse_trail[0]
             dt = now - first_t
             if 0.03 <= dt <= 0.28:
@@ -957,30 +959,35 @@ class RadialMenuWidget(QWidget):
         if new_hover != self.hovered_index:
             self.hovered_index = new_hover
             self.hover_start_time = now
-            if not self.is_safe_mode:
-                self.ripple_active = True
-                self.ripple_radius = self.inner_radius
+            self._tooltip_shown_for_hover = False
             self.update()
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             slot = self.get_slot_at_pos(event.position())
             if slot == -2:
-                # Center Hub Click
+                # Center Hub Click: suppress release so releasing inside hub/back doesn't fire a slot
+                self._suppress_next_release = True
                 if self.menu_stack:
                     parent_title, parent_items = self.menu_stack.pop()
                     self.current_title = parent_title
                     self.current_items = parent_items
                     self.hovered_index = -1
+                    self._tooltip_shown_for_hover = False
+                    self._flick_cooldown_until = time.time() + 0.25
                     self.update()
                 else:
                     self.hide_menu()
             elif 0 <= slot < len(self.current_items):
+                # Trigger immediately on click; suppress matching mouseReleaseEvent so subfolders don't double-fire
+                self._suppress_next_release = True
                 self.trigger_slot(slot)
             else:
+                self._suppress_next_release = True
                 self.hide_menu()
         elif event.button() == Qt.MouseButton.RightButton:
             slot = self.get_slot_at_pos(event.position())
+            self._suppress_next_release = True
             if slot == -2:
                 # Right clicking center hub opens Settings window instantly!
                 self.hide_menu()
@@ -990,12 +997,19 @@ class RadialMenuWidget(QWidget):
                 self.current_title = parent_title
                 self.current_items = parent_items
                 self.hovered_index = -1
+                self._tooltip_shown_for_hover = False
+                self._flick_cooldown_until = time.time() + 0.25
                 self.update()
             else:
                 self.hide_menu()
 
     def mouseReleaseEvent(self, event):
         """Fires hovered slot on button release in Hold-to-Flick / Marking Menu mode."""
+        if self._suppress_next_release:
+            self._suppress_next_release = False
+            return
+        if time.time() < self._flick_cooldown_until:
+            return
         if not self.settings.get("hold_to_flick_mode", True):
             return
         mt = str(self.settings.get("mouse_trigger", "none")).lower()
@@ -1074,7 +1088,10 @@ class RadialMenuWidget(QWidget):
             self.current_title = item.get("label", "Folder")
             self.current_items = list(children)
             self.hovered_index = -1
+            self._tooltip_shown_for_hover = False
             self.mouse_trail.clear()
+            self._suppress_next_release = True
+            self._flick_cooldown_until = time.time() + 0.35
             self.update()
             return
 
@@ -1207,20 +1224,9 @@ class RadialMenuWidget(QWidget):
                     painter.setPen(QPen(hint_color))
                     painter.drawText(QRectF(hx - 16, hy - 7, 32, 14), Qt.AlignmentFlag.AlignCenter, dir_names[i])
 
-        # 3. Ripple Ring Animation
+        # 3. Hub & Outer Dimensions (zero-lag instant highlight, no ripple frame overhead)
         hub_r = 42.0 if is_dual else self.inner_radius
         wheel_outer_r = 210.0 if is_dual else self.outer_radius
-
-        if self.ripple_active and not self.is_safe_mode:
-            progress = (self.ripple_radius - hub_r) / max(1.0, (wheel_outer_r - hub_r))
-            alpha = max(0, int((1.0 - progress) * 140))
-            ripple_pen = QPen(QColor(theme.get("accent_color", "#0284c7")), 2.0)
-            ripple_color = QColor(theme.get("accent_color", "#0284c7"))
-            ripple_color.setAlpha(alpha)
-            ripple_pen.setColor(ripple_color)
-            painter.setPen(ripple_pen)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawEllipse(self.center_pt, self.ripple_radius, self.ripple_radius)
 
         # 4. Center Hub
         hub_bg = QColor(theme.get("background", "#0b0f19"))
@@ -1285,14 +1291,69 @@ class RadialMenuWidget(QWidget):
 # USER SETTINGS WINDOW (EASILY ACCESSIBLE DIALOG)
 # ============================================================================
 
+class WheelPreviewWidget(QWidget):
+    """Compact live wheel preview mirroring the web customizer SVG preview."""
+    def __init__(self, slot_count: int = 8, items: Optional[List[Dict[str, Any]]] = None, parent=None):
+        super().__init__(parent)
+        self.slot_count = max(4, min(16, int(slot_count)))
+        self.items = items or []
+        self.setFixedSize(112, 112)
+
+    def set_preview_state(self, slot_count: int, items: Optional[List[Dict[str, Any]]] = None):
+        self.slot_count = max(4, min(16, int(slot_count)))
+        if items is not None:
+            self.items = items
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        cx, cy = self.width() / 2.0, self.height() / 2.0
+        # Outer rim background
+        painter.setBrush(QBrush(QColor(15, 23, 42, 220)))
+        painter.setPen(QPen(QColor(255, 255, 255, 24), 1.0))
+        painter.drawEllipse(QPointF(cx, cy), 49.0, 49.0)
+
+        is_dual = self.slot_count >= 13
+        is_expanded = 9 <= self.slot_count <= 12
+
+        if is_dual:
+            pen_dash = QPen(QColor(255, 255, 255, 42), 1.0, Qt.PenStyle.DashLine)
+            painter.setPen(pen_dash)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(QPointF(cx, cy), 30.0, 30.0)
+
+        for idx in range(self.slot_count):
+            sectors = 8 if is_dual else self.slot_count
+            ring = 1 if (is_dual and idx >= 8) else 0
+            s = (idx % 8) if is_dual else idx
+            step = (2.0 * math.pi) / sectors
+            angle = s * step
+            r = (19.5 if ring == 0 else 39.0) if is_dual else (37.0 if is_expanded else 34.0)
+            px = cx + r * math.sin(angle)
+            py = cy - r * math.cos(angle)
+
+            item = self.items[idx] if idx < len(self.items) else None
+            dot_color = QColor(item.get("color", "#38bdf8")) if item else QColor(148, 163, 184, 70)
+            dot_r = 4.2 if (is_dual or self.slot_count > 10) else 5.2
+
+            painter.setBrush(QBrush(dot_color))
+            painter.setPen(QPen(QColor(15, 23, 42, 230), 1.0))
+            painter.drawEllipse(QPointF(px, py), dot_r, dot_r)
+
+        # Center hub
+        painter.setBrush(QBrush(QColor("#0f172a")))
+        painter.setPen(QPen(QColor(56, 189, 248, 140), 1.3))
+        painter.drawEllipse(QPointF(cx, cy), 9.5, 9.5)
+        painter.end()
+
+
 class SettingsDialog(QDialog):
     """
     Dedicated, modern Windows 11 style user settings window.
-    Accessible via:
-    1. System tray menu -> 'Settings & Preferences'
-    2. Double clicking the tray icon
-    3. Right-clicking or clicking center hub of the radial menu
-    4. Global hotkey (Ctrl+Alt+S or Ctrl+,)
+    Designed to match the Web Preview Customizer modal (slate/obsidian cards,
+    underline tab navigation, live wheel preview, and crisp status footer).
     """
     def __init__(self, config: Dict[str, Any], is_safe_mode: bool, on_save_callback):
         super().__init__()
@@ -1300,76 +1361,169 @@ class SettingsDialog(QDialog):
         self.is_safe_mode = is_safe_mode
         self.on_save_callback = on_save_callback
 
-        self.setWindowTitle("Radial Access - Preferences & System Settings")
-        self.resize(680, 560)
-        self.setMinimumSize(600, 480)
+        self.setWindowTitle("Radial Access - Wheel & System Customizer")
+        self.resize(780, 640)
+        self.setMinimumSize(700, 540)
 
-        # Modern Dark Palette
+        # Modern Dark Slate Palette matching RadialCustomizerModal.tsx
         self.setStyleSheet("""
             QDialog {
-                background-color: #0b0f19;
+                background-color: #0f172a;
                 color: #f8fafc;
                 font-family: 'Segoe UI', sans-serif;
             }
-            QTabWidget::pane {
-                border: 1px solid #1e293b;
-                background-color: #0f172a;
-                border-radius: 8px;
+            QFrame#HeaderBar, QFrame#FooterBar {
+                background-color: #070b14;
+                border: none;
             }
-            QTabBar::tab {
-                background: #0b0f19;
+            QFrame#HeaderBar {
+                border-bottom: 1px solid #1e293b;
+            }
+            QFrame#FooterBar {
+                border-top: 1px solid #1e293b;
+            }
+            QFrame#TabBarWrap {
+                background-color: #0b1120;
+                border-bottom: 1px solid #1e293b;
+            }
+            QPushButton#TabBtn {
+                background-color: transparent;
                 color: #94a3b8;
-                padding: 10px 16px;
-                border-top-left-radius: 6px;
-                border-top-right-radius: 6px;
-                margin-right: 4px;
-                font-weight: 600;
+                border: none;
+                border-bottom: 2px solid transparent;
+                border-radius: 0px;
+                padding: 11px 13px;
                 font-size: 12px;
+                font-weight: 500;
             }
-            QTabBar::tab:selected {
-                background: #0f172a;
+            QPushButton#TabBtn:hover {
+                color: #f8fafc;
+                background-color: rgba(30, 41, 59, 0.35);
+            }
+            QPushButton#TabBtn:checked {
                 color: #38bdf8;
-                border: 1px solid #1e293b;
-                border-bottom: none;
+                border-bottom: 2px solid #0ea5e9;
+                font-weight: 700;
+                background-color: transparent;
             }
-            QGroupBox {
-                border: 1px solid #1e293b;
-                border-radius: 8px;
-                margin-top: 12px;
-                padding-top: 16px;
-                font-weight: bold;
-                color: #38bdf8;
+            QPushButton#SafeTabBtn {
+                background-color: transparent;
+                color: #94a3b8;
+                border: none;
+                border-bottom: 2px solid transparent;
+                border-radius: 0px;
+                padding: 11px 13px;
+                font-size: 12px;
+                font-weight: 500;
             }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 12px;
-                padding: 0 4px;
+            QPushButton#SafeTabBtn:hover {
+                color: #fde68a;
+                background-color: rgba(30, 41, 59, 0.35);
+            }
+            QPushButton#SafeTabBtn:checked {
+                color: #fbbf24;
+                border-bottom: 2px solid #f59e0b;
+                font-weight: 700;
+                background-color: transparent;
+            }
+            QScrollArea {
+                background-color: #0f172a;
+                border: none;
+            }
+            QWidget#ScrollPage {
+                background-color: #0f172a;
+            }
+            QFrame#Card {
+                background-color: #080d18;
+                border: 1px solid #1e293b;
+                border-radius: 12px;
+            }
+            QFrame#PreviewCard {
+                background-color: #0f172a;
+                border: 1px solid #1e293b;
+                border-radius: 10px;
             }
             QLabel {
                 color: #cbd5e1;
                 font-size: 12px;
             }
-            QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {
-                background-color: #1e293b;
-                border: 1px solid #334155;
-                border-radius: 6px;
-                padding: 6px 10px;
+            QLabel#CardTitle {
                 color: #ffffff;
-                font-size: 12px;
+                font-size: 13px;
+                font-weight: 700;
             }
-            QLineEdit:focus, QSpinBox:focus, QComboBox:focus {
-                border: 1px solid #0284c7;
+            QLabel#CardDesc {
+                color: #94a3b8;
+                font-size: 11px;
+            }
+            QLabel#FieldLabel {
+                color: #cbd5e1;
+                font-size: 12px;
+                font-weight: 600;
+                min-width: 175px;
+            }
+            QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {
+                background-color: #0f172a;
+                border: 1px solid #334155;
+                border-radius: 8px;
+                padding: 7px 11px;
+                color: #f8fafc;
+                font-size: 12px;
+                min-height: 18px;
+            }
+            QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {
+                border: 1px solid #0ea5e9;
+                background-color: #0b1220;
+            }
+            QComboBox::drop-down {
+                border: none;
+                width: 24px;
+            }
+            QComboBox QAbstractItemView {
+                background-color: #0f172a;
+                color: #f8fafc;
+                border: 1px solid #334155;
+                selection-background-color: #0284c7;
+            }
+            QSlider::groove:horizontal {
+                height: 6px;
+                background: #1e293b;
+                border-radius: 3px;
+            }
+            QSlider::sub-page:horizontal {
+                background: #0ea5e9;
+                border-radius: 3px;
+            }
+            QSlider::handle:horizontal {
+                background: #38bdf8;
+                border: 2px solid #0f172a;
+                width: 16px;
+                height: 16px;
+                margin: -5px 0;
+                border-radius: 8px;
             }
             QCheckBox {
-                color: #f1f5f9;
+                color: #e2e8f0;
                 font-size: 12px;
-                spacing: 8px;
+                spacing: 10px;
+                padding: 3px 0px;
+            }
+            QCheckBox::indicator {
+                width: 16px;
+                height: 16px;
+                border-radius: 4px;
+                border: 1px solid #475569;
+                background-color: #0f172a;
+            }
+            QCheckBox::indicator:checked {
+                background-color: #0ea5e9;
+                border: 1px solid #38bdf8;
             }
             QPushButton {
                 background-color: #0284c7;
                 color: #ffffff;
-                border: none;
-                border-radius: 6px;
+                border: 1px solid #0ea5e9;
+                border-radius: 8px;
                 padding: 8px 16px;
                 font-weight: 600;
                 font-size: 12px;
@@ -1381,60 +1535,180 @@ class SettingsDialog(QDialog):
                 background-color: #1e293b;
                 border: 1px solid #334155;
                 color: #e2e8f0;
+                padding: 7px 13px;
             }
             QPushButton.secondary:hover {
                 background-color: #334155;
+                color: #ffffff;
+            }
+            QPushButton.preset {
+                background-color: #0f172a;
+                border: 1px solid #1e293b;
+                color: #94a3b8;
+                padding: 5px 10px;
+                font-size: 11px;
+                border-radius: 7px;
+            }
+            QPushButton.preset:hover {
+                border-color: #475569;
+                color: #ffffff;
+            }
+            QPushButton.preset_active {
+                background-color: #082f49;
+                border: 1px solid #0ea5e9;
+                color: #7dd3fc;
+                padding: 5px 10px;
+                font-size: 11px;
+                font-weight: 700;
+                border-radius: 7px;
             }
             QPushButton.danger {
                 background-color: #dc2626;
+                border: 1px solid #ef4444;
+                color: #ffffff;
             }
             QPushButton.danger:hover {
                 background-color: #b91c1c;
             }
             QTableWidget {
-                background-color: #0b0f19;
+                background-color: #0b1120;
                 border: 1px solid #1e293b;
-                border-radius: 6px;
+                border-radius: 8px;
                 gridline-color: #1e293b;
                 color: #f8fafc;
+                font-size: 12px;
+                selection-background-color: #082f49;
+                selection-color: #e0f2fe;
+            }
+            QTableWidget::item {
+                padding: 5px 8px;
             }
             QHeaderView::section {
-                background-color: #1e293b;
+                background-color: #111827;
                 color: #94a3b8;
-                padding: 4px;
+                padding: 6px 8px;
                 border: none;
-                font-weight: bold;
+                border-bottom: 1px solid #1e293b;
+                font-weight: 700;
+                font-size: 11px;
+            }
+            QScrollBar:vertical {
+                background: #080d18;
+                width: 8px;
+                border-radius: 4px;
+            }
+            QScrollBar::handle:vertical {
+                background: #334155;
+                border-radius: 4px;
+                min-height: 24px;
+            }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+                height: 0px;
             }
         """)
 
         main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
 
-        # Top Header Banner
-        header_layout = QHBoxLayout()
-        header_title = QLabel("⚙️ Radial Access Preferences")
-        header_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #38bdf8;")
-        header_layout.addWidget(header_title)
+        # ── Top Header Bar (matches RadialCustomizerModal.tsx) ──────────────
+        header_bar = QFrame()
+        header_bar.setObjectName("HeaderBar")
+        header_layout = QHBoxLayout(header_bar)
+        header_layout.setContentsMargins(20, 14, 20, 14)
+        header_layout.setSpacing(12)
+
+        badge_icon = QLabel("✦")
+        badge_icon.setFixedSize(34, 34)
+        badge_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge_icon.setStyleSheet(
+            "background-color: rgba(14, 165, 233, 0.14); "
+            "border: 1px solid rgba(56, 189, 248, 0.35); "
+            "border-radius: 9px; color: #38bdf8; font-size: 16px; font-weight: bold;"
+        )
+        header_layout.addWidget(badge_icon)
+
+        title_col = QVBoxLayout()
+        title_col.setSpacing(1)
+        header_title = QLabel("Radial Wheel & System Customizer")
+        header_title.setStyleSheet("font-size: 14px; font-weight: 700; color: #ffffff;")
+        header_sub = QLabel("Configure wheel capacity, hotkeys, themes, flick physics, and diagnostics")
+        header_sub.setStyleSheet("font-size: 11px; color: #94a3b8;")
+        title_col.addWidget(header_title)
+        title_col.addWidget(header_sub)
+        header_layout.addLayout(title_col)
+        header_layout.addStretch()
 
         if self.is_safe_mode:
-            safe_badge = QLabel("⚠️ SAFE MODE ACTIVE")
-            safe_badge.setStyleSheet("background-color: #d97706; color: #ffffff; font-weight: bold; padding: 3px 8px; border-radius: 4px; font-size: 11px;")
-            header_layout.addWidget(safe_badge)
+            status_pill = QLabel("SAFE MODE")
+            status_pill.setStyleSheet(
+                "background-color: rgba(217, 119, 6, 0.22); color: #fbbf24; "
+                "border: 1px solid rgba(245, 158, 11, 0.45); font-weight: 700; "
+                "padding: 4px 10px; border-radius: 6px; font-size: 10px;"
+            )
+        else:
+            status_pill = QLabel("NATIVE ENGINE READY")
+            status_pill.setStyleSheet(
+                "background-color: rgba(16, 185, 129, 0.14); color: #34d399; "
+                "border: 1px solid rgba(16, 185, 129, 0.35); font-weight: 700; "
+                "padding: 4px 10px; border-radius: 6px; font-size: 10px;"
+            )
+        header_layout.addWidget(status_pill)
+        main_layout.addWidget(header_bar)
 
-        header_layout.addStretch()
-        main_layout.addLayout(header_layout)
+        # ── Horizontal Underline Tab Bar (Zero overflow / no arrows) ────────
+        tab_wrap = QFrame()
+        tab_wrap.setObjectName("TabBarWrap")
+        tab_row = QHBoxLayout(tab_wrap)
+        tab_row.setContentsMargins(16, 0, 16, 0)
+        tab_row.setSpacing(2)
 
-        # Tab Widget
-        tabs = QTabWidget()
-        tabs.addTab(self.create_general_tab(), "General")
-        tabs.addTab(self.create_gestures_tab(), "Gestures & Flick")
-        tabs.addTab(self.create_appearance_tab(), "Appearance & Theme")
-        tabs.addTab(self.create_slots_tab(), "Slots & Items")
-        tabs.addTab(self.create_performance_tab(), "Performance & Memory")
-        tabs.addTab(self.create_safe_mode_tab(), "Safe Mode & Diagnostics")
-        main_layout.addWidget(tabs)
+        self.tab_group = QButtonGroup(self)
+        self.tab_group.setExclusive(True)
+        self.tab_stack = QStackedWidget()
 
-        # Bottom Button Bar
-        btn_bar = QHBoxLayout()
+        tab_specs = [
+            ("Wheel Slots", self.create_slots_tab(), "TabBtn"),
+            ("Triggers && Keys", self.create_general_tab(), "TabBtn"),
+            ("Themes && Radius", self.create_appearance_tab(), "TabBtn"),
+            ("Cursor && Flick", self.create_gestures_tab(), "TabBtn"),
+            ("Memory && Health", self.create_performance_tab(), "TabBtn"),
+            ("Safe Mode", self.create_safe_mode_tab(), "SafeTabBtn"),
+        ]
+
+        for idx, (label, page_widget, obj_name) in enumerate(tab_specs):
+            btn = QPushButton(label)
+            btn.setObjectName(obj_name)
+            btn.setCheckable(True)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            if idx == 0:
+                btn.setChecked(True)
+            self.tab_group.addButton(btn, idx)
+            tab_row.addWidget(btn)
+
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            page_widget.setObjectName("ScrollPage")
+            scroll.setWidget(page_widget)
+            self.tab_stack.addWidget(scroll)
+
+        tab_row.addStretch()
+        self.tab_group.idClicked.connect(self.tab_stack.setCurrentIndex)
+
+        main_layout.addWidget(tab_wrap)
+        main_layout.addWidget(self.tab_stack, 1)
+
+        # ── Footer Action Bar ───────────────────────────────────────────────
+        footer_bar = QFrame()
+        footer_bar.setObjectName("FooterBar")
+        btn_bar = QHBoxLayout(footer_bar)
+        btn_bar.setContentsMargins(20, 12, 20, 12)
+        btn_bar.setSpacing(10)
+
+        footer_note = QLabel(f"100% Offline  ·  Working Set: {get_process_memory_mb()} MB")
+        footer_note.setStyleSheet("font-size: 11px; color: #64748b;")
+        btn_bar.addWidget(footer_note)
         btn_bar.addStretch()
 
         btn_cancel = QPushButton("Cancel")
@@ -1442,35 +1716,60 @@ class SettingsDialog(QDialog):
         btn_cancel.clicked.connect(self.reject)
         btn_bar.addWidget(btn_cancel)
 
-        btn_save = QPushButton("Save & Apply")
+        btn_save = QPushButton("Save && Apply")
         btn_save.clicked.connect(self.save_and_apply)
         btn_bar.addWidget(btn_save)
 
-        main_layout.addLayout(btn_bar)
+        main_layout.addWidget(footer_bar)
+
+    def _make_card(self, title: str, subtitle: str = "") -> Tuple[QFrame, QVBoxLayout]:
+        card = QFrame()
+        card.setObjectName("Card")
+        v = QVBoxLayout(card)
+        v.setContentsMargins(16, 14, 16, 14)
+        v.setSpacing(10)
+
+        lbl_title = QLabel(title)
+        lbl_title.setObjectName("CardTitle")
+        v.addWidget(lbl_title)
+        if subtitle:
+            lbl_sub = QLabel(subtitle)
+            lbl_sub.setObjectName("CardDesc")
+            lbl_sub.setWordWrap(True)
+            v.addWidget(lbl_sub)
+        return card, v
 
     def create_general_tab(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(14)
 
-        grp = QGroupBox("Core Behavior & Shortcuts")
-        form = QVBoxLayout(grp)
+        card, form = self._make_card(
+            "Core Behavior & Summon Shortcuts",
+            "Customize how Radial Access launches, which global key combo summons the wheel, and startup behavior."
+        )
 
         # App Name
         h_name = QHBoxLayout()
-        h_name.addWidget(QLabel("Application Name:"))
+        lbl_name = QLabel("Application Name:")
+        lbl_name.setObjectName("FieldLabel")
+        h_name.addWidget(lbl_name)
         self.edit_app_name = QLineEdit(self.config.get("settings", {}).get("app_name", "Radial Access"))
-        h_name.addWidget(self.edit_app_name)
+        h_name.addWidget(self.edit_app_name, 1)
         form.addLayout(h_name)
 
         # Global Hotkey with interactive key-capture recorder
         h_hotkey = QHBoxLayout()
-        h_hotkey.addWidget(QLabel("Summon Hotkey:"))
+        lbl_hk = QLabel("Summon Hotkey:")
+        lbl_hk.setObjectName("FieldLabel")
+        h_hotkey.addWidget(lbl_hk)
         self.edit_hotkey = QLineEdit(self.config.get("settings", {}).get("hotkey", "<alt>+g"))
         self.edit_hotkey.setPlaceholderText("<alt>+g or <ctrl>+<shift>+<space>")
-        h_hotkey.addWidget(self.edit_hotkey)
+        h_hotkey.addWidget(self.edit_hotkey, 1)
 
         self._capturing_hotkey = False
-        self.btn_capture_hotkey = QPushButton("Press Keys...")
+        self.btn_capture_hotkey = QPushButton("Record Key...")
         self.btn_capture_hotkey.setProperty("class", "secondary")
 
         def toggle_capture():
@@ -1479,7 +1778,7 @@ class SettingsDialog(QDialog):
                 self.btn_capture_hotkey.setText("Listening... (Esc)")
                 self.btn_capture_hotkey.setFocus()
             else:
-                self.btn_capture_hotkey.setText("Press Keys...")
+                self.btn_capture_hotkey.setText("Record Key...")
 
         def capture_key_event(ev):
             if not self._capturing_hotkey:
@@ -1488,7 +1787,7 @@ class SettingsDialog(QDialog):
             k = ev.key()
             if k == Qt.Key.Key_Escape:
                 self._capturing_hotkey = False
-                self.btn_capture_hotkey.setText("Press Keys...")
+                self.btn_capture_hotkey.setText("Record Key...")
                 return
             if k in (Qt.Key.Key_Control, Qt.Key.Key_Shift, Qt.Key.Key_Alt, Qt.Key.Key_Meta):
                 return
@@ -1511,7 +1810,7 @@ class SettingsDialog(QDialog):
             if parts:
                 self.edit_hotkey.setText("+".join(parts))
             self._capturing_hotkey = False
-            self.btn_capture_hotkey.setText("Press Keys...")
+            self.btn_capture_hotkey.setText("Record Key...")
 
         self.btn_capture_hotkey.clicked.connect(toggle_capture)
         self.btn_capture_hotkey.keyPressEvent = capture_key_event
@@ -1520,10 +1819,12 @@ class SettingsDialog(QDialog):
 
         # Quick Hotkey Presets
         h_presets = QHBoxLayout()
-        h_presets.addWidget(QLabel("Quick Presets:"))
+        lbl_pre = QLabel("Quick Presets:")
+        lbl_pre.setObjectName("FieldLabel")
+        h_presets.addWidget(lbl_pre)
         for preset_label, preset_val in [("Alt+G", "<alt>+g"), ("Ctrl+Shift+Space", "<ctrl>+<shift>+<space>"), ("Ctrl+Space", "<ctrl>+<space>"), ("Alt+Space", "<alt>+<space>")]:
             btn_pre = QPushButton(preset_label)
-            btn_pre.setProperty("class", "secondary")
+            btn_pre.setProperty("class", "preset")
             btn_pre.clicked.connect(lambda checked, val=preset_val: self.edit_hotkey.setText(val))
             h_presets.addWidget(btn_pre)
         h_presets.addStretch()
@@ -1531,7 +1832,9 @@ class SettingsDialog(QDialog):
 
         # Mouse Trigger selector (Middle click removed by default)
         h_mouse = QHBoxLayout()
-        h_mouse.addWidget(QLabel("Mouse Summon Trigger:"))
+        lbl_mt = QLabel("Mouse Summon Trigger:")
+        lbl_mt.setObjectName("FieldLabel")
+        h_mouse.addWidget(lbl_mt)
         self.combo_mouse_trigger = QComboBox()
         self.combo_mouse_trigger.addItem("Disabled (Keyboard Only - Recommended)", "none")
         self.combo_mouse_trigger.addItem("Right Click Hold / Flick", "right_click")
@@ -1547,34 +1850,41 @@ class SettingsDialog(QDialog):
             self.combo_mouse_trigger.setCurrentIndex(2)
         elif current_mt in ("middle_click", "middle", "true"):
             self.combo_mouse_trigger.setCurrentIndex(3)
-        h_mouse.addWidget(self.combo_mouse_trigger)
+        h_mouse.addWidget(self.combo_mouse_trigger, 1)
         form.addLayout(h_mouse)
 
-        # Close on action
+        layout.addWidget(card)
+
+        card_opts, v_opts = self._make_card(
+            "Session & Audio Preferences",
+            "Control wheel dismissal, optional WebAudio-style ticks, and Windows boot launch."
+        )
         self.chk_close_on_action = QCheckBox("Automatically close radial wheel when an action or slot is executed")
         self.chk_close_on_action.setChecked(self.config.get("settings", {}).get("close_on_action", True))
-        form.addWidget(self.chk_close_on_action)
+        v_opts.addWidget(self.chk_close_on_action)
 
-        # Sound effects (off by default for zero latency)
         self.chk_sound = QCheckBox("Enable acoustic chimes and hover tick feedback (Zero Latency when Off)")
         self.chk_sound.setChecked(self.config.get("settings", {}).get("sound_enabled", False))
-        form.addWidget(self.chk_sound)
+        v_opts.addWidget(self.chk_sound)
 
-        # Run on Windows Startup
         self.chk_startup = QCheckBox("Launch Radial Access automatically on Windows startup")
         self.chk_startup.setChecked(self.check_windows_startup())
-        form.addWidget(self.chk_startup)
+        v_opts.addWidget(self.chk_startup)
 
-        layout.addWidget(grp)
+        layout.addWidget(card_opts)
         layout.addStretch()
         return widget
 
     def create_gestures_tab(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(14)
 
-        grp = QGroupBox("Directional Mouse-Flick Physics")
-        v = QVBoxLayout(grp)
+        card, v = self._make_card(
+            "Directional Mouse-Flick Physics",
+            "Tune flick velocity detection, inner-vs-outer trigger travel, and secondary tooltip hover dwell."
+        )
 
         self.chk_flick = QCheckBox("Enable mouse-flick gestures (trigger items by swiping without clicking)")
         self.chk_flick.setChecked(self.config.get("settings", {}).get("flick_gestures_enabled", True))
@@ -1582,126 +1892,215 @@ class SettingsDialog(QDialog):
 
         # Speed threshold
         h_speed = QHBoxLayout()
-        h_speed.addWidget(QLabel("Flick Velocity Threshold (px/sec):"))
+        lbl_spd = QLabel("Flick Velocity Threshold (px/sec):")
+        lbl_spd.setObjectName("FieldLabel")
+        h_speed.addWidget(lbl_spd)
         self.spin_flick_speed = QSpinBox()
         self.spin_flick_speed.setRange(200, 1500)
         self.spin_flick_speed.setSingleStep(50)
         self.spin_flick_speed.setValue(int(self.config.get("settings", {}).get("flick_threshold_speed", 450.0)))
-        h_speed.addWidget(self.spin_flick_speed)
+        h_speed.addWidget(self.spin_flick_speed, 1)
         v.addLayout(h_speed)
 
         # Min Distance
         h_dist = QHBoxLayout()
-        h_dist.addWidget(QLabel("Minimum Flick Distance from Center (px):"))
+        lbl_dst = QLabel("Minimum Flick Distance (px):")
+        lbl_dst.setObjectName("FieldLabel")
+        h_dist.addWidget(lbl_dst)
         self.spin_flick_dist = QSpinBox()
         self.spin_flick_dist.setRange(20, 120)
         self.spin_flick_dist.setValue(int(self.config.get("settings", {}).get("flick_min_distance", 50)))
-        h_dist.addWidget(self.spin_flick_dist)
+        h_dist.addWidget(self.spin_flick_dist, 1)
         v.addLayout(h_dist)
 
         # Tooltip delay
         h_dwell = QHBoxLayout()
-        h_dwell.addWidget(QLabel("Secondary Tooltip Dwell Delay (seconds):"))
+        lbl_dwl = QLabel("Tooltip Dwell Delay (seconds):")
+        lbl_dwl.setObjectName("FieldLabel")
+        h_dwell.addWidget(lbl_dwl)
         self.spin_tooltip_delay = QDoubleSpinBox()
         self.spin_tooltip_delay.setRange(0.15, 1.50)
         self.spin_tooltip_delay.setSingleStep(0.05)
         self.spin_tooltip_delay.setValue(float(self.config.get("settings", {}).get("hover_tooltip_delay", 0.35)))
-        h_dwell.addWidget(self.spin_tooltip_delay)
+        h_dwell.addWidget(self.spin_tooltip_delay, 1)
         v.addLayout(h_dwell)
 
-        layout.addWidget(grp)
+        layout.addWidget(card)
         layout.addStretch()
         return widget
 
     def create_appearance_tab(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(14)
 
-        grp = QGroupBox("Radial Geometry & Theme")
-        v = QVBoxLayout(grp)
+        card, v = self._make_card(
+            "Radial Geometry & Visual Theme",
+            "Choose a dark-mode color palette and adjust the base wheel outer, inner hub, and deadzone radii."
+        )
 
         # Theme selector
         h_theme = QHBoxLayout()
-        h_theme.addWidget(QLabel("Preset Theme:"))
+        lbl_thm = QLabel("Preset Theme:")
+        lbl_thm.setObjectName("FieldLabel")
+        h_theme.addWidget(lbl_thm)
         self.combo_theme = QComboBox()
         self.combo_theme.addItems(list(THEME_PRESETS.keys()))
         current_theme_name = self.config.get("settings", {}).get("theme", {}).get("name", "Obsidian Sky")
         if current_theme_name in THEME_PRESETS:
             self.combo_theme.setCurrentText(current_theme_name)
-        h_theme.addWidget(self.combo_theme)
+        h_theme.addWidget(self.combo_theme, 1)
         v.addLayout(h_theme)
 
         # Outer Radius
         h_outer = QHBoxLayout()
-        h_outer.addWidget(QLabel("Outer Wheel Radius (px):"))
+        lbl_out = QLabel("Outer Wheel Radius (px):")
+        lbl_out.setObjectName("FieldLabel")
+        h_outer.addWidget(lbl_out)
         self.spin_outer_r = QSpinBox()
         self.spin_outer_r.setRange(120, 240)
         self.spin_outer_r.setValue(int(self.config.get("settings", {}).get("outer_radius", 170)))
-        h_outer.addWidget(self.spin_outer_r)
+        h_outer.addWidget(self.spin_outer_r, 1)
         v.addLayout(h_outer)
 
         # Inner Radius
         h_inner = QHBoxLayout()
-        h_inner.addWidget(QLabel("Inner Hub Radius (px):"))
+        lbl_in = QLabel("Inner Hub Radius (px):")
+        lbl_in.setObjectName("FieldLabel")
+        h_inner.addWidget(lbl_in)
         self.spin_inner_r = QSpinBox()
         self.spin_inner_r.setRange(45, 95)
         self.spin_inner_r.setValue(int(self.config.get("settings", {}).get("inner_radius", 62)))
-        h_inner.addWidget(self.spin_inner_r)
+        h_inner.addWidget(self.spin_inner_r, 1)
         v.addLayout(h_inner)
 
         # Deadzone
         h_dead = QHBoxLayout()
-        h_dead.addWidget(QLabel("Center Deadzone Radius (px):"))
+        lbl_dd = QLabel("Center Deadzone Radius (px):")
+        lbl_dd.setObjectName("FieldLabel")
+        h_dead.addWidget(lbl_dd)
         self.spin_deadzone = QSpinBox()
         self.spin_deadzone.setRange(20, 60)
         self.spin_deadzone.setValue(int(self.config.get("settings", {}).get("center_deadzone", 38)))
-        h_dead.addWidget(self.spin_deadzone)
+        h_dead.addWidget(self.spin_deadzone, 1)
         v.addLayout(h_dead)
 
-        layout.addWidget(grp)
+        layout.addWidget(card)
         layout.addStretch()
         return widget
 
     def create_slots_tab(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(14)
 
-        # Slot count & ring layout indicator
-        h_slots_ctrl = QHBoxLayout()
-        h_slots_ctrl.addWidget(QLabel("Wheel Slot Capacity (4 to 16):"))
+        items = self.config.get("items", [])
+        curr_slots = max(4, min(16, int(self.config.get("settings", {}).get("slot_count", len(items) or 8))))
+
+        # ── Card 1: Dynamic Wheel Capacity + Live Preview ───────────────────
+        cap_card, cap_v = self._make_card(
+            "Dynamic Wheel Capacity",
+            "Automatically scales from single ring (4–12) to dual concentric rings (13–16) to preserve 45° flick sectors."
+        )
+
+        # Top badge row
+        badge_row = QHBoxLayout()
+        self.lbl_layout_badge = QLabel()
+        badge_row.addWidget(self.lbl_layout_badge)
+        badge_row.addStretch()
+        self.lbl_slot_pill = QLabel(f"{curr_slots} Slots")
+        self.lbl_slot_pill.setStyleSheet(
+            "font-family: Consolas, monospace; font-size: 12px; font-weight: 700; "
+            "color: #38bdf8; background-color: #0f172a; border: 1px solid #1e293b; "
+            "padding: 3px 10px; border-radius: 6px;"
+        )
+        badge_row.addWidget(self.lbl_slot_pill)
+        cap_v.addLayout(badge_row)
+
+        # Preview + Slider Split
+        split_row = QHBoxLayout()
+        split_row.setSpacing(16)
+
+        preview_frame = QFrame()
+        preview_frame.setObjectName("PreviewCard")
+        pv_v = QVBoxLayout(preview_frame)
+        pv_v.setContentsMargins(8, 8, 8, 6)
+        pv_v.setSpacing(2)
+        self.wheel_preview = WheelPreviewWidget(curr_slots, items)
+        pv_v.addWidget(self.wheel_preview, 0, Qt.AlignmentFlag.AlignCenter)
+        self.lbl_preview_cap = QLabel()
+        self.lbl_preview_cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_preview_cap.setStyleSheet("font-family: Consolas, monospace; font-size: 10px; color: #94a3b8;")
+        pv_v.addWidget(self.lbl_preview_cap)
+        split_row.addWidget(preview_frame)
+
+        ctrl_col = QVBoxLayout()
+        ctrl_col.setSpacing(8)
+
+        ticks_row = QHBoxLayout()
+        for tick_lbl in ["4 (Single)", "8 (Classic)", "12 (Large)", "16 (Dual 8+8)"]:
+            tl = QLabel(tick_lbl)
+            tl.setStyleSheet("font-family: Consolas, monospace; font-size: 10px; color: #64748b;")
+            ticks_row.addWidget(tl)
+            if tick_lbl != "16 (Dual 8+8)":
+                ticks_row.addStretch()
+        ctrl_col.addLayout(ticks_row)
+
+        slider_row = QHBoxLayout()
+        slider_row.setSpacing(10)
+        self.slider_slot_count = QSlider(Qt.Orientation.Horizontal)
+        self.slider_slot_count.setRange(4, 16)
+        self.slider_slot_count.setValue(curr_slots)
+        slider_row.addWidget(self.slider_slot_count, 1)
+
         self.spin_slot_count = QSpinBox()
         self.spin_slot_count.setRange(4, 16)
-        curr_slots = int(self.config.get("settings", {}).get("slot_count", len(self.config.get("items", [])) or 8))
         self.spin_slot_count.setValue(curr_slots)
-        h_slots_ctrl.addWidget(self.spin_slot_count)
+        self.spin_slot_count.setFixedWidth(64)
+        slider_row.addWidget(self.spin_slot_count)
+        ctrl_col.addLayout(slider_row)
 
-        self.lbl_layout_badge = QLabel()
-        def update_layout_badge(val: int):
-            if val <= 8:
-                self.lbl_layout_badge.setText("🔹 Layout: Single Ring (Standard 45° wedges)")
-                self.lbl_layout_badge.setStyleSheet("color: #38bdf8; font-weight: bold;")
-            elif val <= 12:
-                self.lbl_layout_badge.setText("🔸 Layout: Single Ring (Expanded 180px radius)")
-                self.lbl_layout_badge.setStyleSheet("color: #a855f7; font-weight: bold;")
-            else:
-                self.lbl_layout_badge.setText("⚡ Layout: Dual Ring (8 Inner + Outer Ring, 45° wedges)")
-                self.lbl_layout_badge.setStyleSheet("color: #f59e0b; font-weight: bold;")
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(6)
+        self._slot_preset_btns: Dict[int, QPushButton] = {}
+        for p_val in [4, 6, 8, 10, 12, 14, 16]:
+            pb = QPushButton(str(p_val))
+            pb.setCursor(Qt.CursorShape.PointingHandCursor)
+            pb.clicked.connect(lambda checked, v=p_val: self.spin_slot_count.setValue(v))
+            self._slot_preset_btns[p_val] = pb
+            preset_row.addWidget(pb)
+        preset_row.addStretch()
+        ctrl_col.addLayout(preset_row)
 
-        self.spin_slot_count.valueChanged.connect(update_layout_badge)
-        update_layout_badge(curr_slots)
-        h_slots_ctrl.addWidget(self.lbl_layout_badge)
-        h_slots_ctrl.addStretch()
-        layout.addLayout(h_slots_ctrl)
+        self.lbl_hidden_notice = QLabel()
+        self.lbl_hidden_notice.setStyleSheet("font-size: 11px; color: #f59e0b;")
+        ctrl_col.addWidget(self.lbl_hidden_notice)
+        ctrl_col.addStretch()
 
-        layout.addWidget(QLabel("Configured Radial Slots (Double-click any cell to edit Label, Shortcut Key, or Command):"))
+        split_row.addLayout(ctrl_col, 1)
+        cap_v.addLayout(split_row)
+        layout.addWidget(cap_card)
+
+        # ── Card 2: Configured Slots Table ──────────────────────────────────
+        tbl_card, tbl_v = self._make_card(
+            "Configured Radial Slots",
+            "Double-click any cell to customize Icon, Label, Shortcut Key, Type, or Command Payload."
+        )
 
         self.slots_table = QTableWidget()
         self.slots_table.setColumnCount(5)
-        self.slots_table.setHorizontalHeaderLabels(["Icon", "Label", "Shortcut Key", "Type", "Payload / Command"])
+        self.slots_table.setHorizontalHeaderLabels(["Icon", "Label", "Shortcut", "Type", "Payload / Command"])
         self.slots_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.slots_table.horizontalHeader().setStretchLastSection(True)
+        self.slots_table.verticalHeader().setDefaultSectionSize(30)
+        self.slots_table.setMinimumHeight(210)
+        self.slots_table.setColumnWidth(0, 56)
+        self.slots_table.setColumnWidth(1, 145)
+        self.slots_table.setColumnWidth(2, 76)
+        self.slots_table.setColumnWidth(3, 92)
 
-        items = self.config.get("items", [])
         self.slots_table.setRowCount(len(items))
         for row, item in enumerate(items):
             icon_item = QTableWidgetItem(str(item.get("icon", "✦")))
@@ -1713,7 +2112,69 @@ class SettingsDialog(QDialog):
             self.slots_table.setItem(row, 3, QTableWidgetItem(str(item.get("type", "command"))))
             self.slots_table.setItem(row, 4, QTableWidgetItem(str(item.get("payload", ""))))
 
-        layout.addWidget(self.slots_table)
+        tbl_v.addWidget(self.slots_table)
+
+        def sync_slot_capacity(val: int):
+            val = max(4, min(16, int(val)))
+            if self.slider_slot_count.value() != val:
+                self.slider_slot_count.blockSignals(True)
+                self.slider_slot_count.setValue(val)
+                self.slider_slot_count.blockSignals(False)
+            if self.spin_slot_count.value() != val:
+                self.spin_slot_count.blockSignals(True)
+                self.spin_slot_count.setValue(val)
+                self.spin_slot_count.blockSignals(False)
+
+            self.lbl_slot_pill.setText(f"{val} Slots")
+            if val <= 8:
+                self.lbl_layout_badge.setText("Single Ring Layout (Standard 45°+ Wedges)")
+                self.lbl_layout_badge.setStyleSheet(
+                    "background-color: rgba(14, 165, 233, 0.14); color: #38bdf8; "
+                    "border: 1px solid rgba(56, 189, 248, 0.35); padding: 2px 8px; "
+                    "border-radius: 5px; font-size: 10px; font-weight: 700;"
+                )
+                self.lbl_preview_cap.setText(f"{val} Wedges")
+            elif val <= 12:
+                self.lbl_layout_badge.setText("Large Single Ring (48px+ Arc Targets)")
+                self.lbl_layout_badge.setStyleSheet(
+                    "background-color: rgba(245, 158, 11, 0.14); color: #fbbf24; "
+                    "border: 1px solid rgba(245, 158, 11, 0.35); padding: 2px 8px; "
+                    "border-radius: 5px; font-size: 10px; font-weight: 700;"
+                )
+                self.lbl_preview_cap.setText(f"{val} Wedges")
+            else:
+                self.lbl_layout_badge.setText(f"Dual Concentric Rings (8 Inner + {val - 8} Outer)")
+                self.lbl_layout_badge.setStyleSheet(
+                    "background-color: rgba(168, 85, 247, 0.16); color: #d8b4fe; "
+                    "border: 1px solid rgba(168, 85, 247, 0.4); padding: 2px 8px; "
+                    "border-radius: 5px; font-size: 10px; font-weight: 700;"
+                )
+                self.lbl_preview_cap.setText(f"8 Inner + {val - 8} Outer")
+
+            for p_val, pb in self._slot_preset_btns.items():
+                pb.setProperty("class", "preset_active" if p_val == val else "preset")
+                pb.style().unpolish(pb)
+                pb.style().polish(pb)
+
+            # Build live preview items from table rows so edits/additions reflect immediately
+            preview_items = []
+            for r in range(self.slots_table.rowCount()):
+                c0 = self.slots_table.item(r, 0)
+                base = c0.data(Qt.ItemDataRole.UserRole) if c0 else None
+                color = base.get("color", "#38bdf8") if isinstance(base, dict) else "#38bdf8"
+                preview_items.append({"color": color})
+            self.wheel_preview.set_preview_state(val, preview_items)
+
+            hidden = max(0, self.slots_table.rowCount() - val)
+            if hidden > 0:
+                self.lbl_hidden_notice.setText(f"{hidden} extra configured item(s) preserved and hidden beyond {val} slots.")
+                self.lbl_hidden_notice.setVisible(True)
+            else:
+                self.lbl_hidden_notice.setVisible(False)
+
+        self.slider_slot_count.valueChanged.connect(sync_slot_capacity)
+        self.spin_slot_count.valueChanged.connect(sync_slot_capacity)
+        sync_slot_capacity(curr_slots)
 
         btn_row = QHBoxLayout()
         btn_add_slot = QPushButton("+ Add Slot")
@@ -1731,6 +2192,8 @@ class SettingsDialog(QDialog):
             self.slots_table.setItem(r, 4, QTableWidgetItem("calc.exe"))
             if self.spin_slot_count.value() < r + 1:
                 self.spin_slot_count.setValue(r + 1)
+            else:
+                sync_slot_capacity(self.spin_slot_count.value())
 
         btn_add_slot.clicked.connect(add_slot_row)
         btn_row.addWidget(btn_add_slot)
@@ -1743,36 +2206,42 @@ class SettingsDialog(QDialog):
                 self.slots_table.removeRow(curr)
                 if self.spin_slot_count.value() > self.slots_table.rowCount():
                     self.spin_slot_count.setValue(max(4, self.slots_table.rowCount()))
+                else:
+                    sync_slot_capacity(self.spin_slot_count.value())
 
         btn_remove_slot.clicked.connect(remove_slot_row)
         btn_row.addWidget(btn_remove_slot)
 
-        btn_open_json = QPushButton("Edit config.json in Notepad")
+        btn_open_json = QPushButton("Edit config.json")
         btn_open_json.setProperty("class", "secondary")
         btn_open_json.clicked.connect(lambda: subprocess.Popen(f'notepad.exe "{CONFIG_PATH}"', shell=True))
         btn_row.addWidget(btn_open_json)
 
         btn_row.addStretch()
-        layout.addLayout(btn_row)
+        tbl_v.addLayout(btn_row)
+        layout.addWidget(tbl_card)
 
         return widget
 
     def create_performance_tab(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(14)
 
-        grp_mem = QGroupBox("Active Memory Diagnostics")
-        v_mem = QVBoxLayout(grp_mem)
+        card_mem, v_mem = self._make_card(
+            "Active Memory Diagnostics",
+            "Monitor process working set footprint and trigger manual garbage collection or Win32 working-set trimming."
+        )
 
         self.lbl_mem_usage = QLabel(f"Current Process Working Set: {get_process_memory_mb()} MB")
-        self.lbl_mem_usage.setStyleSheet("font-size: 14px; font-weight: bold; color: #10b981;")
+        self.lbl_mem_usage.setStyleSheet("font-size: 13px; font-weight: 700; color: #34d399;")
         v_mem.addWidget(self.lbl_mem_usage)
 
         self.chk_auto_trim = QCheckBox("Automatically trim process working set when radial menu is hidden")
         self.chk_auto_trim.setChecked(self.config.get("settings", {}).get("auto_trim_memory", True))
         v_mem.addWidget(self.chk_auto_trim)
 
-        # Performance Refresh Buttons
         h_actions = QHBoxLayout()
         btn_collect = QPushButton("Run Garbage Collection (gc.collect)")
         btn_collect.setProperty("class", "secondary")
@@ -1783,15 +2252,18 @@ class SettingsDialog(QDialog):
         btn_trim.setProperty("class", "secondary")
         btn_trim.clicked.connect(self.on_manual_trim)
         h_actions.addWidget(btn_trim)
+        h_actions.addStretch()
         v_mem.addLayout(h_actions)
+        layout.addWidget(card_mem)
 
-        layout.addWidget(grp_mem)
-
-        grp_fps = QGroupBox("Rendering Performance")
-        v_fps = QVBoxLayout(grp_fps)
-
+        card_fps, v_fps = self._make_card(
+            "Rendering Performance",
+            "Select target animation frame rate cap for the translucent overlay."
+        )
         h_fps = QHBoxLayout()
-        h_fps.addWidget(QLabel("Target Frame Rate limit:"))
+        lbl_fps = QLabel("Target Frame Rate Limit:")
+        lbl_fps.setObjectName("FieldLabel")
+        h_fps.addWidget(lbl_fps)
         self.combo_fps = QComboBox()
         self.combo_fps.addItems(["60 FPS (Ultra Smooth)", "30 FPS (Power Saver)", "15 FPS (Minimal)"])
         current_fps = self.config.get("settings", {}).get("fps_limit", 60)
@@ -1801,30 +2273,36 @@ class SettingsDialog(QDialog):
             self.combo_fps.setCurrentIndex(2)
         else:
             self.combo_fps.setCurrentIndex(0)
-        h_fps.addWidget(self.combo_fps)
+        h_fps.addWidget(self.combo_fps, 1)
         v_fps.addLayout(h_fps)
 
-        layout.addWidget(grp_fps)
+        layout.addWidget(card_fps)
         layout.addStretch()
         return widget
 
     def create_safe_mode_tab(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(14)
 
-        grp_safe = QGroupBox("Crash Guard & Safe Mode")
-        v_safe = QVBoxLayout(grp_safe)
+        card_safe, v_safe = self._make_card(
+            "Crash Guard & Safe Mode",
+            "Inspect crash diagnostics or save a backup snapshot of your current configuration."
+        )
 
         status_text = "Status: ACTIVE (Running with Fail-Safe settings)" if self.is_safe_mode else "Status: Inactive (Normal Mode)"
-        status_color = "#f59e0b" if self.is_safe_mode else "#10b981"
+        status_color = "#f59e0b" if self.is_safe_mode else "#34d399"
         self.lbl_safe_status = QLabel(status_text)
-        self.lbl_safe_status.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {status_color};")
+        self.lbl_safe_status.setStyleSheet(f"font-size: 13px; font-weight: 700; color: {status_color};")
         v_safe.addWidget(self.lbl_safe_status)
 
-        v_safe.addWidget(QLabel(
-            "Safe Mode starts Radial Access with minimal fail-safe shortcuts, disables heavy animations,\n"
-            "and ensures access even if config.json was corrupted or external programs crash."
-        ))
+        desc_lbl = QLabel(
+            "Safe Mode starts Radial Access with minimal fail-safe shortcuts, disables heavy animations, "
+            "and preserves availability even if config.json was corrupted or external commands fail."
+        )
+        desc_lbl.setWordWrap(True)
+        v_safe.addWidget(desc_lbl)
 
         h_safe_btns = QHBoxLayout()
         btn_view_crash_log = QPushButton("View Crash Log (crash.log)")
@@ -1836,19 +2314,20 @@ class SettingsDialog(QDialog):
         btn_backup.setProperty("class", "secondary")
         btn_backup.clicked.connect(self.create_config_backup)
         h_safe_btns.addWidget(btn_backup)
+        h_safe_btns.addStretch()
         v_safe.addLayout(h_safe_btns)
+        layout.addWidget(card_safe)
 
-        layout.addWidget(grp_safe)
-
-        grp_recovery = QGroupBox("Disaster Recovery Actions")
-        v_rec = QVBoxLayout(grp_recovery)
-
+        card_rec, v_rec = self._make_card(
+            "Disaster Recovery Actions",
+            "Restore all Radial Access slots, hotkeys, and appearance preferences to factory defaults."
+        )
         btn_restore_defaults = QPushButton("Reset Configuration to Factory Defaults")
         btn_restore_defaults.setProperty("class", "danger")
         btn_restore_defaults.clicked.connect(self.restore_factory_defaults)
-        v_rec.addWidget(btn_restore_defaults)
+        v_rec.addWidget(btn_restore_defaults, 0, Qt.AlignmentFlag.AlignLeft)
 
-        layout.addWidget(grp_recovery)
+        layout.addWidget(card_rec)
         layout.addStretch()
         return widget
 

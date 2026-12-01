@@ -60,33 +60,33 @@ export const CalculatorModal: React.FC<CalculatorModalProps> = ({ isOpen, onClos
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
-      <div className="relative w-full max-w-sm bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-3 border-b border-slate-800 bg-slate-950/70">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
+      <div className="relative w-full max-w-sm bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/15 bg-black/45">
           <div className="flex items-center gap-2 text-white text-xs font-semibold">
-            <Calculator className="w-4 h-4 text-sky-400" />
+            <Calculator className="w-4 h-4 text-white" />
             <span>Radial Calculator</span>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-white">
+          <button onClick={onClose} className="text-zinc-400 hover:text-white cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Display Screen */}
-        <div className="p-4 bg-slate-950 flex flex-col justify-end text-right border-b border-slate-800 h-28">
-          <span className="text-xs text-slate-400 font-mono tracking-wider overflow-x-auto whitespace-nowrap mb-1">
+        <div className="p-4 bg-black/60 flex flex-col justify-end text-right border-b border-white/15 h-28">
+          <span className="text-xs text-zinc-400 font-mono tracking-wider overflow-x-auto whitespace-nowrap mb-1">
             {expr || '0'}
           </span>
           <span className="text-2xl font-bold text-white font-mono">{result || '0'}</span>
         </div>
 
         {/* Buttons Grid */}
-        <div className="p-4 grid grid-cols-4 gap-2 bg-slate-900">
+        <div className="p-4 grid grid-cols-4 gap-2">
           {['C', '(', ')', '÷'].map((btn) => (
             <button
               key={btn}
               onClick={() => (btn === 'C' ? handleClear() : handleInput(btn))}
-              className="h-10 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-400 border border-slate-700/50"
+              className="h-10 text-xs font-semibold rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-white border border-white/15 cursor-pointer"
             >
               {btn}
             </button>
@@ -95,10 +95,10 @@ export const CalculatorModal: React.FC<CalculatorModalProps> = ({ isOpen, onClos
             <button
               key={btn}
               onClick={() => handleInput(btn)}
-              className={`h-10 text-xs font-semibold rounded-lg ${
+              className={`h-10 text-xs font-semibold rounded-xl cursor-pointer ${
                 btn === '×'
-                  ? 'bg-slate-800 hover:bg-slate-700 text-sky-400 border border-slate-700/50'
-                  : 'bg-slate-800/60 hover:bg-slate-800 text-white'
+                  ? 'bg-white/[0.08] hover:bg-white/[0.14] text-white border border-white/15'
+                  : 'bg-white/[0.04] hover:bg-white/[0.1] text-white border border-white/10'
               }`}
             >
               {btn}
@@ -108,10 +108,10 @@ export const CalculatorModal: React.FC<CalculatorModalProps> = ({ isOpen, onClos
             <button
               key={btn}
               onClick={() => handleInput(btn)}
-              className={`h-10 text-xs font-semibold rounded-lg ${
+              className={`h-10 text-xs font-semibold rounded-xl cursor-pointer ${
                 btn === '-'
-                  ? 'bg-slate-800 hover:bg-slate-700 text-sky-400 border border-slate-700/50'
-                  : 'bg-slate-800/60 hover:bg-slate-800 text-white'
+                  ? 'bg-white/[0.08] hover:bg-white/[0.14] text-white border border-white/15'
+                  : 'bg-white/[0.04] hover:bg-white/[0.1] text-white border border-white/10'
               }`}
             >
               {btn}
@@ -121,10 +121,10 @@ export const CalculatorModal: React.FC<CalculatorModalProps> = ({ isOpen, onClos
             <button
               key={btn}
               onClick={() => handleInput(btn)}
-              className={`h-10 text-xs font-semibold rounded-lg ${
+              className={`h-10 text-xs font-semibold rounded-xl cursor-pointer ${
                 btn === '+'
-                  ? 'bg-slate-800 hover:bg-slate-700 text-sky-400 border border-slate-700/50'
-                  : 'bg-slate-800/60 hover:bg-slate-800 text-white'
+                  ? 'bg-white/[0.08] hover:bg-white/[0.14] text-white border border-white/15'
+                  : 'bg-white/[0.04] hover:bg-white/[0.1] text-white border border-white/10'
               }`}
             >
               {btn}
@@ -132,25 +132,25 @@ export const CalculatorModal: React.FC<CalculatorModalProps> = ({ isOpen, onClos
           ))}
           <button
             onClick={() => handleInput('0')}
-            className="h-10 text-xs font-semibold rounded-lg bg-slate-800/60 hover:bg-slate-800 text-white"
+            className="h-10 text-xs font-semibold rounded-xl bg-white/[0.04] hover:bg-white/[0.1] text-white border border-white/10 cursor-pointer"
           >
             0
           </button>
           <button
             onClick={() => handleInput('.')}
-            className="h-10 text-xs font-semibold rounded-lg bg-slate-800/60 hover:bg-slate-800 text-white"
+            className="h-10 text-xs font-semibold rounded-xl bg-white/[0.04] hover:bg-white/[0.1] text-white border border-white/10 cursor-pointer"
           >
             .
           </button>
           <button
             onClick={handleBackspace}
-            className="h-10 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300"
+            className="h-10 text-xs font-semibold rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-zinc-200 border border-white/15 cursor-pointer"
           >
             ⌫
           </button>
           <button
             onClick={handleEvaluate}
-            className="h-10 text-xs font-semibold rounded-lg bg-sky-600 hover:bg-sky-500 text-white shadow-md shadow-sky-900/40"
+            className="h-10 text-xs font-semibold rounded-xl bg-white hover:bg-neutral-200 text-neutral-950 cursor-pointer"
           >
             =
           </button>
@@ -158,7 +158,7 @@ export const CalculatorModal: React.FC<CalculatorModalProps> = ({ isOpen, onClos
 
         {/* Mini History log */}
         {history.length > 0 && (
-          <div className="px-4 py-2 border-t border-slate-800 bg-slate-950/60 text-[10px] text-slate-400 max-h-20 overflow-y-auto font-mono">
+          <div className="px-4 py-2 border-t border-white/15 bg-black/50 text-[10px] text-zinc-400 max-h-20 overflow-y-auto font-mono">
             {history.map((h, i) => (
               <div key={i} className="truncate">
                 {h}
@@ -203,22 +203,22 @@ export const NotesModal: React.FC<NotesModalProps> = ({ isOpen, onClose, notesTe
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
-      <div className="relative w-full max-w-lg bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-3 border-b border-slate-800 bg-slate-950/70">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
+      <div className="relative w-full max-w-lg bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/15 bg-black/45">
           <div className="flex items-center gap-2 text-white text-xs font-semibold">
-            <PenTool className="w-4 h-4 text-emerald-400" />
+            <PenTool className="w-4 h-4 text-white" />
             <span>Radial Quick Notes</span>
           </div>
           <div className="flex items-center gap-1">
             <button
               onClick={handleCopy}
-              className="p-1.5 text-slate-400 hover:text-white rounded hover:bg-slate-800 transition-colors"
+              className="p-1.5 text-zinc-400 hover:text-white rounded-lg hover:bg-white/[0.08] transition-colors cursor-pointer"
               title="Copy all notes"
             >
-              {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+              {copied ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
             </button>
-            <button onClick={onClose} className="p-1.5 text-slate-400 hover:text-white rounded hover:bg-slate-800">
+            <button onClick={onClose} className="p-1.5 text-zinc-400 hover:text-white rounded-lg hover:bg-white/[0.08] cursor-pointer">
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -228,17 +228,17 @@ export const NotesModal: React.FC<NotesModalProps> = ({ isOpen, onClose, notesTe
           value={content}
           onChange={(e) => setContent(e.target.value)}
           placeholder="Capture your thoughts, ideas, or quick clipboard contents here..."
-          className="w-full h-64 p-4 font-mono text-xs bg-slate-950 text-slate-100 resize-none focus:outline-none border-none leading-relaxed"
+          className="w-full h-64 p-4 font-mono text-xs bg-black/60 text-zinc-100 resize-none focus:outline-none border-none leading-relaxed"
           autoFocus
         />
 
-        <div className="px-5 py-3 border-t border-slate-800 bg-slate-900/60 flex items-center justify-between">
-          <span className="text-[11px] text-slate-400 font-mono">
+        <div className="px-5 py-3.5 border-t border-white/15 bg-black/50 flex items-center justify-between">
+          <span className="text-[11px] text-zinc-400 font-mono">
             {content.trim() ? content.trim().split(/\s+/).length : 0} words · {content.length} characters
           </span>
           <button
             onClick={handleSave}
-            className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium rounded-lg transition-colors shadow-sm"
+            className="px-4 py-1.5 bg-white hover:bg-neutral-200 text-neutral-950 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
           >
             Save Notes
           </button>
@@ -301,14 +301,14 @@ export const ColorPaletteModal: React.FC<ColorPaletteModalProps> = ({ isOpen, on
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
-      <div className="relative w-full max-w-sm bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-3 border-b border-slate-800 bg-slate-950/70">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
+      <div className="relative w-full max-w-sm bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/15 bg-black/45">
           <div className="flex items-center gap-2 text-white text-xs font-semibold">
-            <Palette className="w-4 h-4 text-fuchsia-400" />
+            <Palette className="w-4 h-4 text-white" />
             <span>Radial Color Lab</span>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-white">
+          <button onClick={onClose} className="text-zinc-400 hover:text-white cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -318,9 +318,9 @@ export const ColorPaletteModal: React.FC<ColorPaletteModalProps> = ({ isOpen, on
           className="h-28 flex items-end p-4 transition-colors"
           style={{ backgroundColor: selectedHex }}
         >
-          <div className="bg-black/60 backdrop-blur-md px-3 py-1.5 rounded-lg flex items-center justify-between w-full text-white text-xs font-mono">
+          <div className="bg-black/70 backdrop-blur-md border border-white/20 px-3 py-1.5 rounded-lg flex items-center justify-between w-full text-white text-xs font-mono">
             <span>{selectedHex.toUpperCase()}</span>
-            <span className="text-[10px] text-slate-300">{rgbString}</span>
+            <span className="text-[10px] text-zinc-300">{rgbString}</span>
           </div>
         </div>
 
@@ -336,10 +336,10 @@ export const ColorPaletteModal: React.FC<ColorPaletteModalProps> = ({ isOpen, on
             <div className="flex-1 flex gap-2">
               <button
                 onClick={() => copyToClipboard(selectedHex.toUpperCase())}
-                className="flex-1 py-1.5 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg border border-slate-700 flex items-center justify-center gap-1 font-mono"
+                className="flex-1 py-1.5 text-xs bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 rounded-xl border border-white/20 flex items-center justify-center gap-1 font-mono cursor-pointer"
               >
                 {copiedColor === selectedHex.toUpperCase() ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  <Check className="w-3.5 h-3.5 text-white" />
                 ) : (
                   <Copy className="w-3.5 h-3.5" />
                 )}
@@ -347,10 +347,10 @@ export const ColorPaletteModal: React.FC<ColorPaletteModalProps> = ({ isOpen, on
               </button>
               <button
                 onClick={() => copyToClipboard(rgbString)}
-                className="flex-1 py-1.5 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg border border-slate-700 flex items-center justify-center gap-1 font-mono"
+                className="flex-1 py-1.5 text-xs bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 rounded-xl border border-white/20 flex items-center justify-center gap-1 font-mono cursor-pointer"
               >
                 {copiedColor === rgbString ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  <Check className="w-3.5 h-3.5 text-white" />
                 ) : (
                   <Copy className="w-3.5 h-3.5" />
                 )}
@@ -360,7 +360,7 @@ export const ColorPaletteModal: React.FC<ColorPaletteModalProps> = ({ isOpen, on
           </div>
 
           <div>
-            <span className="text-[11px] font-medium text-slate-400 mb-2 block">Quick Swatches</span>
+            <span className="text-[11px] font-medium text-zinc-400 mb-2 block">Quick Swatches</span>
             <div className="grid grid-cols-8 gap-2">
               {samplePalette.map((col) => (
                 <button
@@ -369,10 +369,10 @@ export const ColorPaletteModal: React.FC<ColorPaletteModalProps> = ({ isOpen, on
                     setSelectedHex(col);
                     soundManager.playHoverTick(0);
                   }}
-                  className="w-full aspect-square rounded-md transition-transform hover:scale-110 shadow-sm"
+                  className="w-full aspect-square rounded-md transition-transform hover:scale-110 cursor-pointer"
                   style={{
                     backgroundColor: col,
-                    border: selectedHex === col ? '2px solid #ffffff' : '1px solid rgba(255,255,255,0.1)',
+                    border: selectedHex === col ? '2px solid #ffffff' : '1px solid rgba(255,255,255,0.15)',
                   }}
                 />
               ))}
@@ -431,29 +431,29 @@ export const FocusTimerModal: React.FC<FocusTimerModalProps> = ({ isOpen, onClos
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
-      <div className="relative w-full max-w-xs bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-center">
-        <div className="flex items-center justify-between px-5 py-3 border-b border-slate-800 bg-slate-950/70">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
+      <div className="relative w-full max-w-xs bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden text-center">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/15 bg-black/45">
           <div className="flex items-center gap-2 text-white text-xs font-semibold">
-            <Clock className="w-4 h-4 text-amber-400" />
+            <Clock className="w-4 h-4 text-white" />
             <span>Radial Focus Timer</span>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-white">
+          <button onClick={onClose} className="text-zinc-400 hover:text-white cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="p-6 flex flex-col items-center">
           {/* Mode Switcher */}
-          <div className="flex items-center p-1 bg-slate-800 rounded-lg mb-6">
+          <div className="flex items-center p-1 bg-white/[0.04] border border-white/15 rounded-xl mb-6">
             <button
               onClick={() => {
                 setMode('work');
                 setSecondsLeft(25 * 60);
                 setIsRunning(false);
               }}
-              className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
-                mode === 'work' ? 'bg-amber-600 text-white' : 'text-slate-400 hover:text-white'
+              className={`px-3 py-1 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
+                mode === 'work' ? 'bg-white text-neutral-950 font-semibold' : 'text-zinc-400 hover:text-white'
               }`}
             >
               25m Focus
@@ -464,8 +464,8 @@ export const FocusTimerModal: React.FC<FocusTimerModalProps> = ({ isOpen, onClos
                 setSecondsLeft(5 * 60);
                 setIsRunning(false);
               }}
-              className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
-                mode === 'break' ? 'bg-amber-600 text-white' : 'text-slate-400 hover:text-white'
+              className={`px-3 py-1 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
+                mode === 'break' ? 'bg-white text-neutral-950 font-semibold' : 'text-zinc-400 hover:text-white'
               }`}
             >
               5m Break
@@ -481,7 +481,7 @@ export const FocusTimerModal: React.FC<FocusTimerModalProps> = ({ isOpen, onClos
                 r="70"
                 stroke="currentColor"
                 strokeWidth="6"
-                className="text-slate-800"
+                className="text-white/10"
                 fill="transparent"
               />
               <circle
@@ -490,7 +490,7 @@ export const FocusTimerModal: React.FC<FocusTimerModalProps> = ({ isOpen, onClos
                 r="70"
                 stroke="currentColor"
                 strokeWidth="6"
-                className="text-amber-500 transition-all duration-300"
+                className="text-white transition-all duration-300"
                 fill="transparent"
                 strokeDasharray={2 * Math.PI * 70}
                 strokeDashoffset={2 * Math.PI * 70 * (1 - progressPercent / 100)}
@@ -499,7 +499,7 @@ export const FocusTimerModal: React.FC<FocusTimerModalProps> = ({ isOpen, onClos
             </svg>
             <div className="absolute flex flex-col items-center">
               <span className="text-3xl font-bold font-mono text-white">{timeFormatted}</span>
-              <span className="text-[10px] text-slate-400 uppercase tracking-wider mt-1">{mode}</span>
+              <span className="text-[10px] text-zinc-400 uppercase tracking-wider mt-1">{mode}</span>
             </div>
           </div>
 
@@ -510,10 +510,10 @@ export const FocusTimerModal: React.FC<FocusTimerModalProps> = ({ isOpen, onClos
                 setIsRunning(!isRunning);
                 soundManager.playActionChime(true);
               }}
-              className={`px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+              className={`px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
                 isRunning
-                  ? 'bg-amber-500/20 border border-amber-500/40 text-amber-300 hover:bg-amber-500/30'
-                  : 'bg-amber-600 hover:bg-amber-500 text-white shadow-lg shadow-amber-900/30'
+                  ? 'bg-white/[0.1] border border-white/30 text-white hover:bg-white/[0.16]'
+                  : 'bg-white hover:bg-neutral-200 text-neutral-950'
               }`}
             >
               {isRunning ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-current" />}
@@ -521,7 +521,7 @@ export const FocusTimerModal: React.FC<FocusTimerModalProps> = ({ isOpen, onClos
             </button>
             <button
               onClick={resetTimer}
-              className="p-2 text-slate-400 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-xl transition-colors border border-slate-700"
+              className="p-2 text-zinc-400 hover:text-white bg-white/[0.06] hover:bg-white/[0.12] rounded-xl transition-colors border border-white/20 cursor-pointer"
               title="Reset timer"
             >
               <RotateCcw className="w-4 h-4" />
@@ -620,58 +620,58 @@ export const TextTransformerModal: React.FC<TextTransformerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
-      <div className="relative w-full max-w-lg bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-3 border-b border-slate-800 bg-slate-950/70">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
+      <div className="relative w-full max-w-lg bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/15 bg-black/45">
           <div className="flex items-center gap-2 text-white text-xs font-semibold">
-            <Sparkles className="w-4 h-4 text-purple-400" />
+            <Sparkles className="w-4 h-4 text-white" />
             <span>Radial Text Transformer</span>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-white">
+          <button onClick={onClose} className="text-zinc-400 hover:text-white cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-4 flex flex-wrap gap-1.5 border-b border-slate-800 bg-slate-900/60">
+        <div className="p-4 flex flex-wrap gap-1.5 border-b border-white/15 bg-black/35">
           <button
             onClick={() => transform('upper')}
-            className="px-2.5 py-1 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-md border border-slate-700"
+            className="px-2.5 py-1 text-xs bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 rounded-lg border border-white/15 cursor-pointer"
           >
             UPPERCASE
           </button>
           <button
             onClick={() => transform('lower')}
-            className="px-2.5 py-1 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-md border border-slate-700"
+            className="px-2.5 py-1 text-xs bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 rounded-lg border border-white/15 cursor-pointer"
           >
             lowercase
           </button>
           <button
             onClick={() => transform('title')}
-            className="px-2.5 py-1 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-md border border-slate-700"
+            className="px-2.5 py-1 text-xs bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 rounded-lg border border-white/15 cursor-pointer"
           >
             Title Case
           </button>
           <button
             onClick={() => transform('slug')}
-            className="px-2.5 py-1 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-md border border-slate-700"
+            className="px-2.5 py-1 text-xs bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 rounded-lg border border-white/15 cursor-pointer"
           >
             kebab-slug
           </button>
           <button
             onClick={() => transform('json_prettify')}
-            className="px-2.5 py-1 text-xs bg-slate-800 hover:bg-slate-700 text-purple-300 rounded-md border border-slate-700"
+            className="px-2.5 py-1 text-xs bg-white/[0.06] hover:bg-white/[0.12] text-white rounded-lg border border-white/25 cursor-pointer"
           >
             Prettify JSON
           </button>
           <button
             onClick={() => transform('base64_encode')}
-            className="px-2.5 py-1 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-md border border-slate-700"
+            className="px-2.5 py-1 text-xs bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 rounded-lg border border-white/15 cursor-pointer"
           >
             Base64 Enc
           </button>
           <button
             onClick={() => transform('base64_decode')}
-            className="px-2.5 py-1 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-md border border-slate-700"
+            className="px-2.5 py-1 text-xs bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 rounded-lg border border-white/15 cursor-pointer"
           >
             Base64 Dec
           </button>
@@ -681,21 +681,21 @@ export const TextTransformerModal: React.FC<TextTransformerModalProps> = ({
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="Paste or type text to transform..."
-          className="w-full h-56 p-4 font-mono text-xs bg-slate-950 text-slate-100 resize-none focus:outline-none border-none leading-relaxed"
+          className="w-full h-56 p-4 font-mono text-xs bg-black/60 text-zinc-100 resize-none focus:outline-none border-none leading-relaxed"
         />
 
-        <div className="px-5 py-3 border-t border-slate-800 bg-slate-900/60 flex items-center justify-between">
+        <div className="px-5 py-3.5 border-t border-white/15 bg-black/50 flex items-center justify-between">
           <button
             onClick={handleCopy}
-            className="px-3 py-1.5 text-xs text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg border border-slate-700 flex items-center gap-1.5"
+            className="px-3 py-1.5 text-xs text-zinc-300 hover:text-white bg-white/[0.06] hover:bg-white/[0.12] rounded-xl border border-white/20 flex items-center gap-1.5 cursor-pointer"
           >
-            {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+            {copied ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
             <span>Copy Text</span>
           </button>
           {onApplyText && (
             <button
               onClick={handleApply}
-              className="px-3.5 py-1.5 bg-purple-600 hover:bg-purple-500 text-white text-xs font-medium rounded-lg shadow-sm"
+              className="px-4 py-1.5 bg-white hover:bg-neutral-200 text-neutral-950 text-xs font-semibold rounded-xl cursor-pointer"
             >
               Insert into Document
             </button>

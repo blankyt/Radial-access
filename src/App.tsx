@@ -547,6 +547,7 @@ export default function App() {
         onOpenBenchmark={() => setIsBenchmarkOpen(true)}
         onOpenPacks={() => setIsPacksOpen(true)}
         onOpenWindowsNative={() => setIsWindowsNativeOpen(true)}
+        onSwitchContext={handleSwitchContext}
         onDropFiles={handleDropFiles}
         lastActionMessage={statusNotification}
         bufferText={bufferText}
@@ -675,18 +676,18 @@ export default function App() {
       />
 
 
-      {/* Floating Glowing Trigger Orb */}
+      {/* Floating Monochrome Glass Trigger */}
       <div className="fixed bottom-6 right-6 z-40">
         <button
+          type="button"
           onClick={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
             openRadialAt(rect.left - 130, rect.top - 130);
           }}
-          className="group relative w-12 h-12 rounded-full bg-gradient-to-tr from-sky-500 via-indigo-500 to-purple-600 flex items-center justify-center text-white shadow-xl shadow-sky-500/25 hover:shadow-sky-500/50 hover:scale-105 active:scale-95 transition-all"
-          title="Click to summon Radial Menu at cursor (or Right-Click / Space anywhere)"
+          className="group relative w-12 h-12 rounded-full bg-neutral-950/85 backdrop-blur-2xl border border-white/30 hover:border-white/65 flex items-center justify-center text-white shadow-[0_12px_36px_rgba(0,0,0,0.85)] hover:scale-105 active:scale-95 transition-all cursor-pointer"
+          title="Summon Radial Menu"
         >
-          <div className="absolute inset-0 rounded-full bg-sky-400 opacity-20 blur-md group-hover:opacity-40 transition-opacity" />
-          <Compass className="w-6 h-6 animate-spin-slow relative z-10" />
+          <Compass className="w-5 h-5 text-white" />
           <span className="sr-only">Summon Radial Menu</span>
         </button>
       </div>

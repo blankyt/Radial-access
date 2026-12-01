@@ -20,11 +20,11 @@ interface RadialSectorProps {
   reducedMotion?: boolean;
   isDualRing?: boolean;
   ring?: 0 | 1;
-  onSelect: () => void;
-  onHover: () => void;
+  onSelect: (item: RadialItem) => void;
+  onHover: (index: number) => void;
 }
 
-export const RadialSector: React.FC<RadialSectorProps> = ({
+const RadialSectorBase: React.FC<RadialSectorProps> = ({
   item,
   index,
   totalSectors,
@@ -79,84 +79,46 @@ export const RadialSector: React.FC<RadialSectorProps> = ({
   const truncatedLabel =
     displayLabel.length > maxLabelLength ? `${displayLabel.slice(0, maxLabelLength - 1)}…` : displayLabel;
 
-  // Directional outward vector for subtle tactile lift displacement
+  // Directional outward vector for hardware-accelerated GPU lift displacement
   const rad = ((centerAngle - 90) * Math.PI) / 180;
   const liftDistance = isDualRing ? 3.5 : 4.5;
   const liftX = Math.cos(rad) * liftDistance;
   const liftY = Math.sin(rad) * liftDistance;
+  const hoverScale = isDualRing ? 1.015 : 1.02;
 
   return (
     <g
-      className="cursor-pointer transition-transform duration-150 ease-out origin-center select-none"
+      className={`cursor-pointer select-none ${reducedMotion ? '' : 'transition-transform duration-75 ease-out'}`}
       style={{
         transform: isHovered
-          ? `translate(${liftX}px, ${liftY}px) scale(${isDualRing ? 1.02 : 1.026})`
-          : 'translate(0px, 0px) scale(1)',
+          ? `translate3d(${liftX}px, ${liftY}px, 0) scale3d(${hoverScale}, ${hoverScale}, 1)`
+          : 'translate3d(0px, 0px, 0) scale3d(1, 1, 1)',
         transformOrigin: `${centerX}px ${centerY}px`,
+        willChange: isHovered ? 'transform' : 'auto',
       }}
-      onClick={onSelect}
-      onMouseEnter={onHover}
+      onClick={() => onSelect(item)}
+      onMouseEnter={() => onHover(index)}
     >
-      {/* Sector Arc Background with tactile glow */}
+      {/* Sector Arc Background with crisp GPU-friendly fill & stroke */}
       <path
         d={pathD}
         fill={isAddSlot ? 'rgba(20, 25, 40, 0.45)' : isHovered ? themeSectorHover : themeSectorNormal}
         stroke={isAddSlot ? 'rgba(255, 255, 255, 0.25)' : isHovered ? itemColor : 'rgba(255, 255, 255, 0.12)'}
-        strokeWidth={isHovered ? 2.5 : isAddSlot ? 1.5 : 1}
+        strokeWidth={isHovered ? 2.25 : isAddSlot ? 1.5 : 1}
         strokeDasharray={isAddSlot ? '4 3' : undefined}
-        filter={isHovered ? `drop-shadow(0 0 12px ${itemColor}99)` : undefined}
-        className="transition-all duration-150"
+        className={reducedMotion ? '' : 'transition-colors duration-75'}
       />
-
-      {/* Subtle expanding ripple wave overlay when slot is hovered (omitted in reduced motion) */}
-      {isHovered && !isAddSlot && !reducedMotion && (
-        <path
-          key={`ripple-wave-${index}-${ring}`}
-          d={pathD}
-          fill="none"
-          stroke={itemColor}
-          strokeWidth={2.5}
-          className="animate-sector-ripple pointer-events-none"
-          style={{ transformOrigin: `${centerX}px ${centerY}px` }}
-        />
-      )}
-
-      {/* Shimmer highlight stroke along outer rim on hover */}
-      {isHovered && !isAddSlot && !reducedMotion && (
-        <path
-          d={pathD}
-          fill="none"
-          stroke={itemColor}
-          strokeWidth={3}
-          className="animate-highlight-sheen pointer-events-none"
-        />
-      )}
-
-      {/* Expanding tactile ripple ring behind the icon */}
-      {isHovered && !isAddSlot && !reducedMotion && (
-        <circle
-          key={`icon-ripple-${index}-${ring}`}
-          cx={iconPos.x}
-          cy={iconPos.y}
-          r={12}
-          fill="none"
-          stroke={itemColor}
-          strokeWidth={2}
-          className="animate-icon-ripple pointer-events-none"
-          style={{ transformOrigin: `${iconPos.x}px ${iconPos.y}px` }}
-        />
-      )}
 
       {/* Faint Beginner Flick Direction Hint Vector (N, NE, E...) */}
       {showDirectionHints && !isAddSlot && (
-        <g transform={`translate(${hintPos.x}, ${hintPos.y})`} className="pointer-events-none select-none opacity-45 hover:opacity-90">
+        <g transform={`translate(${hintPos.x}, ${hintPos.y})`} className="pointer-events-none select-none opacity-45">
           <text
             x={0}
             y={0}
             textAnchor="middle"
             dominantBaseline="central"
             fill={isHovered ? itemColor : 'rgba(148, 163, 184, 0.7)'}
-            fontSize={isDualRing ? "7" : "8"}
+            fontSize={isDualRing ? '7' : '8'}
             fontFamily="monospace"
             fontWeight="600"
             className="tracking-tighter"
@@ -170,13 +132,13 @@ export const RadialSector: React.FC<RadialSectorProps> = ({
       <g transform={`translate(${iconPos.x - iconSize / 2}, ${iconPos.y - iconSize / 2})`}>
         <foreignObject width={iconSize} height={iconSize} className="overflow-visible pointer-events-none">
           <div
-            className={`flex items-center justify-center transition-all ${reducedMotion ? 'duration-0' : 'duration-150'}`}
+            className={`flex items-center justify-center ${reducedMotion ? '' : 'transition-transform duration-75 ease-out'}`}
             style={{
               width: `${iconSize}px`,
               height: `${iconSize}px`,
               color: isHovered ? '#ffffff' : itemColor,
-              filter: isHovered ? `drop-shadow(0 0 8px ${itemColor})` : undefined,
-              transform: isHovered && !reducedMotion ? 'scale(1.15)' : 'scale(1)',
+              transform: isHovered && !reducedMotion ? 'scale3d(1.12, 1.12, 1)' : 'scale3d(1, 1, 1)',
+              backfaceVisibility: 'hidden',
             }}
           >
             <DynamicIcon name={item.icon || (isFolder ? 'Folder' : 'Circle')} size={iconSize} />
@@ -184,7 +146,7 @@ export const RadialSector: React.FC<RadialSectorProps> = ({
         </foreignObject>
       </g>
 
-      {/* Sector Label with luminous contrast on hover */}
+      {/* Sector Label with crisp contrast on hover */}
       <text
         x={textPos.x}
         y={textPos.y}
@@ -193,10 +155,7 @@ export const RadialSector: React.FC<RadialSectorProps> = ({
         fill={isHovered ? '#ffffff' : isAddSlot ? 'rgba(148, 163, 184, 0.8)' : 'rgba(241, 245, 249, 0.85)'}
         fontSize={fontSize}
         fontWeight={isHovered ? '600' : '500'}
-        className="pointer-events-none tracking-tight font-sans transition-all duration-150"
-        style={{
-          filter: isHovered ? 'drop-shadow(0 1px 4px rgba(0,0,0,0.8))' : undefined,
-        }}
+        className={`pointer-events-none tracking-tight font-sans ${reducedMotion ? '' : 'transition-colors duration-75'}`}
       >
         {truncatedLabel}
       </text>
@@ -218,10 +177,10 @@ export const RadialSector: React.FC<RadialSectorProps> = ({
             textAnchor="middle"
             dominantBaseline="central"
             fill={isHovered ? itemColor : 'rgba(148, 163, 184, 0.6)'}
-            fontSize={isDualRing ? "7.5" : "8.5"}
+            fontSize={isDualRing ? '7.5' : '8.5'}
             fontFamily="monospace"
             fontWeight="bold"
-            className="pointer-events-none select-none transition-colors duration-150"
+            className="pointer-events-none select-none"
           >
             {item.shortcutKey}
           </text>
@@ -230,3 +189,6 @@ export const RadialSector: React.FC<RadialSectorProps> = ({
     </g>
   );
 };
+
+export const RadialSector = React.memo(RadialSectorBase);
+

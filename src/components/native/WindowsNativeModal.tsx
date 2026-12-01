@@ -181,44 +181,44 @@ pause
 `;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
-      <div className="bg-slate-900 border border-slate-700/80 rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
+      <div className="bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col shadow-[0_24px_80px_rgba(0,0,0,0.85)] overflow-hidden">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/60">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-sky-500 via-blue-600 to-indigo-600 flex items-center justify-center text-white shadow-lg shadow-sky-500/20">
+        <div className="px-7 py-5 border-b border-white/15 flex items-center justify-between bg-black/45">
+          <div className="flex items-center gap-3.5">
+            <div className="w-10 h-10 rounded-xl bg-white/[0.08] border border-white/25 flex items-center justify-center text-white">
               <Monitor className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-bold text-white tracking-tight">
-                  Radial Access for Windows (Python Native)
+              <div className="flex items-center gap-2.5">
+                <h2 className="text-base font-semibold text-white tracking-tight">
+                  Radial Access for Windows
                 </h2>
-                <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                  PyQt6 + Windows Desktop
+                <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-white/[0.06] text-zinc-300 border border-white/20">
+                  PyQt6 Desktop
                 </span>
               </div>
-              <p className="text-xs text-slate-400">
-                Run natively on your Windows PC outside the browser with global hotkey & gestures
+              <p className="text-xs text-zinc-400 mt-0.5">
+                Run natively on your Windows PC outside the browser with global hotkey and gestures
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+            className="p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Tab Bar */}
-        <div className="px-6 border-b border-slate-800 bg-slate-950/30 flex items-center gap-2 overflow-x-auto">
+        <div className="px-7 border-b border-white/15 bg-black/35 flex items-center justify-center gap-4 overflow-x-auto">
           <button
             onClick={() => setActiveTab('guide')}
-            className={`px-3 py-2.5 text-xs font-medium border-b-2 transition-colors flex items-center gap-2 ${
+            className={`px-3 py-3 text-xs font-medium border-b-2 transition-colors flex items-center gap-2 cursor-pointer whitespace-nowrap ${
               activeTab === 'guide'
-                ? 'border-sky-500 text-sky-400 font-semibold'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
+                ? 'border-white text-white font-semibold'
+                : 'border-transparent text-zinc-400 hover:text-zinc-200'
             }`}
           >
             <Terminal className="w-3.5 h-3.5" />
@@ -226,10 +226,10 @@ pause
           </button>
           <button
             onClick={() => setActiveTab('config')}
-            className={`px-3 py-2.5 text-xs font-medium border-b-2 transition-colors flex items-center gap-2 ${
+            className={`px-3 py-3 text-xs font-medium border-b-2 transition-colors flex items-center gap-2 cursor-pointer whitespace-nowrap ${
               activeTab === 'config'
-                ? 'border-sky-500 text-sky-400 font-semibold'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
+                ? 'border-white text-white font-semibold'
+                : 'border-transparent text-zinc-400 hover:text-zinc-200'
             }`}
           >
             <FileCode className="w-3.5 h-3.5" />
@@ -237,114 +237,114 @@ pause
           </button>
           <button
             onClick={() => setActiveTab('run_bat')}
-            className={`px-3 py-2.5 text-xs font-medium border-b-2 transition-colors flex items-center gap-2 ${
+            className={`px-3 py-3 text-xs font-medium border-b-2 transition-colors flex items-center gap-2 cursor-pointer whitespace-nowrap ${
               activeTab === 'run_bat'
-                ? 'border-sky-500 text-sky-400 font-semibold'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
+                ? 'border-white text-white font-semibold'
+                : 'border-transparent text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <Flame className="w-3.5 h-3.5 text-orange-400" />
+            <Flame className="w-3.5 h-3.5" />
             <span>run.bat</span>
           </button>
           <button
             onClick={() => setActiveTab('build_bat')}
-            className={`px-3 py-2.5 text-xs font-medium border-b-2 transition-colors flex items-center gap-2 ${
+            className={`px-3 py-3 text-xs font-medium border-b-2 transition-colors flex items-center gap-2 cursor-pointer whitespace-nowrap ${
               activeTab === 'build_bat'
-                ? 'border-sky-500 text-sky-400 font-semibold'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
+                ? 'border-white text-white font-semibold'
+                : 'border-transparent text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <Package className="w-3.5 h-3.5 text-purple-400" />
+            <Package className="w-3.5 h-3.5" />
             <span>build_exe.bat</span>
           </button>
         </div>
 
         {/* Tab Content */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+        <div className="flex-1 overflow-y-auto p-7 space-y-6">
           {activeTab === 'guide' && (
             <div className="space-y-6">
               {/* Highlight Banner */}
-              <div className="p-4 rounded-xl bg-gradient-to-r from-sky-950/60 via-indigo-950/40 to-slate-900 border border-sky-800/60 flex items-start gap-3">
-                <Sparkles className="w-5 h-5 text-sky-400 shrink-0 mt-0.5" />
-                <div className="text-xs text-slate-300 leading-relaxed">
-                  <span className="font-semibold text-white">All Python files have been added to your project:</span> Check the <code className="text-sky-300 font-mono bg-sky-950 px-1 py-0.5 rounded border border-sky-800">python-native/</code> directory in your cloned repo for <code className="text-slate-200">main.py</code>, <code className="text-slate-200">config.json</code>, <code className="text-slate-200">run.bat</code>, and <code className="text-slate-200">build_exe.bat</code>.
+              <div className="p-4 rounded-xl bg-white/[0.04] border border-white/20 flex items-start gap-3">
+                <Sparkles className="w-5 h-5 text-white shrink-0 mt-0.5" />
+                <div className="text-xs text-zinc-300 leading-relaxed">
+                  <span className="font-semibold text-white">All Python files are ready in your project:</span> Check the <code className="text-white font-mono bg-black/60 px-1.5 py-0.5 rounded border border-white/20">python-native/</code> directory for <code className="text-zinc-200">main.py</code>, <code className="text-zinc-200">config.json</code>, <code className="text-zinc-200">run.bat</code>, and <code className="text-zinc-200">build_exe.bat</code>.
                 </div>
               </div>
 
               {/* 3 Simple Steps */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2">
-                  <div className="w-7 h-7 rounded-lg bg-sky-500/20 text-sky-400 font-bold flex items-center justify-center text-xs">
+                <div className="p-4 rounded-xl bg-white/[0.04] border border-white/15 space-y-2">
+                  <div className="w-7 h-7 rounded-lg bg-white text-neutral-950 font-bold flex items-center justify-center text-xs">
                     1
                   </div>
                   <h3 className="text-xs font-semibold text-white">1-Click Launch</h3>
-                  <p className="text-[11px] text-slate-400 leading-normal">
-                    Double-click <code className="text-sky-300 font-mono">python-native\run.bat</code> on your Windows PC. It checks Python and launches immediately.
+                  <p className="text-[11px] text-zinc-400 leading-normal">
+                    Double-click <code className="text-zinc-200 font-mono">python-native\run.bat</code> on your Windows PC. It checks Python and launches immediately.
                   </p>
                 </div>
 
-                <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2">
-                  <div className="w-7 h-7 rounded-lg bg-indigo-500/20 text-indigo-400 font-bold flex items-center justify-center text-xs">
+                <div className="p-4 rounded-xl bg-white/[0.04] border border-white/15 space-y-2">
+                  <div className="w-7 h-7 rounded-lg bg-white text-neutral-950 font-bold flex items-center justify-center text-xs">
                     2
                   </div>
                   <h3 className="text-xs font-semibold text-white">Global Hotkey & Flick</h3>
-                  <p className="text-[11px] text-slate-400 leading-normal">
-                    Press <kbd className="px-1.5 py-0.5 bg-slate-800 border border-slate-700 rounded text-sky-300 font-mono text-[10px]">Alt + Space</kbd> anywhere in Windows! The wheel spawns directly at your cursor tip. Flick or click to trigger.
+                  <p className="text-[11px] text-zinc-400 leading-normal">
+                    Press <kbd className="px-1.5 py-0.5 bg-black/60 border border-white/20 rounded text-white font-mono text-[10px]">Alt + G</kbd> anywhere in Windows! The wheel spawns directly at your cursor tip. Flick or click to trigger.
                   </p>
                 </div>
 
-                <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2">
-                  <div className="w-7 h-7 rounded-lg bg-purple-500/20 text-purple-400 font-bold flex items-center justify-center text-xs">
+                <div className="p-4 rounded-xl bg-white/[0.04] border border-white/15 space-y-2">
+                  <div className="w-7 h-7 rounded-lg bg-white text-neutral-950 font-bold flex items-center justify-center text-xs">
                     3
                   </div>
                   <h3 className="text-xs font-semibold text-white">Build Standalone .EXE</h3>
-                  <p className="text-[11px] text-slate-400 leading-normal">
-                    Double-click <code className="text-purple-300 font-mono">python-native\build_exe.bat</code> to compile into <code className="text-slate-200">dist\RadialAccess.exe</code>.
+                  <p className="text-[11px] text-zinc-400 leading-normal">
+                    Double-click <code className="text-zinc-200 font-mono">python-native\build_exe.bat</code> to compile into <code className="text-zinc-200">dist\RadialAccess.exe</code>.
                   </p>
                 </div>
               </div>
 
               {/* Native Windows Capabilities */}
-              <div className="border border-slate-800 rounded-xl p-4 bg-slate-950/40 space-y-3">
-                <h3 className="text-xs font-semibold text-slate-200 uppercase tracking-wider flex items-center gap-2">
-                  <Monitor className="w-4 h-4 text-sky-400" />
+              <div className="border border-white/15 rounded-xl p-4 bg-white/[0.03] space-y-3">
+                <h3 className="text-xs font-semibold text-zinc-200 uppercase tracking-wider flex items-center gap-2">
+                  <Monitor className="w-4 h-4 text-white" />
                   <span>Native Windows Capabilities Included</span>
                 </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-slate-300">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-zinc-300">
                   <div className="flex items-center gap-2">
-                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <Check className="w-3.5 h-3.5 text-white shrink-0" />
                     <span>Launches any Windows .EXE program or shortcut</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <Check className="w-3.5 h-3.5 text-white shrink-0" />
                     <span>Opens folders directly in Windows File Explorer</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <Check className="w-3.5 h-3.5 text-white shrink-0" />
                     <span>Fires commands in PowerShell / Windows Terminal</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <Check className="w-3.5 h-3.5 text-white shrink-0" />
                     <span>Full sub-menu folder drilldown with Back button</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <Check className="w-3.5 h-3.5 text-white shrink-0" />
                     <span>System tray icon with quick settings & config reload</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    <span>Runs silently with 0% idle CPU footprint</span>
+                    <Check className="w-3.5 h-3.5 text-white shrink-0" />
+                    <span>Runs silently with minimal idle CPU footprint</span>
                   </div>
                 </div>
               </div>
 
               {/* Run on Startup Guide */}
-              <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2">
-                <h4 className="text-xs font-semibold text-slate-200">Run Automatically on Windows Boot</h4>
-                <p className="text-[11px] text-slate-400 leading-relaxed">
-                  1. Press <kbd className="px-1 py-0.2 bg-slate-800 rounded font-mono text-[10px]">Win + R</kbd>, type <code className="text-sky-300 font-mono">shell:startup</code> and hit Enter.
+              <div className="p-4 rounded-xl bg-white/[0.04] border border-white/15 space-y-2">
+                <h4 className="text-xs font-semibold text-white">Run Automatically on Windows Boot</h4>
+                <p className="text-[11px] text-zinc-400 leading-relaxed">
+                  1. Press <kbd className="px-1.5 py-0.5 bg-black/60 border border-white/20 rounded font-mono text-[10px] text-white">Win + R</kbd>, type <code className="text-zinc-200 font-mono">shell:startup</code> and hit Enter.
                   <br />
-                  2. Create a shortcut to <code className="text-slate-200 font-mono">RadialAccess.exe</code> (or <code className="text-slate-200 font-mono">run.bat</code>) and paste it into the Startup folder!
+                  2. Create a shortcut to <code className="text-zinc-200 font-mono">RadialAccess.exe</code> (or <code className="text-zinc-200 font-mono">run.bat</code>) and paste it into the Startup folder.
                 </p>
               </div>
             </div>
@@ -355,21 +355,21 @@ pause
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-xs font-semibold text-white">Live config.json Exporter</h3>
-                  <p className="text-[11px] text-slate-400">
+                  <p className="text-[11px] text-zinc-400">
                     Matches your current web radial items and customized settings.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => handleCopy(configContent, 'config')}
-                    className="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors"
+                    className="px-3 py-1.5 rounded-xl border border-white/20 bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-zinc-200 flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
-                    {copied === 'config' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copied === 'config' ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
                     <span>{copied === 'config' ? 'Copied!' : 'Copy JSON'}</span>
                   </button>
                   <button
                     onClick={handleDownloadConfig}
-                    className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-medium text-white flex items-center gap-1.5 shadow transition-colors"
+                    className="px-3.5 py-1.5 rounded-xl bg-white hover:bg-neutral-200 text-xs font-semibold text-neutral-950 flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>Download config.json</span>
@@ -378,7 +378,7 @@ pause
               </div>
 
               <div className="relative">
-                <pre className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-slate-300 font-mono text-xs overflow-x-auto max-h-[420px] leading-relaxed">
+                <pre className="p-4 rounded-xl bg-black/60 border border-white/20 text-zinc-200 font-mono text-xs overflow-x-auto max-h-[420px] leading-relaxed">
                   {configContent}
                 </pre>
               </div>
@@ -390,19 +390,19 @@ pause
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-xs font-semibold text-white">run.bat (Windows Launcher Script)</h3>
-                  <p className="text-[11px] text-slate-400">
-                    Double-click in your <code className="text-sky-300">python-native/</code> folder on Windows to start.
+                  <p className="text-[11px] text-zinc-400">
+                    Double-click in your <code className="text-zinc-200">python-native/</code> folder on Windows to start.
                   </p>
                 </div>
                 <button
                   onClick={() => handleCopy(runBatCode, 'run_bat')}
-                  className="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors"
+                  className="px-3 py-1.5 rounded-xl border border-white/20 bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-zinc-200 flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
-                  {copied === 'run_bat' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copied === 'run_bat' ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
                   <span>{copied === 'run_bat' ? 'Copied!' : 'Copy Script'}</span>
                 </button>
               </div>
-              <pre className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-emerald-400 font-mono text-xs overflow-x-auto max-h-[380px] leading-relaxed">
+              <pre className="p-4 rounded-xl bg-black/60 border border-white/20 text-zinc-200 font-mono text-xs overflow-x-auto max-h-[380px] leading-relaxed">
                 {runBatCode}
               </pre>
             </div>
@@ -413,19 +413,19 @@ pause
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-xs font-semibold text-white">build_exe.bat (PyInstaller Compiler)</h3>
-                  <p className="text-[11px] text-slate-400">
-                    Compiles a standalone, single-file <code className="text-purple-300">RadialAccess.exe</code>.
+                  <p className="text-[11px] text-zinc-400">
+                    Compiles a standalone, single-file <code className="text-zinc-200">RadialAccess.exe</code>.
                   </p>
                 </div>
                 <button
                   onClick={() => handleCopy(buildBatCode, 'build_bat')}
-                  className="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors"
+                  className="px-3 py-1.5 rounded-xl border border-white/20 bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-zinc-200 flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
-                  {copied === 'build_bat' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copied === 'build_bat' ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
                   <span>{copied === 'build_bat' ? 'Copied!' : 'Copy Script'}</span>
                 </button>
               </div>
-              <pre className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-purple-400 font-mono text-xs overflow-x-auto max-h-[380px] leading-relaxed">
+              <pre className="p-4 rounded-xl bg-black/60 border border-white/20 text-zinc-200 font-mono text-xs overflow-x-auto max-h-[380px] leading-relaxed">
                 {buildBatCode}
               </pre>
             </div>
@@ -433,13 +433,13 @@ pause
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3 border-t border-slate-800 bg-slate-950/60 flex items-center justify-between text-xs text-slate-400">
-          <span>Python directory: <code className="text-sky-300 font-mono bg-slate-900 px-1 py-0.5 rounded border border-slate-800">/python-native</code></span>
+        <div className="px-7 py-4 border-t border-white/15 bg-black/55 flex items-center justify-between text-xs text-zinc-400">
+          <span>Python directory: <code className="text-zinc-200 font-mono bg-white/[0.06] px-1.5 py-0.5 rounded border border-white/15">/python-native</code></span>
           <button
             onClick={onClose}
-            className="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition-colors"
+            className="px-5 py-2 rounded-xl bg-white hover:bg-neutral-200 text-neutral-950 text-xs font-semibold transition-colors cursor-pointer"
           >
-            Close
+            Done
           </button>
         </div>
       </div>

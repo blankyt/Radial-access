@@ -1,93 +1,163 @@
 @import "tailwindcss";
 
+@theme {
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  body {
+    background-color: #050507;
+    color: #f4f4f5;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
 @keyframes spin-slow {
   from {
-    transform: rotate(0deg);
+    transform: translateZ(0) rotate(0deg);
   }
   to {
-    transform: rotate(360deg);
+    transform: translateZ(0) rotate(360deg);
   }
 }
 
 .animate-spin-slow {
   animation: spin-slow 24s linear infinite;
+  will-change: transform;
 }
 
-/* Radial Sector Tactile Ripple & Highlight Animations */
-@keyframes sector-ripple {
-  0% {
-    opacity: 0.85;
-    stroke-width: 3px;
-    transform: scale(0.985);
-  }
-  60% {
-    opacity: 0.4;
-    stroke-width: 2px;
-  }
-  100% {
-    opacity: 0;
-    stroke-width: 1px;
-    transform: scale(1.04);
-  }
-}
-
-.animate-sector-ripple {
-  animation: sector-ripple 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-@keyframes sector-icon-pulse {
-  0% {
-    transform: scale(0.85);
-    opacity: 0.75;
-  }
-  60% {
-    transform: scale(1.4);
-    opacity: 0.35;
-  }
-  100% {
-    transform: scale(1.9);
+/* Hardware-accelerated radial menu entrance & layer transitions (compositor-only transform + opacity) */
+@keyframes radial-backdrop-in {
+  from {
     opacity: 0;
   }
-}
-
-.animate-icon-ripple {
-  animation: sector-icon-pulse 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-@keyframes highlight-sheen {
-  0% {
-    stroke-dashoffset: 40;
-    opacity: 0.5;
-  }
-  50% {
+  to {
     opacity: 1;
   }
-  100% {
-    stroke-dashoffset: 0;
-    opacity: 0.75;
+}
+
+@keyframes radial-wheel-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale3d(0.93, 0.93, 1);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, -50%, 0) scale3d(1, 1, 1);
   }
 }
 
-.animate-highlight-sheen {
-  stroke-dasharray: 8 16;
-  animation: highlight-sheen 0.6s ease-out forwards;
+@keyframes radial-submenu-in {
+  from {
+    opacity: 0.55;
+    transform: translateZ(0) scale3d(0.96, 0.96, 1);
+  }
+  to {
+    opacity: 1;
+    transform: translateZ(0) scale3d(1, 1, 1);
+  }
 }
 
-/* Custom scrollbars */
+@keyframes radial-tooltip-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, -44%, 0) scale3d(0.96, 0.96, 1);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, -50%, 0) scale3d(1, 1, 1);
+  }
+}
+
+@keyframes radial-bar-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* Reduced-frame 3-step CSS ripple burst (zero JS timers, 3 discrete GPU frames to prevent stutter) */
+@keyframes radial-ripple-stepped {
+  0% {
+    opacity: 0.55;
+    transform: translate3d(-50%, -50%, 0) scale3d(0.35, 0.35, 1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale3d(1.04, 1.04, 1);
+  }
+}
+
+.radial-gpu-layer {
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+  transform: translateZ(0);
+}
+
+.radial-backdrop-enter {
+  animation: radial-backdrop-in 75ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: opacity;
+}
+
+.radial-wheel-enter {
+  animation: radial-wheel-in 90ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+}
+
+.radial-submenu-enter {
+  animation: radial-submenu-in 80ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+}
+
+.radial-tooltip-enter {
+  animation: radial-tooltip-in 85ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+}
+
+.radial-bar-enter {
+  animation: radial-bar-in 95ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+}
+
+.radial-ripple-burst {
+  animation: radial-ripple-stepped 135ms steps(3, end) forwards;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+  pointer-events: none;
+}
+
+.radial-reduced-motion,
+.radial-reduced-motion * {
+  animation-duration: 0ms !important;
+  transition-duration: 0ms !important;
+}
+
+/* Custom monochrome scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(15, 23, 42, 0.6);
+  background: rgba(9, 9, 11, 0.7);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(51, 65, 85, 0.8);
+  background: rgba(255, 255, 255, 0.18);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 1);
+  background: rgba(255, 255, 255, 0.34);
 }

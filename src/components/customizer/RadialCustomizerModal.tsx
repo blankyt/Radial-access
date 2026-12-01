@@ -241,83 +241,94 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm animate-in fade-in duration-150">
-      <div className="relative w-full max-w-2xl bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl flex flex-col overflow-hidden max-h-[85vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-black/75 backdrop-blur-md animate-in fade-in duration-100">
+      <div className="relative w-full max-w-3xl bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_32px_96px_-16px_rgba(0,0,0,0.95)] flex flex-col overflow-hidden max-h-[86vh]">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-950/70">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-sky-500/10 border border-sky-500/20 text-sky-400 flex items-center justify-center">
+        <div className="flex items-center justify-between px-7 py-5 border-b border-white/15 bg-black/50">
+          <div className="flex items-center gap-3.5">
+            <div className="w-9 h-9 rounded-xl bg-white/[0.08] border border-white/25 text-white flex items-center justify-center">
               <Sliders className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-white">Radial Wheel & Slots Customizer</h2>
-              <p className="text-xs text-slate-400">Configure number of slots, folder suboptions, and cursor behavior</p>
+              <h2 className="text-sm font-semibold text-white">Radial Wheel &amp; Slots Customizer</h2>
+              <p className="text-xs text-zinc-400">Configure slot capacity, folder suboptions, triggers, and diagnostics</p>
             </div>
           </div>
-          <button onClick={onClose} className="p-1.5 text-slate-400 hover:text-white rounded-lg">
-            <X className="w-5 h-5" />
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 text-zinc-400 hover:text-white hover:bg-white/[0.08] rounded-xl border border-transparent hover:border-white/20 transition-colors cursor-pointer"
+            aria-label="Close settings"
+          >
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Tab Navigation */}
-        <div className="flex items-center px-6 border-b border-slate-800 bg-slate-900/40">
+        {/* Centered Tab Navigation */}
+        <div className="flex items-center justify-center px-6 border-b border-white/15 bg-black/35 overflow-x-auto">
           <button
+            type="button"
             onClick={() => setActiveTab('slots')}
-            className={`py-3 px-4 text-xs font-medium border-b-2 transition-colors ${
+            className={`py-3.5 px-4 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'slots'
-                ? 'border-sky-500 text-sky-400 font-semibold'
-                : 'border-transparent text-slate-400 hover:text-white'
+                ? 'border-white text-white font-semibold'
+                : 'border-transparent text-zinc-400 hover:text-white'
             }`}
           >
-            Wheel Slots ({menuItems.length}) & Folders
+            Wheel Slots ({menuItems.length})
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('branding')}
-            className={`py-3 px-4 text-xs font-medium border-b-2 transition-colors ${
+            className={`py-3.5 px-4 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'branding'
-                ? 'border-sky-500 text-sky-400 font-semibold'
-                : 'border-transparent text-slate-400 hover:text-white'
+                ? 'border-white text-white font-semibold'
+                : 'border-transparent text-zinc-400 hover:text-white'
             }`}
           >
-            Logo & Name
+            Logo &amp; Name
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('appearance')}
-            className={`py-3 px-4 text-xs font-medium border-b-2 transition-colors ${
+            className={`py-3.5 px-4 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'appearance'
-                ? 'border-sky-500 text-sky-400 font-semibold'
-                : 'border-transparent text-slate-400 hover:text-white'
+                ? 'border-white text-white font-semibold'
+                : 'border-transparent text-zinc-400 hover:text-white'
             }`}
           >
-            Themes & Radius
+            Themes &amp; Radius
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('triggers')}
-            className={`py-3 px-4 text-xs font-medium border-b-2 transition-colors ${
+            className={`py-3.5 px-4 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'triggers'
-                ? 'border-sky-500 text-sky-400 font-semibold'
-                : 'border-transparent text-slate-400 hover:text-white'
+                ? 'border-white text-white font-semibold'
+                : 'border-transparent text-zinc-400 hover:text-white'
             }`}
           >
-            Cursor & Flick
+            Cursor &amp; Flick
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('performance')}
-            className={`py-3 px-4 text-xs font-medium border-b-2 transition-colors flex items-center gap-1.5 ${
+            className={`py-3.5 px-4 text-xs font-medium border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'performance'
-                ? 'border-sky-500 text-sky-400 font-semibold'
-                : 'border-transparent text-slate-400 hover:text-white'
+                ? 'border-white text-white font-semibold'
+                : 'border-transparent text-zinc-400 hover:text-white'
             }`}
           >
             <Cpu className="w-3.5 h-3.5" />
-            <span>Memory & Health</span>
+            <span>Memory</span>
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('safe_mode')}
-            className={`py-3 px-4 text-xs font-medium border-b-2 transition-colors flex items-center gap-1.5 ${
+            className={`py-3.5 px-4 text-xs font-medium border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'safe_mode'
-                ? 'border-amber-500 text-amber-400 font-semibold'
-                : 'border-transparent text-slate-400 hover:text-white'
+                ? 'border-amber-400 text-amber-300 font-semibold'
+                : 'border-transparent text-zinc-400 hover:text-white'
             }`}
           >
             <ShieldAlert className="w-3.5 h-3.5" />
@@ -326,7 +337,7 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
         </div>
 
         {/* Tab Contents */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+        <div className="flex-1 overflow-y-auto p-6 sm:p-7 space-y-6">
           {activeTab === 'slots' && (
             <div className="space-y-6">
               {/* Dynamic Slot Capacity & Dual-Ring Layout Stepper */}
@@ -337,52 +348,43 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                 const hiddenCount = Math.max(0, menuItems.length - currentSlotCount);
 
                 return (
-                  <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-3.5">
-                    <div className="flex items-center justify-between">
+                  <div className="p-5 rounded-2xl bg-white/[0.04] backdrop-blur-xl border border-white/20 space-y-4">
+                    <div className="flex items-center justify-between gap-4">
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2.5">
                           <label className="text-xs font-semibold text-white">Dynamic Wheel Capacity</label>
-                          <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
-                              isDual
-                                ? 'bg-purple-950/80 border-purple-800 text-purple-300'
-                                : isExpanded
-                                ? 'bg-amber-950/80 border-amber-800 text-amber-300'
-                                : 'bg-sky-950/80 border-sky-800 text-sky-300'
-                            }`}
-                          >
+                          <span className="text-[11px] font-mono text-zinc-400">
                             {isDual
                               ? `Dual Concentric Rings (8 Inner + ${currentSlotCount - 8} Outer)`
                               : isExpanded
-                              ? 'Large Single Ring (≥48px Arc Targets)'
+                              ? 'Large Single Ring (≥48px Targets)'
                               : 'Single Ring Layout'}
                           </span>
                         </div>
-                        <span className="text-[11px] text-slate-400 mt-0.5 block">
+                        <span className="text-xs text-zinc-400 mt-1 block">
                           {isDual
-                            ? 'Every target remains a wide 45° angular wedge. Short flick triggers inner ring, long flick triggers outer ring.'
+                            ? 'Every target stays a wide 45° sector. Short flick triggers inner ring; long flick triggers outer ring.'
                             : isExpanded
-                            ? 'Single ring with automatically expanded radius to maintain comfortable target hit areas.'
-                            : 'Equidistant angular wedges with instant muscle memory stability.'}
+                            ? 'Single ring with expanded radius to keep target areas wide.'
+                            : 'Equidistant angular wedges with stable muscle memory.'}
                         </span>
                       </div>
-                      <span className="text-sm font-mono font-bold text-sky-400 bg-slate-900 px-2.5 py-1 rounded-lg border border-slate-800">
+                      <span className="text-xs font-mono tabular-nums font-semibold text-white bg-white/[0.08] px-3 py-1.5 rounded-lg border border-white/20 shrink-0">
                         {currentSlotCount} Slots
                       </span>
                     </div>
 
                     {/* Live Wheel Preview + Slider */}
-                    <div className="flex flex-col sm:flex-row items-center gap-4">
-                      {/* Compact Live Wheel Preview */}
-                      <div className="shrink-0 bg-slate-900/90 border border-slate-800 rounded-xl p-2 flex flex-col items-center">
+                    <div className="flex flex-col sm:flex-row items-center gap-5">
+                      <div className="shrink-0 bg-black/60 border border-white/20 rounded-xl p-2.5 flex flex-col items-center">
                         <svg width="108" height="108" viewBox="0 0 108 108" aria-label="Live Wheel Preview">
-                          <circle cx="54" cy="54" r="48" fill="rgba(15,23,42,0.8)" stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
+                          <circle cx="54" cy="54" r="48" fill="rgba(10,10,14,0.85)" stroke="rgba(255,255,255,0.14)" strokeWidth="1" />
                           {isDual && (
-                            <circle cx="54" cy="54" r="29" fill="none" stroke="rgba(255,255,255,0.16)" strokeDasharray="2 2" strokeWidth="1" />
+                            <circle cx="54" cy="54" r="29" fill="none" stroke="rgba(255,255,255,0.22)" strokeDasharray="2 2" strokeWidth="1" />
                           )}
                           {Array.from({ length: currentSlotCount }).map((_, idx) => {
                             const item = menuItems[idx];
-                            const color = item?.color || '#38bdf8';
+                            const color = item?.color || '#f4f4f5';
                             const sectors = isDual ? 8 : currentSlotCount;
                             const ring = isDual && idx >= 8 ? 1 : 0;
                             const s = isDual ? idx % 8 : idx;
@@ -397,24 +399,23 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                                   cx={px}
                                   cy={py}
                                   r={isDual ? 4.2 : currentSlotCount > 10 ? 4.2 : 5.2}
-                                  fill={item ? color : 'rgba(148,163,184,0.25)'}
-                                  stroke="rgba(15,23,42,0.9)"
+                                  fill={item ? color : 'rgba(161,161,170,0.28)'}
+                                  stroke="rgba(10,10,14,0.9)"
                                   strokeWidth="1"
                                 />
                               </g>
                             );
                           })}
-                          <circle cx="54" cy="54" r="9" fill="#0f172a" stroke="rgba(56,189,248,0.5)" strokeWidth="1.2" />
+                          <circle cx="54" cy="54" r="9" fill="#09090b" stroke="rgba(255,255,255,0.45)" strokeWidth="1.2" />
                         </svg>
-                        <span className="text-[9px] font-mono text-slate-400 mt-0.5">
+                        <span className="text-[10px] font-mono tabular-nums text-zinc-400 mt-1">
                           {isDual ? '8 Inner + ' + (currentSlotCount - 8) + ' Outer' : `${currentSlotCount} Wedges`}
                         </span>
                       </div>
 
-                      <div className="flex-1 w-full space-y-2.5">
-                        {/* Slider from 4 to 16 */}
+                      <div className="flex-1 w-full space-y-3">
                         <div className="space-y-1.5">
-                          <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
+                          <div className="flex items-center justify-between text-[10px] font-mono text-zinc-400">
                             <span>4 (Single)</span>
                             <span>8 (Classic)</span>
                             <span>12 (Large)</span>
@@ -431,11 +432,10 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                               onUpdateSettings({ ...settings, slotCount: val, sectorCount: val });
                               soundManager.playHoverTick(0);
                             }}
-                            className="w-full accent-sky-500 cursor-pointer"
+                            className="w-full accent-white cursor-pointer"
                           />
                         </div>
 
-                        {/* Quick Preset Buttons */}
                         <div className="flex flex-wrap items-center gap-1.5 pt-1">
                           {[4, 6, 8, 10, 12, 14, 16].map((count) => (
                             <button
@@ -445,10 +445,10 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                                 onUpdateSettings({ ...settings, slotCount: count, sectorCount: count });
                                 soundManager.playHoverTick(0);
                               }}
-                              className={`px-2.5 py-1 rounded-lg text-xs font-mono font-medium transition-colors border ${
+                              className={`px-3 py-1 rounded-lg text-xs font-mono font-medium transition-colors border cursor-pointer ${
                                 currentSlotCount === count
-                                  ? 'border-sky-500 bg-sky-950 text-sky-300 font-bold'
-                                  : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-white'
+                                  ? 'border-white bg-white text-neutral-950 font-semibold'
+                                  : 'border-white/15 bg-black/50 text-zinc-400 hover:text-white hover:border-white/30'
                               }`}
                             >
                               {count}
@@ -458,38 +458,35 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                       </div>
                     </div>
 
-                    {/* Preserved / Hidden items notice */}
                     {hiddenCount > 0 && (
-                      <div className="p-3 bg-amber-950/30 border border-amber-800/60 rounded-lg flex items-center justify-between text-xs text-amber-200">
+                      <div className="p-3.5 bg-amber-950/30 border border-amber-500/35 rounded-xl flex items-center justify-between text-xs text-amber-200">
                         <div>
                           <strong className="block text-amber-100 mb-0.5">
-                            {hiddenCount} item{hiddenCount === 1 ? '' : 's'} preserved in config & hidden
+                            {hiddenCount} item{hiddenCount === 1 ? '' : 's'} preserved &amp; hidden
                           </strong>
                           <span className="text-[11px] text-amber-300/80">
-                            Items in slots {currentSlotCount} to {menuItems.length - 1} remain saved safely without disrupting muscle memory positions.
+                            Items in slots {currentSlotCount} to {menuItems.length - 1} stay saved without shifting existing angles.
                           </span>
                         </div>
                         <button
                           type="button"
                           onClick={() => onUpdateSettings({ ...settings, slotCount: 16, sectorCount: 16 })}
-                          className="px-2.5 py-1 bg-amber-600 hover:bg-amber-500 text-white font-medium text-[11px] rounded-md shrink-0 ml-3"
+                          className="px-3 py-1.5 bg-white text-neutral-950 hover:bg-neutral-200 font-semibold text-[11px] rounded-lg shrink-0 ml-3 cursor-pointer"
                         >
                           Show All 16
                         </button>
                       </div>
                     )}
 
-                    <div className="flex items-center justify-between pt-2 border-t border-slate-800/80">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs text-slate-300">Show "+ Add Slot" wedge directly in wheel</span>
-                      </div>
+                    <div className="flex items-center justify-between pt-3 border-t border-white/15">
+                      <span className="text-xs text-zinc-300">Show &quot;+ Add Slot&quot; wedge directly in wheel</span>
                       <input
                         type="checkbox"
                         checked={settings.showAddSlotButton}
                         onChange={(e) =>
                           onUpdateSettings({ ...settings, showAddSlotButton: e.target.checked })
                         }
-                        className="w-4 h-4 accent-sky-500 rounded cursor-pointer"
+                        className="w-4 h-4 accent-white rounded cursor-pointer"
                       />
                     </div>
                   </div>
@@ -497,34 +494,34 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
               })()}
 
               {/* Add New Slot or Folder Form */}
-              <form onSubmit={handleAddSlot} className="p-4 bg-slate-950 rounded-xl border border-slate-800 space-y-3">
+              <form onSubmit={handleAddSlot} className="p-5 bg-white/[0.03] rounded-2xl border border-white/15 space-y-3.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-white">Add New Slot / Folder</span>
-                  <span className="text-[10px] text-sky-400 font-mono">Folders open suboptions</span>
+                  <span className="text-[11px] text-zinc-400 font-mono">Folders open suboptions</span>
                 </div>
 
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2.5">
                   <input
                     type="text"
                     placeholder="Slot label or Folder name..."
                     value={newSlotLabel}
                     onChange={(e) => setNewSlotLabel(e.target.value)}
-                    className="flex-1 px-3 py-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                    className="flex-1 min-w-[180px] px-3.5 py-2 text-xs bg-black/60 border border-white/20 rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-white/60"
                   />
                   <select
                     value={newSlotType}
                     onChange={(e) =>
                       setNewSlotType(e.target.value as 'folder' | 'tool' | 'custom_command')
                     }
-                    className="px-2.5 py-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg text-white"
+                    className="px-3 py-2 text-xs bg-black/60 border border-white/20 rounded-xl text-white focus:outline-none focus:border-white/60"
                   >
-                    <option value="folder">📁 Folder (Suboptions)</option>
-                    <option value="tool">🛠️ Tool</option>
-                    <option value="custom_command">⚡ Command</option>
+                    <option value="folder">Folder (Suboptions)</option>
+                    <option value="tool">Tool</option>
+                    <option value="custom_command">Command</option>
                   </select>
                   <button
                     type="submit"
-                    className="px-4 py-1.5 bg-sky-600 hover:bg-sky-500 text-white text-xs font-medium rounded-lg flex items-center gap-1.5"
+                    className="px-4 py-2 bg-white hover:bg-neutral-200 text-neutral-950 text-xs font-semibold rounded-xl border border-white/40 flex items-center gap-1.5 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Add Slot</span>
@@ -557,18 +554,18 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                       key={item.id}
                       className={`rounded-xl border transition-all overflow-hidden ${
                         isHidden
-                          ? 'border-slate-800/50 bg-slate-950/40 opacity-70'
-                          : 'border-slate-800 bg-slate-950/70 hover:border-slate-700'
+                          ? 'border-white/10 bg-white/[0.02] opacity-60'
+                          : 'border-white/15 bg-white/[0.04] hover:border-white/30'
                       }`}
                     >
-                      <div className="p-2.5 flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                          <span className="text-xs font-mono text-slate-500 w-5 shrink-0 text-center">
+                      <div className="p-3 flex items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <span className="text-xs font-mono text-zinc-500 w-5 shrink-0 text-center">
                             #{idx}
                           </span>
                           <div
-                            className="w-7 h-7 rounded-lg flex items-center justify-center text-white shrink-0 shadow-sm"
-                            style={{ backgroundColor: item.color || '#38bdf8' }}
+                            className="w-7 h-7 rounded-lg flex items-center justify-center text-white shrink-0 border border-white/20"
+                            style={{ backgroundColor: item.color || '#27272a' }}
                           >
                             {isFolder ? <Folder className="w-3.5 h-3.5" /> : <Sparkles className="w-3.5 h-3.5" />}
                           </div>
@@ -579,7 +576,7 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                                 type="text"
                                 value={item.label}
                                 onChange={(e) => handleUpdateItemLabel(item.id, e.target.value)}
-                                className="text-xs font-semibold text-white bg-transparent border-b border-transparent hover:border-slate-700 focus:border-sky-500 px-1 py-0.5 rounded focus:bg-slate-900 outline-none max-w-[140px]"
+                                className="text-xs font-semibold text-white bg-transparent border-b border-transparent hover:border-white/25 focus:border-white px-1 py-0.5 rounded focus:bg-black/60 outline-none max-w-[140px]"
                                 title="Click to rename slot"
                               />
 
@@ -587,8 +584,8 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                                 <span
                                   className={`text-[9px] font-mono px-1.5 py-0.5 rounded border ${
                                     isOuter
-                                      ? 'bg-purple-950 border-purple-800 text-purple-300'
-                                      : 'bg-sky-950 border-sky-800 text-sky-300'
+                                      ? 'bg-white/[0.08] border-white/25 text-zinc-200'
+                                      : 'bg-black/50 border-white/15 text-zinc-400'
                                   }`}
                                 >
                                   {isOuter ? 'Outer Ring' : 'Inner Ring'}
@@ -596,24 +593,24 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                               )}
 
                               {item.directionHint && (
-                                <span className="text-[9px] font-mono text-slate-400 bg-slate-900 border border-slate-800 px-1.5 py-0.5 rounded">
+                                <span className="text-[9px] font-mono text-zinc-400 bg-black/50 border border-white/15 px-1.5 py-0.5 rounded">
                                   {item.directionHint}
                                 </span>
                               )}
 
                               {isHidden && (
-                                <span className="text-[9px] font-mono bg-amber-950/80 border border-amber-800 text-amber-400 px-1.5 py-0.5 rounded">
+                                <span className="text-[9px] font-mono bg-white/[0.06] border border-white/20 text-zinc-300 px-1.5 py-0.5 rounded">
                                   Hidden
                                 </span>
                               )}
 
                               {isFolder && (
-                                <span className="text-[10px] text-sky-400 bg-sky-950 border border-sky-800 px-1.5 py-0.5 rounded font-mono">
+                                <span className="text-[10px] text-zinc-300 bg-white/[0.06] border border-white/20 px-1.5 py-0.5 rounded font-mono">
                                   {childrenCount} suboption{childrenCount === 1 ? '' : 's'}
                                 </span>
                               )}
                             </div>
-                            <span className="text-[10px] text-slate-400 line-clamp-1 pl-1">
+                            <span className="text-[10px] text-zinc-400 line-clamp-1 pl-1">
                               {item.description}
                             </span>
                           </div>
@@ -621,8 +618,8 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
 
                         {/* Direct Shortcut Key Editor */}
                         <div className="flex items-center gap-2 shrink-0">
-                          <div className="flex items-center gap-1 bg-slate-900 border border-slate-700/80 rounded-lg px-2 py-1">
-                            <span className="text-[10px] text-slate-400 font-mono">Key:</span>
+                          <div className="flex items-center gap-1 bg-black/50 border border-white/20 rounded-lg px-2 py-1">
+                            <span className="text-[10px] text-zinc-400 font-mono">Key:</span>
                             <input
                               type="text"
                               value={item.shortcutKey || ''}
@@ -642,7 +639,7 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                               }}
                               onChange={(e) => handleUpdateItemShortcut(item.id, e.target.value)}
                               placeholder="-"
-                              className="w-7 text-xs text-center font-mono font-bold bg-slate-950 border border-slate-700 rounded text-amber-300 focus:outline-none focus:border-amber-400 uppercase"
+                              className="w-7 text-xs text-center font-mono font-bold bg-black/70 border border-white/20 rounded text-white focus:outline-none focus:border-white uppercase"
                               title="Click and press any key (1-9, Q, W, E, F1...) to assign"
                             />
                           </div>
@@ -650,7 +647,7 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                           {isFolder && (
                             <button
                               onClick={() => setExpandedFolderId(isExpanded ? null : item.id)}
-                              className="px-2 py-1 text-xs text-sky-400 hover:text-white bg-slate-900 border border-slate-800 rounded-md flex items-center gap-1"
+                              className="px-2 py-1 text-xs text-zinc-200 hover:text-white bg-white/[0.05] hover:bg-white/[0.1] border border-white/20 rounded-md flex items-center gap-1 cursor-pointer"
                             >
                               <span>{isExpanded ? 'Hide' : 'Suboptions'}</span>
                               <ChevronRight
@@ -660,7 +657,7 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                           )}
                           <button
                             onClick={() => handleDeleteSlot(item.id)}
-                            className="p-1.5 text-slate-500 hover:text-rose-400 transition-colors"
+                            className="p-1.5 text-zinc-500 hover:text-rose-400 transition-colors cursor-pointer"
                             title="Remove Slot"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -670,12 +667,12 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
 
                       {/* Folder Suboptions Drawer */}
                       {isFolder && isExpanded && (
-                        <div className="p-3 bg-slate-900/80 border-t border-slate-800 space-y-2.5">
-                          <div className="flex items-center justify-between text-[11px] text-slate-300">
-                            <span className="font-semibold text-sky-300">
+                        <div className="p-3 bg-black/50 border-t border-white/15 space-y-2.5">
+                          <div className="flex items-center justify-between text-[11px] text-zinc-300">
+                            <span className="font-semibold text-white">
                               Suboptions inside &quot;{item.label}&quot; (opened in radial wheel)
                             </span>
-                            <span className="text-slate-400 font-mono">{childrenCount} items</span>
+                            <span className="text-zinc-400 font-mono">{childrenCount} items</span>
                           </div>
 
                           {/* Add SubOption Input */}
@@ -685,12 +682,12 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                               placeholder="New suboption name..."
                               value={newSubOptionLabel}
                               onChange={(e) => setNewSubOptionLabel(e.target.value)}
-                              className="flex-1 px-2.5 py-1 text-xs bg-slate-950 border border-slate-700 rounded text-white placeholder-slate-500"
+                              className="flex-1 px-2.5 py-1 text-xs bg-black/60 border border-white/20 rounded text-white placeholder-zinc-500 focus:outline-none focus:border-white/45"
                             />
                             <button
                               type="button"
                               onClick={() => handleAddSubOption(item.id)}
-                              className="px-3 py-1 bg-sky-600 hover:bg-sky-500 text-white text-xs rounded font-medium"
+                              className="px-3 py-1 bg-white hover:bg-neutral-200 text-neutral-950 text-xs rounded font-semibold cursor-pointer"
                             >
                               + Add Suboption
                             </button>
@@ -701,17 +698,17 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                             {item.children?.map((ch, cIdx) => (
                               <div
                                 key={ch.id}
-                                className="px-2.5 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800/80 flex items-center justify-between text-xs"
+                                className="px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/15 flex items-center justify-between text-xs"
                               >
                                 <div className="flex items-center gap-2">
-                                  <span className="text-[10px] font-mono text-slate-500">{cIdx + 1}</span>
-                                  <span className="text-slate-200">{ch.label}</span>
-                                  <span className="text-[10px] text-slate-500">({ch.type})</span>
+                                  <span className="text-[10px] font-mono text-zinc-500">{cIdx + 1}</span>
+                                  <span className="text-zinc-200">{ch.label}</span>
+                                  <span className="text-[10px] text-zinc-500">({ch.type})</span>
                                 </div>
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteSubOption(item.id, ch.id)}
-                                  className="text-slate-500 hover:text-rose-400"
+                                  className="text-zinc-500 hover:text-rose-400 cursor-pointer"
                                 >
                                   <Trash2 className="w-3 h-3" />
                                 </button>
@@ -730,7 +727,7 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
           {activeTab === 'branding' && (
             <div className="space-y-6">
               <div>
-                <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+                <label className="text-xs font-semibold text-zinc-300 block mb-1.5">
                   Radial Menu Name / Title
                 </label>
                 <input
@@ -740,12 +737,12 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                     onUpdateSettings({ ...settings, customRadialName: e.target.value })
                   }
                   placeholder="e.g. Radial Access, Studio Wheel..."
-                  className="w-full px-3.5 py-2 text-xs bg-slate-950 border border-slate-700 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                  className="w-full px-3.5 py-2 text-xs bg-black/60 border border-white/20 rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-white/50"
                 />
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+                <label className="text-xs font-semibold text-zinc-300 block mb-1.5">
                   Subtitle / Description
                 </label>
                 <input
@@ -755,16 +752,16 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                     onUpdateSettings({ ...settings, customRadialTagline: e.target.value })
                   }
                   placeholder="e.g. Quick Tool & File Interface"
-                  className="w-full px-3.5 py-2 text-xs bg-slate-950 border border-slate-700 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                  className="w-full px-3.5 py-2 text-xs bg-black/60 border border-white/20 rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-white/50"
                 />
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+                <label className="text-xs font-semibold text-zinc-300 block mb-1.5">
                   Custom Center Hub Logo
                 </label>
-                <div className="flex items-center gap-4 p-4 bg-slate-950 rounded-xl border border-slate-800">
-                  <div className="w-14 h-14 rounded-2xl bg-slate-900 border border-slate-700 flex items-center justify-center overflow-hidden shrink-0">
+                <div className="flex items-center gap-4 p-4 bg-white/[0.04] rounded-xl border border-white/20">
+                  <div className="w-14 h-14 rounded-2xl bg-black/60 border border-white/20 flex items-center justify-center overflow-hidden shrink-0">
                     {settings.customRadialLogoUrl ? (
                       <img
                         src={settings.customRadialLogoUrl}
@@ -772,7 +769,7 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                         className="w-full h-full object-cover"
                       />
                     ) : (
-                      <span className="text-xs font-mono text-slate-500">No Image</span>
+                      <span className="text-xs font-mono text-zinc-500">No Image</span>
                     )}
                   </div>
                   <div className="flex-1 space-y-2">
@@ -780,7 +777,7 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                       <button
                         type="button"
                         onClick={() => logoFileRef.current?.click()}
-                        className="px-3.5 py-1.5 bg-sky-600 hover:bg-sky-500 text-white text-xs font-medium rounded-lg"
+                        className="px-3.5 py-1.5 bg-white hover:bg-neutral-200 text-neutral-950 text-xs font-semibold rounded-lg cursor-pointer"
                       >
                         Upload Custom Logo
                       </button>
@@ -790,7 +787,7 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                           onClick={() =>
                             onUpdateSettings({ ...settings, customRadialLogoUrl: undefined })
                           }
-                          className="px-3 py-1.5 bg-slate-800 text-slate-300 text-xs rounded-lg hover:text-white"
+                          className="px-3 py-1.5 bg-white/[0.06] border border-white/20 text-zinc-300 text-xs rounded-lg hover:text-white cursor-pointer"
                         >
                           Clear
                         </button>
@@ -816,8 +813,8 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                       }}
                       className="hidden"
                     />
-                    <p className="text-[11px] text-slate-400">
-                      Upload any image (PNG, JPG, SVG). It appears in your radial center hub and top bar!
+                    <p className="text-[11px] text-zinc-400">
+                      Upload any image (PNG, JPG, SVG). It appears in your radial center hub and top bar.
                     </p>
                   </div>
                 </div>
@@ -829,7 +826,7 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
             <div className="space-y-6">
               {/* Theme Picker */}
               <div>
-                <label className="text-xs font-semibold text-slate-300 block mb-2">Color Profile</label>
+                <label className="text-xs font-semibold text-zinc-300 block mb-2">Color Profile</label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {THEMES.map((th) => (
                     <button
@@ -838,22 +835,22 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                         onUpdateSettings({ ...settings, theme: th.id });
                         soundManager.playHoverTick(0);
                       }}
-                      className={`p-3 rounded-xl border text-left transition-all flex items-start gap-3 ${
+                      className={`p-3 rounded-xl border text-left transition-all flex items-start gap-3 cursor-pointer ${
                         settings.theme === th.id
-                          ? 'border-sky-500 bg-sky-950/30'
-                          : 'border-slate-800 bg-slate-950/50 hover:border-slate-700'
+                          ? 'border-white bg-white/[0.09]'
+                          : 'border-white/15 bg-white/[0.03] hover:border-white/30'
                       }`}
                     >
                       <div
-                        className="w-4 h-4 rounded-full mt-0.5 shrink-0 shadow-sm"
+                        className="w-4 h-4 rounded-full mt-0.5 shrink-0 border border-white/30"
                         style={{ backgroundColor: th.color }}
                       />
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
                           <span className="text-xs font-semibold text-white">{th.name}</span>
-                          {settings.theme === th.id && <Check className="w-3.5 h-3.5 text-sky-400" />}
+                          {settings.theme === th.id && <Check className="w-3.5 h-3.5 text-white" />}
                         </div>
-                        <p className="text-[11px] text-slate-400 mt-0.5">{th.desc}</p>
+                        <p className="text-[11px] text-zinc-400 mt-0.5">{th.desc}</p>
                       </div>
                     </button>
                   ))}
@@ -861,10 +858,10 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
               </div>
 
               {/* Radius Geometry Sliders */}
-              <div className="space-y-4 pt-4 border-t border-slate-800">
+              <div className="space-y-4 pt-4 border-t border-white/15">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-medium text-slate-300">Outer Wheel Radius</label>
-                  <span className="text-xs font-mono text-sky-400">{settings.outerRadius}px</span>
+                  <label className="text-xs font-medium text-zinc-300">Outer Wheel Radius</label>
+                  <span className="text-xs font-mono text-white">{settings.outerRadius}px</span>
                 </div>
                 <input
                   type="range"
@@ -875,12 +872,12 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                   onChange={(e) =>
                     onUpdateSettings({ ...settings, outerRadius: parseInt(e.target.value, 10) })
                   }
-                  className="w-full accent-sky-500"
+                  className="w-full accent-white cursor-pointer"
                 />
 
                 <div className="flex items-center justify-between pt-2">
-                  <label className="text-xs font-medium text-slate-300">Center Deadzone Hub</label>
-                  <span className="text-xs font-mono text-sky-400">{settings.centerDeadzone}px</span>
+                  <label className="text-xs font-medium text-zinc-300">Center Deadzone Hub</label>
+                  <span className="text-xs font-mono text-white">{settings.centerDeadzone}px</span>
                 </div>
                 <input
                   type="range"
@@ -891,7 +888,7 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                   onChange={(e) =>
                     onUpdateSettings({ ...settings, centerDeadzone: parseInt(e.target.value, 10) })
                   }
-                  className="w-full accent-sky-500"
+                  className="w-full accent-white cursor-pointer"
                 />
               </div>
             </div>
@@ -900,9 +897,9 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
           {activeTab === 'triggers' && (
             <div className="space-y-6">
               {/* Cursor Centering Guarantee Banner */}
-              <div className="p-3.5 bg-sky-950/40 border border-sky-800/80 rounded-xl flex items-center gap-3">
-                <MousePointer className="w-5 h-5 text-sky-400 shrink-0" />
-                <div className="text-xs text-sky-200">
+              <div className="p-3.5 bg-white/[0.05] border border-white/20 rounded-xl flex items-center gap-3">
+                <MousePointer className="w-5 h-5 text-white shrink-0" />
+                <div className="text-xs text-zinc-300">
                   <strong className="text-white block mb-0.5">Cursor Center Alignment Active</strong>
                   Whenever you Right-Click or press Space, the radial wheel center hub spawns directly under your mouse cursor.
                 </div>
@@ -910,7 +907,7 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
 
               {/* Activation Trigger Method */}
               <div>
-                <label className="text-xs font-semibold text-slate-300 block mb-2">Primary Gesture</label>
+                <label className="text-xs font-semibold text-zinc-300 block mb-2">Primary Gesture</label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {TRIGGERS.map((tr) => (
                     <button
@@ -919,32 +916,32 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                         onUpdateSettings({ ...settings, activationTrigger: tr.id });
                         soundManager.playHoverTick(0);
                       }}
-                      className={`p-3 rounded-xl border text-left transition-all ${
+                      className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
                         settings.activationTrigger === tr.id
-                          ? 'border-sky-500 bg-sky-950/30'
-                          : 'border-slate-800 bg-slate-950/50 hover:border-slate-700'
+                          ? 'border-white bg-white/[0.09]'
+                          : 'border-white/15 bg-white/[0.03] hover:border-white/30'
                       }`}
                     >
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-semibold text-white">{tr.label}</span>
-                        {settings.activationTrigger === tr.id && <Check className="w-3.5 h-3.5 text-sky-400" />}
+                        {settings.activationTrigger === tr.id && <Check className="w-3.5 h-3.5 text-white" />}
                       </div>
-                      <p className="text-[11px] text-slate-400 mt-1">{tr.desc}</p>
+                      <p className="text-[11px] text-zinc-400 mt-1">{tr.desc}</p>
                     </button>
                   ))}
                 </div>
               </div>
 
               {/* Custom Summon Hotkey */}
-              <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 space-y-3">
+              <div className="p-4 rounded-xl bg-white/[0.04] border border-white/20 space-y-3">
                 <div className="flex items-center justify-between">
                   <div>
                     <label className="text-xs font-semibold text-white block">Custom Summon Hotkey</label>
-                    <span className="text-[11px] text-slate-400">
+                    <span className="text-[11px] text-zinc-400">
                       Keyboard shortcut to summon Radial Access directly under your mouse cursor
                     </span>
                   </div>
-                  <span className="text-xs font-mono font-bold text-sky-400 bg-slate-900 border border-slate-700 px-2 py-0.5 rounded">
+                  <span className="text-xs font-mono font-bold text-white bg-black/60 border border-white/25 px-2.5 py-0.5 rounded-lg">
                     {settings.globalHotkey || 'Alt+G'}
                   </span>
                 </div>
@@ -957,15 +954,15 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                       onUpdateSettings({ ...settings, globalHotkey: e.target.value })
                     }
                     placeholder="e.g. Alt+G, Ctrl+Shift+Space, Ctrl+K"
-                    className="flex-1 min-w-[160px] px-3 py-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg text-white font-mono focus:outline-none focus:border-sky-500"
+                    className="flex-1 min-w-[160px] px-3 py-1.5 text-xs bg-black/60 border border-white/20 rounded-lg text-white font-mono focus:outline-none focus:border-white/50"
                   />
                   <button
                     type="button"
                     onClick={() => setIsRecordingHotkey((prev) => !prev)}
-                    className={`px-3 py-1.5 text-[11px] font-semibold rounded-lg transition-colors border ${
+                    className={`px-3 py-1.5 text-[11px] font-semibold rounded-lg transition-colors border cursor-pointer ${
                       isRecordingHotkey
-                        ? 'border-amber-400 bg-amber-950 text-amber-300 animate-pulse'
-                        : 'border-sky-700 bg-sky-950/60 text-sky-300 hover:bg-sky-900/70'
+                        ? 'border-white bg-white text-neutral-950'
+                        : 'border-white/25 bg-white/[0.08] text-white hover:bg-white/[0.14]'
                     }`}
                     title="Click and press your desired shortcut combo (Esc to cancel)"
                   >
@@ -980,10 +977,10 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                         onUpdateSettings({ ...settings, globalHotkey: preset });
                         soundManager.playHoverTick(0);
                       }}
-                      className={`px-2.5 py-1.5 text-[11px] font-mono rounded-lg transition-colors border ${
+                      className={`px-2.5 py-1.5 text-[11px] font-mono rounded-lg transition-colors border cursor-pointer ${
                         (settings.globalHotkey || 'Alt+G') === preset
-                          ? 'border-sky-500 bg-sky-950 text-sky-300 font-bold'
-                          : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-white'
+                          ? 'border-white bg-white/[0.12] text-white font-bold'
+                          : 'border-white/15 bg-black/50 text-zinc-400 hover:text-white hover:border-white/30'
                       }`}
                     >
                       {preset}
@@ -993,17 +990,17 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
               </div>
 
               {/* Toggles */}
-              <div className="space-y-3 pt-4 border-t border-slate-800">
-                <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950/50 border border-slate-800">
+              <div className="space-y-3 pt-4 border-t border-white/15">
+                <div className="flex items-center justify-between p-3 rounded-xl bg-white/[0.03] border border-white/15">
                   <div className="flex items-center gap-3">
                     {settings.soundEnabled ? (
-                      <Volume2 className="w-4 h-4 text-sky-400" />
+                      <Volume2 className="w-4 h-4 text-white" />
                     ) : (
-                      <VolumeX className="w-4 h-4 text-slate-500" />
+                      <VolumeX className="w-4 h-4 text-zinc-500" />
                     )}
                     <div>
                       <span className="text-xs font-medium text-white block">Acoustic Tactile Feedback</span>
-                      <span className="text-[11px] text-slate-400">
+                      <span className="text-[11px] text-zinc-400">
                         Plays procedural synthesizer clicks on sector hover and trigger
                       </span>
                     </div>
@@ -1016,17 +1013,17 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                       soundManager.enabled = enabled;
                       onUpdateSettings({ ...settings, soundEnabled: enabled });
                     }}
-                    className="w-4 h-4 accent-sky-500 rounded cursor-pointer"
+                    className="w-4 h-4 accent-white rounded cursor-pointer"
                   />
                 </div>
 
-                <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950/50 border border-slate-800">
+                <div className="flex items-center justify-between p-3 rounded-xl bg-white/[0.03] border border-white/15">
                   <div className="flex items-center gap-3">
-                    <MousePointer className="w-4 h-4 text-sky-400" />
+                    <MousePointer className="w-4 h-4 text-zinc-200" />
                     <div>
                       <span className="text-xs font-medium text-white block">Directional Pointer Vector</span>
-                      <span className="text-[11px] text-slate-400">
-                        Displays laser needle pointing directly toward your cursor
+                      <span className="text-[11px] text-zinc-400">
+                        Displays needle pointing directly toward your cursor
                       </span>
                     </div>
                   </div>
@@ -1036,20 +1033,20 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                     onChange={(e) =>
                       onUpdateSettings({ ...settings, showDirectionLine: e.target.checked })
                     }
-                    className="w-4 h-4 accent-sky-500 rounded cursor-pointer"
+                    className="w-4 h-4 accent-white rounded cursor-pointer"
                   />
                 </div>
 
                 {/* Mouse-Flick Gesture Controls */}
-                <div className="p-3.5 rounded-xl bg-slate-950/70 border border-sky-500/30 space-y-3">
+                <div className="p-3.5 rounded-xl bg-white/[0.04] border border-white/25 space-y-3">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
-                      <Zap className="w-4 h-4 text-sky-400" />
+                      <Zap className="w-4 h-4 text-white" />
                       <div>
                         <span className="text-xs font-semibold text-white block">
                           Mouse-Flick Gesture Activation
                         </span>
-                        <span className="text-[11px] text-slate-400">
+                        <span className="text-[11px] text-zinc-400">
                           Dragging or swiping the cursor quickly selects the wedge without needing a click
                         </span>
                       </div>
@@ -1060,13 +1057,13 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                       onChange={(e) =>
                         onUpdateSettings({ ...settings, flickGestureEnabled: e.target.checked })
                       }
-                      className="w-4 h-4 accent-sky-500 rounded cursor-pointer"
+                      className="w-4 h-4 accent-white rounded cursor-pointer"
                     />
                   </div>
 
                   {settings.flickGestureEnabled !== false && (
-                    <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between">
-                      <span className="text-xs text-slate-300">Flick Sensitivity</span>
+                    <div className="pt-2 border-t border-white/15 flex items-center justify-between">
+                      <span className="text-xs text-zinc-300">Flick Sensitivity</span>
                       <div className="flex items-center gap-1.5">
                         {(['high', 'normal', 'relaxed'] as const).map((lvl) => (
                           <button
@@ -1076,10 +1073,10 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                               onUpdateSettings({ ...settings, flickSensitivity: lvl });
                               soundManager.playHoverTick(0);
                             }}
-                            className={`px-2.5 py-1 text-[11px] font-medium rounded-lg capitalize transition-colors ${
+                            className={`px-2.5 py-1 text-[11px] font-medium rounded-lg capitalize transition-colors cursor-pointer ${
                               (settings.flickSensitivity || 'normal') === lvl
-                                ? 'bg-sky-600 text-white font-semibold'
-                                : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
+                                ? 'bg-white text-neutral-950 font-semibold'
+                                : 'bg-black/50 text-zinc-400 hover:text-white border border-white/15'
                             }`}
                           >
                             {lvl}
@@ -1090,12 +1087,12 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                   )}
                 </div>
 
-                <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950/50 border border-slate-800">
+                <div className="flex items-center justify-between p-3 rounded-xl bg-white/[0.03] border border-white/15">
                   <div className="flex items-center gap-3">
-                    <Sparkles className="w-4 h-4 text-sky-400" />
+                    <Sparkles className="w-4 h-4 text-zinc-200" />
                     <div>
                       <span className="text-xs font-medium text-white block">Hold & Release to Select</span>
-                      <span className="text-[11px] text-slate-400">
+                      <span className="text-[11px] text-zinc-400">
                         Activate hovered slot immediately upon mouse button release
                       </span>
                     </div>
@@ -1106,17 +1103,17 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                     onChange={(e) =>
                       onUpdateSettings({ ...settings, holdToSelect: e.target.checked, holdToFlickMode: e.target.checked })
                     }
-                    className="w-4 h-4 accent-sky-500 rounded cursor-pointer"
+                    className="w-4 h-4 accent-white rounded cursor-pointer"
                   />
                 </div>
 
                 {/* Direction Hints Toggle */}
-                <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950/50 border border-slate-800">
+                <div className="flex items-center justify-between p-3 rounded-xl bg-white/[0.03] border border-white/15">
                   <div className="flex items-center gap-3">
-                    <MousePointer className="w-4 h-4 text-sky-400" />
+                    <MousePointer className="w-4 h-4 text-zinc-200" />
                     <div>
                       <span className="text-xs font-medium text-white block">Direction Compass Hints (N, NE, E...)</span>
-                      <span className="text-[11px] text-slate-400">
+                      <span className="text-[11px] text-zinc-400">
                         Shows faint directional chevrons for beginners to build instant muscle memory
                       </span>
                     </div>
@@ -1127,18 +1124,18 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                     onChange={(e) =>
                       onUpdateSettings({ ...settings, showDirectionHints: e.target.checked })
                     }
-                    className="w-4 h-4 accent-sky-500 rounded cursor-pointer"
+                    className="w-4 h-4 accent-white rounded cursor-pointer"
                   />
                 </div>
 
                 {/* Reduced Motion Toggle */}
-                <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950/50 border border-slate-800">
+                <div className="flex items-center justify-between p-3 rounded-xl bg-white/[0.03] border border-white/15">
                   <div className="flex items-center gap-3">
-                    <RotateCcw className="w-4 h-4 text-slate-400" />
+                    <RotateCcw className="w-4 h-4 text-zinc-400" />
                     <div>
                       <span className="text-xs font-medium text-white block">Reduced Motion Mode</span>
-                      <span className="text-[11px] text-slate-400">
-                        Disables spring scaling and ripple wave effects for instant zero-latency display
+                      <span className="text-[11px] text-zinc-400">
+                        Disables spring scaling for instant zero-latency display
                       </span>
                     </div>
                   </div>
@@ -1148,46 +1145,45 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                     onChange={(e) =>
                       onUpdateSettings({ ...settings, reducedMotion: e.target.checked })
                     }
-                    className="w-4 h-4 accent-sky-500 rounded cursor-pointer"
+                    className="w-4 h-4 accent-white rounded cursor-pointer"
                   />
                 </div>
               </div>
             </div>
           )}
 
-
           {activeTab === 'performance' && (
             <div className="space-y-6">
-              <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+              <div className="p-4 rounded-xl bg-white/[0.04] border border-white/20 space-y-3">
                 <div className="flex items-center gap-2">
-                  <Cpu className="w-4 h-4 text-sky-400" />
+                  <Cpu className="w-4 h-4 text-white" />
                   <span className="text-xs font-semibold text-white">Active Memory & Resource Footprint</span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-                  <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800">
-                    <span className="text-[10px] text-slate-400 block font-mono">JS HEAP MEMORY</span>
-                    <span className="text-sm font-bold text-sky-400">
+                  <div className="p-3 rounded-lg bg-black/50 border border-white/15">
+                    <span className="text-[10px] text-zinc-400 block font-mono">JS HEAP MEMORY</span>
+                    <span className="text-sm font-bold text-white">
                       {typeof window !== 'undefined' && (window.performance as unknown as { memory?: { usedJSHeapSize: number } })?.memory
                         ? `${Math.round((window.performance as unknown as { memory: { usedJSHeapSize: number } }).memory.usedJSHeapSize / (1024 * 1024))} MB`
                         : '< 28 MB'}
                     </span>
                   </div>
-                  <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800">
-                    <span className="text-[10px] text-slate-400 block font-mono">VAULT FILE STORAGE</span>
-                    <span className="text-sm font-bold text-emerald-400">
+                  <div className="p-3 rounded-lg bg-black/50 border border-white/15">
+                    <span className="text-[10px] text-zinc-400 block font-mono">VAULT FILE STORAGE</span>
+                    <span className="text-sm font-bold text-white">
                       {folders.length} folders · {menuItems.length} slots
                     </span>
                   </div>
-                  <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800">
-                    <span className="text-[10px] text-slate-400 block font-mono">AUDIO ENGINE</span>
-                    <span className="text-sm font-bold text-indigo-400">
+                  <div className="p-3 rounded-lg bg-black/50 border border-white/15">
+                    <span className="text-[10px] text-zinc-400 block font-mono">AUDIO ENGINE</span>
+                    <span className="text-sm font-bold text-white">
                       {settings.soundEnabled ? 'Synthesizer Active' : 'Muted'}
                     </span>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-2 border-t border-slate-800">
-                  <span className="text-xs text-slate-300">Clean up idle audio nodes & purge temporary cache</span>
+                <div className="flex items-center justify-between pt-2 border-t border-white/15">
+                  <span className="text-xs text-zinc-300">Clean up idle audio nodes & purge temporary cache</span>
                   <button
                     onClick={() => {
                       soundManager.playActionChime(true);
@@ -1196,21 +1192,21 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                       }
                       setDiagResults(['Cache cleared.', 'Audio nodes disconnected.', 'Working set trimmed.']);
                     }}
-                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-medium rounded-lg flex items-center gap-1.5"
+                    className="px-3 py-1.5 bg-white/[0.06] hover:bg-white/[0.12] border border-white/20 text-zinc-200 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
                   >
-                    <RefreshCw className="w-3.5 h-3.5 text-sky-400" />
+                    <RefreshCw className="w-3.5 h-3.5 text-white" />
                     <span>Purge & Trim Now</span>
                   </button>
                 </div>
               </div>
 
               {/* Rendering Performance */}
-              <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+              <div className="p-4 rounded-xl bg-white/[0.04] border border-white/20 space-y-3">
                 <span className="text-xs font-semibold text-white block">Rendering & Power Optimization</span>
                 <div className="flex items-center justify-between">
                   <div>
                     <span className="text-xs font-medium text-white block">Acoustic Feedback</span>
-                    <span className="text-[11px] text-slate-400">Procedural Web Audio synthesizer ticks</span>
+                    <span className="text-[11px] text-zinc-400">Procedural Web Audio synthesizer ticks</span>
                   </div>
                   <input
                     type="checkbox"
@@ -1219,7 +1215,7 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                       onUpdateSettings({ ...settings, soundEnabled: e.target.checked });
                       soundManager.enabled = e.target.checked;
                     }}
-                    className="w-4 h-4 accent-sky-500 rounded cursor-pointer"
+                    className="w-4 h-4 accent-white rounded cursor-pointer"
                   />
                 </div>
               </div>
@@ -1228,17 +1224,17 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
 
           {activeTab === 'safe_mode' && (
             <div className="space-y-6">
-              <div className="p-4 rounded-xl bg-slate-950 border border-amber-900/40 space-y-3">
+              <div className="p-4 rounded-xl bg-white/[0.04] border border-white/20 space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <ShieldAlert className="w-4 h-4 text-amber-400" />
+                    <ShieldAlert className="w-4 h-4 text-zinc-200" />
                     <span className="text-xs font-semibold text-white">Safe Mode & Crash Guard</span>
                   </div>
-                  <span className="text-[10px] bg-amber-950 text-amber-300 border border-amber-800/80 px-2 py-0.5 rounded font-mono font-bold">
+                  <span className="text-[10px] bg-white/[0.08] text-zinc-200 border border-white/25 px-2 py-0.5 rounded font-mono font-bold">
                     PROTECTED
                   </span>
                 </div>
-                <p className="text-xs text-slate-400 leading-relaxed">
+                <p className="text-xs text-zinc-400 leading-relaxed">
                   Safe Mode guarantees that if any custom command, corrupt file payload, or external script fails,
                   the radial menu falls back to guaranteed default tools (Calculator, Notes, Text Transformer)
                   without disrupting your workflow.
@@ -1247,19 +1243,18 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                 <div className="pt-2 flex flex-wrap gap-2">
                   <button
                     onClick={() => {
-                      // Run self-diagnostics
                       const report: string[] = [];
-                      report.push(`✓ Checked ${menuItems.length} active menu slots`);
-                      report.push(`✓ Verified ${folders.length} folder links`);
-                      report.push(`✓ Theme schema: ${settings.theme} verified`);
-                      report.push(`✓ Sound synthesizer: ${settings.soundEnabled ? 'Enabled' : 'Muted'}`);
-                      report.push('✓ Storage integrity: LocalStorage intact');
+                      report.push(`Checked ${menuItems.length} active menu slots`);
+                      report.push(`Verified ${folders.length} folder links`);
+                      report.push(`Theme schema: ${settings.theme} verified`);
+                      report.push(`Sound synthesizer: ${settings.soundEnabled ? 'Enabled' : 'Muted'}`);
+                      report.push('Storage integrity: LocalStorage intact');
                       setDiagResults(report);
                       soundManager.playActionChime(true);
                     }}
-                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-medium rounded-lg flex items-center gap-1.5"
+                    className="px-3 py-1.5 bg-white/[0.06] hover:bg-white/[0.12] border border-white/20 text-zinc-200 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    <Check className="w-3.5 h-3.5 text-white" />
                     <span>Run Diagnostic Self-Test</span>
                   </button>
 
@@ -1272,19 +1267,19 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                       dlAnchor.click();
                       soundManager.playActionChime(true);
                     }}
-                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-medium rounded-lg flex items-center gap-1.5"
+                    className="px-3 py-1.5 bg-white/[0.06] hover:bg-white/[0.12] border border-white/20 text-zinc-200 text-xs font-medium rounded-lg flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Download className="w-3.5 h-3.5 text-sky-400" />
+                    <Download className="w-3.5 h-3.5 text-white" />
                     <span>Export Configuration Backup</span>
                   </button>
                 </div>
 
                 {diagResults && (
-                  <div className="mt-3 p-3 bg-black/60 rounded-lg border border-slate-800 font-mono text-[11px] text-slate-300 space-y-1">
-                    <span className="text-[10px] text-emerald-400 font-bold block mb-1">SYSTEM DIAGNOSTIC RESULTS:</span>
+                  <div className="mt-3 p-3 bg-black/60 rounded-lg border border-white/20 font-mono text-[11px] text-zinc-300 space-y-1">
+                    <span className="text-[10px] text-white font-bold block mb-1">SYSTEM DIAGNOSTIC RESULTS:</span>
                     {diagResults.map((line, idx) => (
                       <div key={idx} className="flex items-center gap-1.5">
-                        <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                        <Check className="w-3 h-3 text-white shrink-0" />
                         <span>{line}</span>
                       </div>
                     ))}
@@ -1293,14 +1288,14 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
               </div>
 
               {/* Disaster Recovery Reset */}
-              <div className="p-4 rounded-xl bg-slate-950 border border-rose-950/40 space-y-3">
-                <span className="text-xs font-semibold text-rose-400 block">Emergency Configuration Reset</span>
-                <p className="text-xs text-slate-400">
+              <div className="p-4 rounded-xl bg-white/[0.04] border border-rose-500/30 space-y-3">
+                <span className="text-xs font-semibold text-rose-300 block">Emergency Configuration Reset</span>
+                <p className="text-xs text-zinc-400">
                   If an imported file or custom setting creates instability, click below to wipe custom radial items and restore default factory settings.
                 </p>
                 <button
                   onClick={handleResetDefaults}
-                  className="px-4 py-1.5 bg-rose-600/80 hover:bg-rose-500 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors"
+                  className="px-4 py-1.5 bg-rose-600/80 hover:bg-rose-500 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Restore Factory Defaults</span>
@@ -1311,32 +1306,35 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3.5 border-t border-slate-800 bg-slate-950 flex items-center justify-between">
-          <div className="flex items-center gap-3">
+        <div className="px-7 py-4 border-t border-white/15 bg-black/55 flex items-center justify-between">
+          <div className="flex items-center gap-3.5">
             <button
+              type="button"
               onClick={handleResetDefaults}
-              className="text-xs text-slate-400 hover:text-white flex items-center gap-1.5"
+              className="text-xs text-zinc-400 hover:text-white flex items-center gap-1.5 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Reset Defaults</span>
             </button>
             {onOpenWindowsNative && (
               <button
+                type="button"
                 onClick={() => {
                   onClose();
                   onOpenWindowsNative();
                 }}
-                className="text-xs text-sky-400 hover:text-sky-300 flex items-center gap-1.5 bg-sky-950/60 border border-sky-800/80 px-2.5 py-1 rounded-lg transition-colors"
+                className="text-xs text-zinc-200 hover:text-white flex items-center gap-1.5 bg-white/[0.06] hover:bg-white/[0.12] border border-white/20 px-3 py-1.5 rounded-xl transition-colors cursor-pointer"
                 title="Export configuration and view Windows native Python instructions"
               >
                 <Monitor className="w-3.5 h-3.5" />
-                <span>Export for Windows (Python)</span>
+                <span>Export for Windows</span>
               </button>
             )}
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="px-4 py-1.5 bg-sky-600 hover:bg-sky-500 text-white text-xs font-medium rounded-lg"
+            className="px-5 py-2 bg-white hover:bg-neutral-200 text-neutral-950 text-xs font-semibold rounded-xl border border-white/40 cursor-pointer"
           >
             Done
           </button>
