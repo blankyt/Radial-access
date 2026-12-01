@@ -13,6 +13,7 @@ export const DEAD_ZONE = 28;     // px, center hub, no selection
 export const INNER_MIN = 42;     // px, inner ring starts
 export const INNER_MAX = 130;    // px, inner ring ends here
 export const OUTER_MAX = 210;    // px, outer ring ends here
+export const RADIAL_HYST = 4;    // px, prevents jitter right on the 130px ring divider
 
 /**
  * Measure angles clockwise from the top (0 = North/Up, clockwise positive)
@@ -54,7 +55,7 @@ export function slotCenter(i: number, n: number, radius: number): Point {
 }
 
 /**
- * Two-ring hit testing with hysteresis and empty outer slot fallback:
+ * Two-ring hit testing with angular + radial hysteresis, infinite outer depth, and empty outer slot fallback:
  * 4 to 8: Single ring
  * 9 to 12: Single ring with scaled larger radius
  * 13 to 16: Two rings (8 sectors inner + rest outer)
@@ -64,7 +65,8 @@ export function hitTest(
   dy: number,
   totalSlots: number,
   currentHover: number | null = null,
-  layoutMode: 'auto' | 'single' | 'dual' = 'auto'
+  layoutMode: 'auto' | 'single' | 'dual' = 'auto',
+  infiniteDepth: boolean = true
 ): number | null {
   const dist = Math.hypot(dx, dy);
   if (dist < DEAD_ZONE) {
@@ -75,21 +77,46 @@ export function hitTest(
 
   if (!isDual) {
     const maxR = ringRadius(totalSlots) + 45;
-    if (dist > maxR) return null;
-    return sectorIndex(dx, dy, totalSlots);
+    if (!infiniteDepth && dist > maxR) return null;
+    const candidate = sectorIndex(dx, dy, totalSlots);
+
+    // Angular hysteresis for single ring (~3.5 deg margin)
+    if (currentHover !== null && candidate !== currentHover && totalSlots > 1) {
+      const step = (2 * Math.PI) / totalSlots;
+      const a = (angleFromTop(dx, dy) + step / 2) % (2 * Math.PI);
+      const boundaryDist = a % step;
+      const hystMargin = step * 0.08;
+      if (boundaryDist < hystMargin || boundaryDist > step - hystMargin) {
+        return currentHover;
+      }
+    }
+    return candidate;
   }
 
   // Dual Concentric Ring (8 sectors x 2 depths)
-  if (dist > OUTER_MAX + 45) {
-    return null; // Outside outer ring
+  if (!infiniteDepth && dist > OUTER_MAX + 45) {
+    return null; // Outside outer ring when infinite depth is disabled
   }
 
   const sectors = 8;
   const s = sectorIndex(dx, dy, sectors);
-  const ring = dist < INNER_MAX ? 0 : 1; // 0 = inner, 1 = outer
+
+  // Radial hysteresis around INNER_MAX (130px) so hovering near 130px never flickers
+  let ring: 0 | 1;
+  if (currentHover !== null) {
+    const prevRing = currentHover >= 8 ? 1 : 0;
+    if (prevRing === 0) {
+      ring = dist >= INNER_MAX + RADIAL_HYST ? 1 : 0;
+    } else {
+      ring = dist < INNER_MAX - RADIAL_HYST ? 0 : 1;
+    }
+  } else {
+    ring = dist < INNER_MAX ? 0 : 1;
+  }
+
   const candidate = s + ring * sectors;
 
-  // Hysteresis: don't switch highlighted slot until pointer is ~3.5° past boundary
+  // Angular hysteresis: don't switch highlighted slot until pointer is ~3.6 deg past boundary
   if (currentHover !== null && candidate !== currentHover) {
     const step = (2 * Math.PI) / sectors;
     const a = (angleFromTop(dx, dy) + step / 2) % (2 * Math.PI);

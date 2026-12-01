@@ -50,10 +50,10 @@ const THEMES: { id: RadialTheme; name: string; color: string; desc: string }[] =
 
 
 const TRIGGERS: { id: ActivationTrigger; label: string; desc: string }[] = [
-  { id: 'right_click', label: 'Right-Click Anywhere', desc: 'Opens directly under cursor tip everywhere' },
-  { id: 'space_drag', label: 'Space + Drag', desc: 'Hold Spacebar and move mouse (Blender/Maya style)' },
-  { id: 'middle_click', label: 'Middle Mouse Click', desc: 'Scroll wheel click at pointer' },
+  { id: 'right_click', label: 'Right-Click Anywhere', desc: 'Opens directly under cursor tip everywhere (0 travel distance)' },
+  { id: 'space_drag', label: 'Space + Drag', desc: 'Hold Spacebar and move mouse cursor to flick' },
   { id: 'floating_button', label: 'Floating Quick Orb', desc: 'Click the on-screen glowing orb trigger' },
+  { id: 'hotkey_only', label: 'Keyboard Hotkey Only', desc: 'Summon purely via customizable keyboard hotkey (e.g. Alt+G)' },
 ];
 
 const SLOT_COUNT_PRESETS = [6, 8, 10, 12, 14, 16];
@@ -76,7 +76,41 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
   const [expandedFolderId, setExpandedFolderId] = useState<string | null>(null);
   const [newSubOptionLabel, setNewSubOptionLabel] = useState('');
   const [diagResults, setDiagResults] = useState<string[] | null>(null);
+  const [isRecordingHotkey, setIsRecordingHotkey] = useState(false);
   const logoFileRef = React.useRef<HTMLInputElement>(null);
+
+  // Interactive key-combo recorder for Custom Summon Hotkey
+  React.useEffect(() => {
+    if (!isRecordingHotkey) return;
+    const handleCapture = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        setIsRecordingHotkey(false);
+        return;
+      }
+      // Wait for a non-modifier key press
+      if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) {
+        return;
+      }
+      const parts: string[] = [];
+      if (e.ctrlKey || e.metaKey) parts.push('Ctrl');
+      if (e.altKey) parts.push('Alt');
+      if (e.shiftKey) parts.push('Shift');
+      const mainKey =
+        e.code === 'Space'
+          ? 'Space'
+          : e.key.length === 1
+          ? e.key.toUpperCase()
+          : e.key;
+      parts.push(mainKey);
+      onUpdateSettings({ ...settings, globalHotkey: parts.join('+') });
+      soundManager.playActionChime(true);
+      setIsRecordingHotkey(false);
+    };
+    window.addEventListener('keydown', handleCapture, true);
+    return () => window.removeEventListener('keydown', handleCapture, true);
+  }, [isRecordingHotkey, onUpdateSettings, settings]);
 
   if (!isOpen) return null;
 
@@ -84,6 +118,20 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
     onUpdateSettings(DEFAULT_SETTINGS);
     onUpdateMenuItems(DEFAULT_ROOT_MENU);
     soundManager.playActionChime(true);
+  };
+
+  const handleUpdateItemShortcut = (itemId: string, newKey: string) => {
+    const updated = menuItems.map((item) =>
+      item.id === itemId ? { ...item, shortcutKey: newKey.toUpperCase().trim() } : item
+    );
+    onUpdateMenuItems(updated);
+  };
+
+  const handleUpdateItemLabel = (itemId: string, newLabel: string) => {
+    const updated = menuItems.map((item) =>
+      item.id === itemId ? { ...item, label: newLabel } : item
+    );
+    onUpdateMenuItems(updated);
   };
 
   const handleAddSlot = (e: React.FormEvent) => {
@@ -281,53 +329,172 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
           {activeTab === 'slots' && (
             <div className="space-y-6">
-              {/* Slot Capacity selector */}
-              <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <label className="text-xs font-semibold text-white block">Wheel Slots Capacity</label>
-                    <span className="text-[11px] text-slate-400">
-                      Choose how many wedges your radial wheel divides into
-                    </span>
-                  </div>
-                  <span className="text-xs font-mono font-bold text-sky-400">
-                    {menuItems.length} active items
-                  </span>
-                </div>
+              {/* Dynamic Slot Capacity & Dual-Ring Layout Stepper */}
+              {(() => {
+                const currentSlotCount = settings.slotCount || settings.sectorCount || 8;
+                const isDual = currentSlotCount >= 13;
+                const isExpanded = currentSlotCount >= 9 && currentSlotCount <= 12;
+                const hiddenCount = Math.max(0, menuItems.length - currentSlotCount);
 
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {SLOT_COUNT_PRESETS.map((count) => (
-                    <button
-                      key={count}
-                      onClick={() => {
-                        onUpdateSettings({ ...settings, sectorCount: count });
-                        soundManager.playHoverTick(0);
-                      }}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-mono font-semibold transition-colors border ${
-                        settings.sectorCount === count
-                          ? 'border-sky-500 bg-sky-950 text-sky-300'
-                          : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {count} Slots
-                    </button>
-                  ))}
-                </div>
+                return (
+                  <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-3.5">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <label className="text-xs font-semibold text-white">Dynamic Wheel Capacity</label>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                              isDual
+                                ? 'bg-purple-950/80 border-purple-800 text-purple-300'
+                                : isExpanded
+                                ? 'bg-amber-950/80 border-amber-800 text-amber-300'
+                                : 'bg-sky-950/80 border-sky-800 text-sky-300'
+                            }`}
+                          >
+                            {isDual
+                              ? `Dual Concentric Rings (8 Inner + ${currentSlotCount - 8} Outer)`
+                              : isExpanded
+                              ? 'Large Single Ring (≥48px Arc Targets)'
+                              : 'Single Ring Layout'}
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-slate-400 mt-0.5 block">
+                          {isDual
+                            ? 'Every target remains a wide 45° angular wedge. Short flick triggers inner ring, long flick triggers outer ring.'
+                            : isExpanded
+                            ? 'Single ring with automatically expanded radius to maintain comfortable target hit areas.'
+                            : 'Equidistant angular wedges with instant muscle memory stability.'}
+                        </span>
+                      </div>
+                      <span className="text-sm font-mono font-bold text-sky-400 bg-slate-900 px-2.5 py-1 rounded-lg border border-slate-800">
+                        {currentSlotCount} Slots
+                      </span>
+                    </div>
 
-                <div className="flex items-center justify-between pt-2 border-t border-slate-800/80">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs text-slate-300">Show "+ Add Slot" wedge directly in wheel</span>
+                    {/* Live Wheel Preview + Slider */}
+                    <div className="flex flex-col sm:flex-row items-center gap-4">
+                      {/* Compact Live Wheel Preview */}
+                      <div className="shrink-0 bg-slate-900/90 border border-slate-800 rounded-xl p-2 flex flex-col items-center">
+                        <svg width="108" height="108" viewBox="0 0 108 108" aria-label="Live Wheel Preview">
+                          <circle cx="54" cy="54" r="48" fill="rgba(15,23,42,0.8)" stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
+                          {isDual && (
+                            <circle cx="54" cy="54" r="29" fill="none" stroke="rgba(255,255,255,0.16)" strokeDasharray="2 2" strokeWidth="1" />
+                          )}
+                          {Array.from({ length: currentSlotCount }).map((_, idx) => {
+                            const item = menuItems[idx];
+                            const color = item?.color || '#38bdf8';
+                            const sectors = isDual ? 8 : currentSlotCount;
+                            const ring = isDual && idx >= 8 ? 1 : 0;
+                            const s = isDual ? idx % 8 : idx;
+                            const step = (2 * Math.PI) / sectors;
+                            const a = s * step;
+                            const r = isDual ? (ring === 0 ? 19 : 38) : (isExpanded ? 36 : 33);
+                            const px = 54 + r * Math.sin(a);
+                            const py = 54 - r * Math.cos(a);
+                            return (
+                              <g key={idx}>
+                                <circle
+                                  cx={px}
+                                  cy={py}
+                                  r={isDual ? 4.2 : currentSlotCount > 10 ? 4.2 : 5.2}
+                                  fill={item ? color : 'rgba(148,163,184,0.25)'}
+                                  stroke="rgba(15,23,42,0.9)"
+                                  strokeWidth="1"
+                                />
+                              </g>
+                            );
+                          })}
+                          <circle cx="54" cy="54" r="9" fill="#0f172a" stroke="rgba(56,189,248,0.5)" strokeWidth="1.2" />
+                        </svg>
+                        <span className="text-[9px] font-mono text-slate-400 mt-0.5">
+                          {isDual ? '8 Inner + ' + (currentSlotCount - 8) + ' Outer' : `${currentSlotCount} Wedges`}
+                        </span>
+                      </div>
+
+                      <div className="flex-1 w-full space-y-2.5">
+                        {/* Slider from 4 to 16 */}
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
+                            <span>4 (Single)</span>
+                            <span>8 (Classic)</span>
+                            <span>12 (Large)</span>
+                            <span>16 (Dual 8+8)</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="4"
+                            max="16"
+                            step="1"
+                            value={currentSlotCount}
+                            onChange={(e) => {
+                              const val = parseInt(e.target.value, 10);
+                              onUpdateSettings({ ...settings, slotCount: val, sectorCount: val });
+                              soundManager.playHoverTick(0);
+                            }}
+                            className="w-full accent-sky-500 cursor-pointer"
+                          />
+                        </div>
+
+                        {/* Quick Preset Buttons */}
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          {[4, 6, 8, 10, 12, 14, 16].map((count) => (
+                            <button
+                              key={count}
+                              type="button"
+                              onClick={() => {
+                                onUpdateSettings({ ...settings, slotCount: count, sectorCount: count });
+                                soundManager.playHoverTick(0);
+                              }}
+                              className={`px-2.5 py-1 rounded-lg text-xs font-mono font-medium transition-colors border ${
+                                currentSlotCount === count
+                                  ? 'border-sky-500 bg-sky-950 text-sky-300 font-bold'
+                                  : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-white'
+                              }`}
+                            >
+                              {count}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Preserved / Hidden items notice */}
+                    {hiddenCount > 0 && (
+                      <div className="p-3 bg-amber-950/30 border border-amber-800/60 rounded-lg flex items-center justify-between text-xs text-amber-200">
+                        <div>
+                          <strong className="block text-amber-100 mb-0.5">
+                            {hiddenCount} item{hiddenCount === 1 ? '' : 's'} preserved in config & hidden
+                          </strong>
+                          <span className="text-[11px] text-amber-300/80">
+                            Items in slots {currentSlotCount} to {menuItems.length - 1} remain saved safely without disrupting muscle memory positions.
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onUpdateSettings({ ...settings, slotCount: 16, sectorCount: 16 })}
+                          className="px-2.5 py-1 bg-amber-600 hover:bg-amber-500 text-white font-medium text-[11px] rounded-md shrink-0 ml-3"
+                        >
+                          Show All 16
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between pt-2 border-t border-slate-800/80">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs text-slate-300">Show "+ Add Slot" wedge directly in wheel</span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={settings.showAddSlotButton}
+                        onChange={(e) =>
+                          onUpdateSettings({ ...settings, showAddSlotButton: e.target.checked })
+                        }
+                        className="w-4 h-4 accent-sky-500 rounded cursor-pointer"
+                      />
+                    </div>
                   </div>
-                  <input
-                    type="checkbox"
-                    checked={settings.showAddSlotButton}
-                    onChange={(e) =>
-                      onUpdateSettings({ ...settings, showAddSlotButton: e.target.checked })
-                    }
-                    className="w-4 h-4 accent-sky-500 rounded cursor-pointer"
-                  />
-                </div>
-              </div>
+                );
+              })()}
 
               {/* Add New Slot or Folder Form */}
               <form onSubmit={handleAddSlot} className="p-4 bg-slate-950 rounded-xl border border-slate-800 space-y-3">
@@ -365,51 +532,127 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                 </div>
               </form>
 
-              {/* Current Slots List */}
+              {/* Current Slots List with Direct Shortcut Editing */}
               <div className="space-y-2">
-                <span className="text-xs font-semibold text-slate-400 block mb-1">
-                  Active Radial Wedges ({menuItems.length})
-                </span>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-400">
+                    Configured Wedges ({menuItems.length} total)
+                  </span>
+                  <span className="text-[11px] text-slate-500 font-mono">
+                    Edit shortcut keys & labels directly inline
+                  </span>
+                </div>
 
                 {menuItems.map((item, idx) => {
                   const isFolder = item.type === 'folder' || item.type === 'sub_menu';
                   const isExpanded = expandedFolderId === item.id;
                   const childrenCount = item.children?.length || 0;
+                  const currentSlotCount = settings.slotCount || settings.sectorCount || 8;
+                  const isHidden = idx >= currentSlotCount;
+                  const isDual = currentSlotCount >= 13;
+                  const isOuter = isDual && idx >= 8;
 
                   return (
                     <div
                       key={item.id}
-                      className="rounded-xl border border-slate-800 bg-slate-950/60 overflow-hidden"
+                      className={`rounded-xl border transition-all overflow-hidden ${
+                        isHidden
+                          ? 'border-slate-800/50 bg-slate-950/40 opacity-70'
+                          : 'border-slate-800 bg-slate-950/70 hover:border-slate-700'
+                      }`}
                     >
-                      <div className="p-2.5 flex items-center justify-between">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span className="text-xs font-mono text-slate-500 w-4">{idx + 1}</span>
+                      <div className="p-2.5 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <span className="text-xs font-mono text-slate-500 w-5 shrink-0 text-center">
+                            #{idx}
+                          </span>
                           <div
                             className="w-7 h-7 rounded-lg flex items-center justify-center text-white shrink-0 shadow-sm"
                             style={{ backgroundColor: item.color || '#38bdf8' }}
                           >
                             {isFolder ? <Folder className="w-3.5 h-3.5" /> : <Sparkles className="w-3.5 h-3.5" />}
                           </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs font-semibold text-white truncate">{item.label}</span>
+
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <input
+                                type="text"
+                                value={item.label}
+                                onChange={(e) => handleUpdateItemLabel(item.id, e.target.value)}
+                                className="text-xs font-semibold text-white bg-transparent border-b border-transparent hover:border-slate-700 focus:border-sky-500 px-1 py-0.5 rounded focus:bg-slate-900 outline-none max-w-[140px]"
+                                title="Click to rename slot"
+                              />
+
+                              {isDual && (
+                                <span
+                                  className={`text-[9px] font-mono px-1.5 py-0.5 rounded border ${
+                                    isOuter
+                                      ? 'bg-purple-950 border-purple-800 text-purple-300'
+                                      : 'bg-sky-950 border-sky-800 text-sky-300'
+                                  }`}
+                                >
+                                  {isOuter ? 'Outer Ring' : 'Inner Ring'}
+                                </span>
+                              )}
+
+                              {item.directionHint && (
+                                <span className="text-[9px] font-mono text-slate-400 bg-slate-900 border border-slate-800 px-1.5 py-0.5 rounded">
+                                  {item.directionHint}
+                                </span>
+                              )}
+
+                              {isHidden && (
+                                <span className="text-[9px] font-mono bg-amber-950/80 border border-amber-800 text-amber-400 px-1.5 py-0.5 rounded">
+                                  Hidden
+                                </span>
+                              )}
+
                               {isFolder && (
-                                <span className="text-[10px] text-sky-400 bg-sky-950 border border-sky-800 px-1.5 py-0.2 rounded font-mono">
+                                <span className="text-[10px] text-sky-400 bg-sky-950 border border-sky-800 px-1.5 py-0.5 rounded font-mono">
                                   {childrenCount} suboption{childrenCount === 1 ? '' : 's'}
                                 </span>
                               )}
                             </div>
-                            <span className="text-[10px] text-slate-400 line-clamp-1">{item.description}</span>
+                            <span className="text-[10px] text-slate-400 line-clamp-1 pl-1">
+                              {item.description}
+                            </span>
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5">
+                        {/* Direct Shortcut Key Editor */}
+                        <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex items-center gap-1 bg-slate-900 border border-slate-700/80 rounded-lg px-2 py-1">
+                            <span className="text-[10px] text-slate-400 font-mono">Key:</span>
+                            <input
+                              type="text"
+                              value={item.shortcutKey || ''}
+                              maxLength={3}
+                              onKeyDown={(e) => {
+                                if (['Tab', 'Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
+                                if (e.key === 'Backspace' || e.key === 'Delete') {
+                                  e.preventDefault();
+                                  handleUpdateItemShortcut(item.id, '');
+                                  return;
+                                }
+                                if (e.key.length === 1 || /^F\d{1,2}$/i.test(e.key)) {
+                                  e.preventDefault();
+                                  handleUpdateItemShortcut(item.id, e.key.toUpperCase());
+                                  soundManager.playHoverTick(0);
+                                }
+                              }}
+                              onChange={(e) => handleUpdateItemShortcut(item.id, e.target.value)}
+                              placeholder="-"
+                              className="w-7 text-xs text-center font-mono font-bold bg-slate-950 border border-slate-700 rounded text-amber-300 focus:outline-none focus:border-amber-400 uppercase"
+                              title="Click and press any key (1-9, Q, W, E, F1...) to assign"
+                            />
+                          </div>
+
                           {isFolder && (
                             <button
                               onClick={() => setExpandedFolderId(isExpanded ? null : item.id)}
                               className="px-2 py-1 text-xs text-sky-400 hover:text-white bg-slate-900 border border-slate-800 rounded-md flex items-center gap-1"
                             >
-                              <span>{isExpanded ? 'Hide' : 'Edit Suboptions'}</span>
+                              <span>{isExpanded ? 'Hide' : 'Suboptions'}</span>
                               <ChevronRight
                                 className={`w-3 h-3 transition-transform ${isExpanded ? 'rotate-90' : ''}`}
                               />
@@ -687,6 +930,63 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                         {settings.activationTrigger === tr.id && <Check className="w-3.5 h-3.5 text-sky-400" />}
                       </div>
                       <p className="text-[11px] text-slate-400 mt-1">{tr.desc}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Custom Summon Hotkey */}
+              <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <label className="text-xs font-semibold text-white block">Custom Summon Hotkey</label>
+                    <span className="text-[11px] text-slate-400">
+                      Keyboard shortcut to summon Radial Access directly under your mouse cursor
+                    </span>
+                  </div>
+                  <span className="text-xs font-mono font-bold text-sky-400 bg-slate-900 border border-slate-700 px-2 py-0.5 rounded">
+                    {settings.globalHotkey || 'Alt+G'}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={settings.globalHotkey || 'Alt+G'}
+                    onChange={(e) =>
+                      onUpdateSettings({ ...settings, globalHotkey: e.target.value })
+                    }
+                    placeholder="e.g. Alt+G, Ctrl+Shift+Space, Ctrl+K"
+                    className="flex-1 min-w-[160px] px-3 py-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg text-white font-mono focus:outline-none focus:border-sky-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setIsRecordingHotkey((prev) => !prev)}
+                    className={`px-3 py-1.5 text-[11px] font-semibold rounded-lg transition-colors border ${
+                      isRecordingHotkey
+                        ? 'border-amber-400 bg-amber-950 text-amber-300 animate-pulse'
+                        : 'border-sky-700 bg-sky-950/60 text-sky-300 hover:bg-sky-900/70'
+                    }`}
+                    title="Click and press your desired shortcut combo (Esc to cancel)"
+                  >
+                    {isRecordingHotkey ? 'Press keys... (Esc)' : 'Record Key'}
+                  </button>
+                  {['Alt+G', 'Ctrl+Shift+Space', 'Alt+Space', 'Ctrl+Space'].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => {
+                        setIsRecordingHotkey(false);
+                        onUpdateSettings({ ...settings, globalHotkey: preset });
+                        soundManager.playHoverTick(0);
+                      }}
+                      className={`px-2.5 py-1.5 text-[11px] font-mono rounded-lg transition-colors border ${
+                        (settings.globalHotkey || 'Alt+G') === preset
+                          ? 'border-sky-500 bg-sky-950 text-sky-300 font-bold'
+                          : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {preset}
                     </button>
                   ))}
                 </div>

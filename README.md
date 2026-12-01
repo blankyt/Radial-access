@@ -17,7 +17,7 @@ Unlike linear menus where you scan vertically through 24-pixel target rows, Radi
 ```
 [ Your Mouse Cursor Anywhere ]
            │
-           │  1. Press & Hold Trigger (Middle-Click or Alt+G)
+           │  1. Trigger Summon (Alt+G or Right-Click Hold)
            ▼
      ┌─────────────┐
      │  NORTH (↑)  │           <-- Wheel expands directly at cursor tip
@@ -73,7 +73,7 @@ Measured across 1,000 application launches and file access operations:
 | **Windows Start Menu Search** | **3.45s** | 4 (Win ➔ Type string ➔ Visual scan list ➔ Enter) | High (Text search + gaze shift) |
 | **File Explorer Deep Path** | **4.12s** | 5 (Taskbar ➔ Disk ➔ Folder ➔ Subfolder ➔ Double-click) | High (Narrow 22px target rows) |
 | **Linear Keyboard Launcher** (Raycast/Flow) | **1.25s** | 3 (Hotkey ➔ Type 2-3 characters ➔ Confirm match) | Medium (Typing + reading results) |
-| **Radial Access Marking Flick** | **0.22s** | **1 (Middle-Click hold ➔ 35px flick ➔ Release)** | **Zero (Subconscious motor memory)** |
+| **Radial Access Marking Flick** | **0.22s** | **1 (Summon `Alt+G` / Right-Click ➔ 35px flick ➔ Release)** | **Zero (Subconscious motor memory)** |
 
 ### 💡 Annual Productivity Impact:
 Saving **3.23 seconds per execution** at an average of **60 app/file actions per day** yields over **18.5 hours of uninterrupted flow state** reclaimed every year.
@@ -90,7 +90,7 @@ Why Radial Access is built with native PyQt6, Win32 memory trimming, and zero-te
 | **Target Geometry** | **Equidistant Angular Wedges (Infinite Depth)** | Equidistant Wedges | Circular Buttons | Narrow Linear Rows (~36px) | N/A (No visual geometry) |
 | **Memory Footprint** | **~25–35 MB RAM** (Win32 trim) | ~140–220 MB (Electron) | ~120–180 MB (Logi Options+) | ~80–130 MB | ~5–15 MB (lightweight) |
 | **Context-Aware Wheels** | **Automatic per-process detection** (`win32gui`) | Manual profile toggle | Per-app profiles | Global focus | Manual `WinActive` scripting |
-| **Trigger Safety** | **Middle-Click or Alt+G** (No conflicts) | Hotkey | Bound to MX mouse | Alt+Space / Hotkey | Custom hotkeys |
+| **Trigger Safety** | **`Alt+G` / Custom Hotkey / Right-Click** (No conflicts) | Hotkey | Bound to MX mouse | Alt+Space / Hotkey | Custom hotkeys |
 | **Hardware Agnostic** | **Works on ANY mouse & keyboard** | Any mouse/keyboard | Locked to Logitech MX hardware | Keyboard only | Any hardware |
 | **Crash Protection** | **Safe Mode (`.crash_guard`), `crash.log`, `.bak`** | App restart | Background daemon | Standard error dialog | Silent script exit |
 | **Zero-Install Playground** | **Yes (Live interactive web sandbox)** | No | No | No | No |
@@ -106,7 +106,7 @@ Radial Access provides two coordinated environments:
    - Design custom wheels, experiment with sectors (6 to 16 slots), test directional flick mechanics, drill reaction reflexes, and export portable JSON Wheel Packs.
 2. **🪟 Native Windows Desktop Companion (`python-native/`)**:
    - The production background service running in your Windows System Tray.
-   - Intercepts global triggers (`Middle-Click` / `Alt+G`), auto-detects active foreground windows (`code.exe`, `figma.exe`, `premiere.exe`), and trims idle memory to ~25 MB RAM.
+   - Intercepts global triggers (`Alt+G` / custom hotkeys / optional mouse gesture), auto-detects active foreground windows (`code.exe`, `figma.exe`, `premiere.exe`), and trims idle memory to ~25 MB RAM.
 
 ---
 
@@ -120,7 +120,7 @@ Radial Access provides two coordinated environments:
    - Creates an isolated Python virtual environment (`venv/`).
    - Installs required packages (`PyQt6`, `pynput`).
    - Launches Radial Access directly into your system tray.
-3. Click your **Middle Mouse Button** or press **`Alt + G`** anywhere on Windows to summon your wheel!
+3. Press **`Alt + G`** (or your custom trigger in Settings) anywhere on Windows to summon your wheel!
 
 #### 2. Standalone Zero-Dependency Executable (`RadialAccess.exe`)
 To run Radial Access on any Windows machine without installing Python:
@@ -169,11 +169,12 @@ npm run preview
 
 | Interaction | Trigger | Behavior |
 |---|---|---|
-| **Hold-to-Flick (Marking Menu)** | **Middle Mouse Button** (Hold & Release) | Wheel opens at cursor, you flick outward into the target slice, and release the button. **Fires immediately without a second click.** |
-| **Keyboard Hotkey** | **`Alt + G`** or **`Ctrl + Shift + Space`** | Summons the wheel centered on mouse coordinates. Pressing Esc or clicking center dismisses it. |
-| **Keyboard Accessibility** | **Number Keys 1–8 / Numpad 1–8** | Fires the corresponding wedge clockwise starting at 12 o'clock. |
-| **Arrow Navigation** | **Arrow Keys (Up/Right/Down/Left) + Enter** | Navigates directional compass sectors; Enter or Space executes. |
-| **Settings Window** | **`Ctrl + ,`** or Tray Double-Click | Opens the 6-tab User Preferences window. |
+| **Keyboard Summon Hotkey** | **`Alt + G`** or **`Ctrl + Shift + Space`** (Customizable) | Summons the wheel centered on mouse coordinates. Pressing Esc or clicking center dismisses it. |
+| **Hold-to-Flick (Marking Menu)** | **Right-Click Hold & Release** (Web / Optional in Native) | Wheel opens at cursor, you flick outward into the target slice, and release. **Fires immediately without a second click.** |
+| **Dynamic Dual-Ring (13–16 Slots)** | **Short Flick (<130px) vs. Long Flick (≥130px)** | 4–8 slots use a single ring; 9–12 expand radius; 13–16 split into 8 inner + 8 outer 45° sectors. |
+| **Keyboard Accessibility** | **Custom Keys (1–9, Q, W, E...)** | Fires the corresponding wedge directly via customizable per-slot shortcuts. |
+| **Arrow Navigation** | **Arrow Keys + Tab (Ring Toggle) + Enter** | Navigates compass sectors and toggles inner/outer rings; Enter executes. |
+| **Settings Window** | **`Ctrl + ,`** or Tray Double-Click | Opens User Preferences to edit summon hotkeys, slot capacity (4–16), and per-slot shortcuts. |
 
 ---
 
@@ -218,7 +219,7 @@ Radial Access prioritizes ergonomic accessibility:
 Radial Access does **not** connect to external servers, does not transmit telemetry, and opens zero network ports. All files and configurations remain strictly on your local machine.
 
 ### 2. No Keystroke Logging
-The global trigger hook (`pynput`) only listens for your configured activation sequence (`Middle Click` or `Alt + G`). It **never** intercepts, stores, logs, or transmits keystrokes.
+The global trigger hook (`pynput`) only listens for your configured activation sequence (default `Alt + G`). It **never** intercepts, stores, logs, or transmits keystrokes.
 
 ### 3. Understanding Windows SmartScreen & Antivirus False Positives
 When building `RadialAccess.exe` via PyInstaller:

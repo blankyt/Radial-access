@@ -123,18 +123,22 @@ export default function App() {
     return () => window.removeEventListener('mousemove', handleMouseMove);
   }, []);
 
-  // Global ContextMenu (Right-Click) to appear directly at cursor anywhere on page!
+  // Global ContextMenu (Right-Click) to appear directly at cursor
   useEffect(() => {
     const handleGlobalContextMenu = (e: MouseEvent) => {
+      // Respect mouse trigger settings (disabled if set to 'none' or 'hotkey_only')
+      if (settings.mouseTrigger === 'none' || settings.activationTrigger === 'hotkey_only') {
+        return;
+      }
       e.preventDefault();
       openRadialAt(e.clientX, e.clientY);
     };
 
     window.addEventListener('contextmenu', handleGlobalContextMenu);
     return () => window.removeEventListener('contextmenu', handleGlobalContextMenu);
-  }, [openRadialAt]);
+  }, [openRadialAt, settings.mouseTrigger, settings.activationTrigger]);
 
-  // Global Hotkey (Spacebar) to appear directly at cursor
+  // Global Hotkey (Any custom hotkey or Spacebar) to appear directly at cursor
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const activeEl = document.activeElement;
@@ -150,8 +154,46 @@ export default function App() {
         return;
       }
 
-      // Spacebar summon if not actively typing
-      if (e.code === 'Space' && !isInput && !isRadialOpen) {
+      // Dynamically parse any configured global hotkey (e.g. Alt+G, Ctrl+K, Ctrl+Shift+Space, F8)
+      const tokens = (settings.globalHotkey || 'Alt+G')
+        .toLowerCase()
+        .split('+')
+        .map((t) => t.trim())
+        .filter(Boolean);
+
+      const needsAlt = tokens.includes('alt');
+      const needsCtrl = tokens.includes('ctrl') || tokens.includes('control') || tokens.includes('cmd') || tokens.includes('meta');
+      const needsShift = tokens.includes('shift');
+      const mainKeyToken = tokens.find((t) => !['alt', 'ctrl', 'control', 'cmd', 'meta', 'shift'].includes(t));
+
+      let hotkeyMatched = false;
+      if (mainKeyToken) {
+        const modifiersMatch =
+          e.altKey === needsAlt &&
+          (e.ctrlKey || e.metaKey) === needsCtrl &&
+          e.shiftKey === needsShift;
+
+        const keyLower = e.key.toLowerCase();
+        const codeLower = e.code.toLowerCase();
+        const keyMatches =
+          (mainKeyToken === 'space' && e.code === 'Space') ||
+          keyLower === mainKeyToken ||
+          codeLower === `key${mainKeyToken}` ||
+          codeLower === `digit${mainKeyToken}` ||
+          codeLower === mainKeyToken;
+
+        hotkeyMatched = modifiersMatch && keyMatches;
+      }
+
+      // Fallback: Spacebar quick summon when not typing (unless activationTrigger is hotkey_only)
+      const allowBareSpace =
+        settings.activationTrigger !== 'hotkey_only' &&
+        e.code === 'Space' &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.metaKey;
+
+      if (!isInput && !isRadialOpen && (hotkeyMatched || allowBareSpace)) {
         e.preventDefault();
         openRadialAt(mouseCoordRef.current.x, mouseCoordRef.current.y);
       }
@@ -159,11 +201,13 @@ export default function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isRadialOpen, openRadialAt]);
+  }, [isRadialOpen, openRadialAt, settings.globalHotkey, settings.activationTrigger]);
 
   // Construct dynamic menu items with folder suboptions synced with current vault files
+  // and clamped to the user's configured slotCount (4..16), preserving hidden items in config
   const computedMenuItems = React.useMemo(() => {
-    return menuItems.map((item) => {
+    const activeLimit = Math.min(16, Math.max(4, settings.slotCount || settings.sectorCount || 8));
+    return menuItems.slice(0, activeLimit).map((item) => {
       // If this item is a folder, populate its children dynamically from files in that folder!
       if (item.type === 'folder' && item.folderId) {
         const folderFiles = files.filter((f) => f.folderId === item.folderId);
@@ -211,7 +255,7 @@ export default function App() {
       }
       return item;
     });
-  }, [menuItems, files, folders]);
+  }, [menuItems, files, folders, settings.slotCount, settings.sectorCount]);
 
   // Execute radial action
   const handleSelectRadialItem = (item: RadialItem) => {

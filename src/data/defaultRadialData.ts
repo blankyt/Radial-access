@@ -134,7 +134,7 @@ export const DEFAULT_SETTINGS: RadialSettings = {
   innerRadius: 65,
   centerDeadzone: 44,
   soundEnabled: false, // subtle, off by default, zero latency
-  activationTrigger: 'middle_click',
+  activationTrigger: 'right_click',
   holdToSelect: false,
   holdToFlickMode: true, // press & hold -> flick -> release to fire
   showDirectionLine: true,
@@ -144,7 +144,7 @@ export const DEFAULT_SETTINGS: RadialSettings = {
   slotCount: 8, // 4 to 16 dynamic slots (4-8 single ring, 9-12 large ring, 13-16 dual concentric rings)
   layoutMode: 'auto', // 'auto' dynamically switches layout based on slotCount
   globalHotkey: 'Alt+G',
-  mouseTrigger: 'middle_click',
+  mouseTrigger: 'right_click',
   autoFitSectors: true,
   showAddSlotButton: true,
   customHotkeysEnabled: true,

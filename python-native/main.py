@@ -65,7 +65,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "app_name": "Radial Access",
         "tagline": "Native Windows Quick Launcher",
         "hotkey": "<alt>+g",
-        "mouse_trigger": "middle_click",
+        "mouse_trigger": "none",
+        "slot_count": 8,
+        "layout": "auto",
         "settings_hotkey": "<ctrl>+<alt>+s",
         "outer_radius": 170,
         "inner_radius": 62,
@@ -640,16 +642,17 @@ class RadialMenuWidget(QWidget):
         else:
             self.root_items = config.get("items", [])
 
-        # Submenu navigation stack: list of (parent_title, items_list)
-        self.menu_stack: List[Tuple[str, List[Dict[str, Any]]]] = []
-        self.current_items: List[Dict[str, Any]] = list(self.root_items)
-        self.current_title: str = "Safe Mode" if self.is_safe_mode else self.settings.get("app_name", "Radial Access")
+        # Dimensions (clamp slot_count 4..16; ensure 510px canvas for dual-ring so outer ring never clips)
+        self.slot_count = max(4, min(16, int(self.settings.get("slot_count", len(self.root_items) or 8))))
+        if not self.is_safe_mode:
+            self.root_items = self.root_items[:self.slot_count]
+        self.current_items = list(self.root_items)
 
-        # Dimensions
         self.outer_radius = self.settings.get("outer_radius", 170)
         self.inner_radius = self.settings.get("inner_radius", 62)
         self.deadzone_radius = self.settings.get("center_deadzone", 38)
-        self.dialog_size = (self.outer_radius + 40) * 2
+        base_max_r = max(self.outer_radius, 210) if (self.slot_count > 12 or len(self.current_items) > 12) else self.outer_radius
+        self.dialog_size = (base_max_r + 45) * 2
         self.center_pt = QPointF(self.dialog_size / 2.0, self.dialog_size / 2.0)
 
         # Hover & Flick Gesture state (bounded to max 8 samples)
@@ -686,22 +689,30 @@ class RadialMenuWidget(QWidget):
         self.idle_memory_timer.timeout.connect(self.on_idle_memory_check)
         self.idle_memory_timer.start()
 
+    def _update_canvas_for_count(self, item_count: int):
+        """Ensures window canvas is large enough for single or dual-ring layouts without clipping."""
+        needed_r = max(self.outer_radius, 210) if (item_count > 12 or self.slot_count > 12) else self.outer_radius
+        target_size = (needed_r + 45) * 2
+        if int(target_size) != int(self.dialog_size):
+            self.dialog_size = target_size
+            self.center_pt = QPointF(self.dialog_size / 2.0, self.dialog_size / 2.0)
+            self.resize(int(self.dialog_size), int(self.dialog_size))
+
     def reload_config(self, new_config: Dict[str, Any], is_safe_mode: bool = False):
         """Applies refreshed configuration and clears cached geometries."""
         self.config = new_config
         self.is_safe_mode = is_safe_mode
         self.settings = new_config.get("settings", {})
+        self.slot_count = max(4, min(16, int(self.settings.get("slot_count", len(new_config.get("items", [])) or 8))))
         if self.is_safe_mode:
             self.root_items = list(SAFE_MODE_ITEMS)
         else:
-            self.root_items = new_config.get("items", [])
+            self.root_items = list(new_config.get("items", []))[:self.slot_count]
 
         self.outer_radius = self.settings.get("outer_radius", 170)
         self.inner_radius = self.settings.get("inner_radius", 62)
         self.deadzone_radius = self.settings.get("center_deadzone", 38)
-        self.dialog_size = (self.outer_radius + 40) * 2
-        self.center_pt = QPointF(self.dialog_size / 2.0, self.dialog_size / 2.0)
-        self.resize(int(self.dialog_size), int(self.dialog_size))
+        self._update_canvas_for_count(len(self.root_items))
 
         self.menu_stack.clear()
         self.current_items = list(self.root_items)
@@ -726,11 +737,13 @@ class RadialMenuWidget(QWidget):
                     matched_key = key
                     break
             if matched_key and "items" in context_profiles[matched_key]:
-                self.current_items = list(context_profiles[matched_key]["items"])
+                self.current_items = list(context_profiles[matched_key]["items"])[:16]
                 self.current_title = context_profiles[matched_key].get("title", matched_key)
             else:
                 self.current_items = list(self.root_items)
                 self.current_title = self.settings.get("app_name", "Radial Access")
+
+        self._update_canvas_for_count(len(self.current_items))
 
         cursor_pos = QCursor.pos()
         screen = QApplication.screenAt(cursor_pos) or QApplication.primaryScreen()
@@ -796,18 +809,27 @@ class RadialMenuWidget(QWidget):
 
     def get_sector_path(self, index: int, count: int, is_hovered: bool) -> QPainterPath:
         """Returns cached QPainterPath wedge geometry or creates and caches it."""
-        cache_key = (count, int(self.inner_radius), int(self.outer_radius), index, is_hovered)
+        is_dual = count > 12
+        cache_key = (count, int(self.inner_radius), int(self.outer_radius), index, is_hovered, is_dual)
         if cache_key in self._path_cache:
             return self._path_cache[cache_key]
 
-        slice_span = 360.0 / count
-        start_angle_deg = (index * slice_span) - (slice_span / 2.0) - 90.0
-        sweep_angle_deg = slice_span
+        if is_dual:
+            ring = 0 if index < 8 else 1
+            s = index % 8
+            slice_span = 360.0 / 8.0
+            start_angle_deg = (s * slice_span) - (slice_span / 2.0) - 90.0
+            sweep_angle_deg = slice_span
+            cur_inner = 46.0 if ring == 0 else 132.0
+            cur_outer = (126.0 if ring == 0 else 210.0) + (5.0 if is_hovered else 0.0)
+        else:
+            slice_span = 360.0 / count
+            start_angle_deg = (index * slice_span) - (slice_span / 2.0) - 90.0
+            sweep_angle_deg = slice_span
+            cur_outer = self.outer_radius + (8.0 if is_hovered else 0.0)
+            cur_inner = self.inner_radius
 
-        cur_outer = self.outer_radius + (8 if is_hovered else 0)
-        cur_inner = self.inner_radius
         cx, cy = self.center_pt.x(), self.center_pt.y()
-
         outer_rect = QRectF(cx - cur_outer, cy - cur_outer, cur_outer * 2, cur_outer * 2)
         inner_rect = QRectF(cx - cur_inner, cy - cur_inner, cur_inner * 2, cur_inner * 2)
 
@@ -817,40 +839,80 @@ class RadialMenuWidget(QWidget):
         path.arcTo(inner_rect, -(start_angle_deg + sweep_angle_deg), sweep_angle_deg)
         path.closeSubpath()
 
-        # Keep cache bounded to max 128 paths
-        if len(self._path_cache) > 128:
+        # Keep cache bounded to max 256 paths
+        if len(self._path_cache) > 256:
             self._path_cache.clear()
 
         self._path_cache[cache_key] = path
         return path
 
-    def get_slot_at_pos(self, pt: QPointF) -> int:
-        """Calculates slot index from coordinates: -2 for center hub, -1 for outside."""
+    def get_slot_at_pos(self, pt: QPointF, allow_overshoot: bool = False) -> int:
+        """
+        Calculates slot index from coordinates: -2 for center hub, -1 for outside.
+        Implements dual-ring selection (8 inner + 8 outer) with 45 deg sectors when count > 12,
+        radial hysteresis at 130px, angular hysteresis, and infinite outer capture on flicks.
+        """
         dx = pt.x() - self.center_pt.x()
         dy = pt.y() - self.center_pt.y()
-        dist = math.sqrt(dx * dx + dy * dy)
-
-        if dist < self.inner_radius:
-            return -2  # Inside center hub
-
-        if dist > self.outer_radius + 20:
-            return -1  # Outside wheel
+        dist = math.hypot(dx, dy)
 
         count = len(self.current_items)
         if count == 0:
             return -1
 
-        angle_rad = math.atan2(dy, dx)
-        angle_deg = math.degrees(angle_rad) + 90.0
-        if angle_deg < 0:
-            angle_deg += 360.0
+        is_dual = count > 12
+        hub_limit = 28.0 if is_dual else min(self.deadzone_radius, self.inner_radius)
+        if dist < hub_limit:
+            return -2  # Inside center hub
 
-        slice_span = 360.0 / count
-        adjusted = (angle_deg + slice_span / 2.0) % 360.0
-        idx = int(adjusted // slice_span)
-        if 0 <= idx < count:
-            return idx
-        return -1
+        if not allow_overshoot:
+            outer_limit = 225.0 if is_dual else (self.outer_radius + 25.0)
+            if dist > outer_limit:
+                return -1  # Outside wheel
+
+        # Angle clockwise from top (0 = up, dy positive downward in Qt)
+        a = math.atan2(dx, -dy) % (2.0 * math.pi)
+
+        if not is_dual:
+            step = (2.0 * math.pi) / count
+            shifted = (a + step / 2.0) % (2.0 * math.pi)
+            idx = int(shifted // step) % count
+            if 0 <= self.hovered_index < count and idx != self.hovered_index and count > 1:
+                boundary_dist = shifted % step
+                hyst_margin = step * 0.08
+                if boundary_dist < hyst_margin or boundary_dist > step - hyst_margin:
+                    return self.hovered_index
+            return idx if 0 <= idx < count else -1
+
+        # Two-Ring Selection (13 to 16 slots):
+        # 8 sectors at 45 deg, radial distance picks inner vs outer with +-4px hysteresis
+        sectors = 8
+        step = (2.0 * math.pi) / sectors
+        shifted = (a + step / 2.0) % (2.0 * math.pi)
+        s = int(shifted // step) % sectors
+
+        if 0 <= self.hovered_index < count:
+            prev_ring = 1 if self.hovered_index >= 8 else 0
+            if prev_ring == 0:
+                ring = 1 if dist >= 134.0 else 0
+            else:
+                ring = 0 if dist < 126.0 else 1
+        else:
+            ring = 0 if dist < 130.0 else 1
+
+        candidate = s + ring * sectors
+
+        # Angular hysteresis (~3.6 deg)
+        if 0 <= self.hovered_index < count and candidate != self.hovered_index:
+            prev_ring = 1 if self.hovered_index >= 8 else 0
+            if prev_ring == ring:
+                boundary_dist = shifted % step
+                hyst_margin = step * 0.08
+                if boundary_dist < hyst_margin or boundary_dist > step - hyst_margin:
+                    return self.hovered_index
+
+        # Fall back to inner if outer slot is empty or beyond count
+        return candidate if candidate < count else s
 
     def mouseMoveEvent(self, event):
         pos = event.position()
@@ -861,7 +923,7 @@ class RadialMenuWidget(QWidget):
         if len(self.mouse_trail) > 8:
             self.mouse_trail.pop(0)
 
-        # Flick Gesture Detection Engine
+        # Flick Gesture Detection Engine (with infinite outer depth capture)
         if self.settings.get("flick_gestures_enabled", True) and len(self.mouse_trail) >= 3:
             first_x, first_y, first_t = self.mouse_trail[0]
             dt = now - first_t
@@ -876,13 +938,13 @@ class RadialMenuWidget(QWidget):
                 threshold = self.settings.get("flick_threshold_speed", 450.0)
 
                 if speed >= threshold and dist_from_center >= min_dist:
-                    slot = self.get_slot_at_pos(pos)
+                    slot = self.get_slot_at_pos(pos, allow_overshoot=True)
                     if 0 <= slot < len(self.current_items):
                         self.mouse_trail.clear()
                         self.trigger_slot(slot)
                         return
 
-        new_hover = self.get_slot_at_pos(pos)
+        new_hover = self.get_slot_at_pos(pos, allow_overshoot=self.settings.get("hold_to_flick_mode", True))
         if new_hover != self.hovered_index:
             self.hovered_index = new_hover
             self.hover_start_time = now
@@ -925,26 +987,69 @@ class RadialMenuWidget(QWidget):
 
     def mouseReleaseEvent(self, event):
         """Fires hovered slot on button release in Hold-to-Flick / Marking Menu mode."""
-        if self.settings.get("hold_to_flick_mode", True) and event.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton):
-            slot = self.get_slot_at_pos(event.position())
+        if not self.settings.get("hold_to_flick_mode", True):
+            return
+        mt = str(self.settings.get("mouse_trigger", "none")).lower()
+        allowed_buttons = [Qt.MouseButton.LeftButton]
+        if mt in ("right_click", "right"):
+            allowed_buttons.append(Qt.MouseButton.RightButton)
+        elif mt in ("middle_click", "middle"):
+            allowed_buttons.append(Qt.MouseButton.MiddleButton)
+
+        if event.button() in allowed_buttons:
+            slot = self.get_slot_at_pos(event.position(), allow_overshoot=True)
             if 0 <= slot < len(self.current_items):
                 self.trigger_slot(slot)
 
     def keyPressEvent(self, event):
+        key = event.key()
+        mods = event.modifiers()
 
-        if event.key() == Qt.Key.Key_Escape:
+        if key == Qt.Key.Key_Escape:
             if self.menu_stack:
                 parent_title, parent_items = self.menu_stack.pop()
                 self.current_title = parent_title
                 self.current_items = parent_items
+                self.hovered_index = -1
                 self.update()
             else:
                 self.hide_menu()
-        elif event.key() == Qt.Key.Key_Comma and (event.modifiers() & Qt.KeyboardModifier.ControlModifier):
+        elif key == Qt.Key.Key_Backspace and self.menu_stack:
+            parent_title, parent_items = self.menu_stack.pop()
+            self.current_title = parent_title
+            self.current_items = parent_items
+            self.hovered_index = -1
+            self.update()
+        elif key == Qt.Key.Key_Comma and (mods & Qt.KeyboardModifier.ControlModifier):
             # Ctrl+, opens Settings directly
             self.hide_menu()
             self.bridge.open_settings.emit()
+        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if 0 <= self.hovered_index < len(self.current_items):
+                self.trigger_slot(self.hovered_index)
+        elif key == Qt.Key.Key_Tab and len(self.current_items) > 12 and 0 <= self.hovered_index < len(self.current_items):
+            # Toggle inner/outer ring in dual-ring mode
+            s = self.hovered_index % 8
+            if self.hovered_index < 8 and (s + 8) < len(self.current_items):
+                self.hovered_index = s + 8
+            else:
+                self.hovered_index = s
+            self.update()
         else:
+            # Match custom item shortcutKey (e.g. Q, W, E, 1-9)
+            text_key = event.text().strip().upper()
+            if text_key and not (mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier)):
+                for idx, item in enumerate(self.current_items):
+                    sk = str(item.get("shortcutKey", "")).strip().upper()
+                    if sk and sk == text_key:
+                        self.trigger_slot(idx)
+                        return
+                # Fallback 1..9 index
+                if text_key.isdigit():
+                    num = int(text_key)
+                    if 1 <= num <= len(self.current_items):
+                        self.trigger_slot(num - 1)
+                        return
             super().keyPressEvent(event)
 
     def trigger_slot(self, index: int):
@@ -983,16 +1088,24 @@ class RadialMenuWidget(QWidget):
             painter.end()
             return
 
-        slice_span = 360.0 / count
+        is_dual = count > 12
 
         # 1. Subtle Radial Halo Backdrop
-        halo_brush = QRadialGradient(self.center_pt, self.outer_radius + 28)
+        max_r = 210.0 if is_dual else (self.outer_radius + 28.0)
+        halo_brush = QRadialGradient(self.center_pt, max_r)
         halo_brush.setColorAt(0.0, QColor(0, 0, 0, 160))
         halo_brush.setColorAt(0.85, QColor(0, 0, 0, 100))
         halo_brush.setColorAt(1.0, QColor(0, 0, 0, 0))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(halo_brush)
-        painter.drawEllipse(self.center_pt, self.outer_radius + 28, self.outer_radius + 28)
+        painter.drawEllipse(self.center_pt, max_r, max_r)
+
+        # Concentric ring boundary line in dual-ring mode (boundary between inner and outer ring)
+        if is_dual:
+            div_pen = QPen(QColor(255, 255, 255, 38), 1.5, Qt.PenStyle.DashLine)
+            painter.setPen(div_pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(self.center_pt, 129.0, 129.0)
 
         # 2. Draw Cached Sector Slices
         for i in range(count):
@@ -1017,11 +1130,23 @@ class RadialMenuWidget(QWidget):
             painter.setPen(pen)
             painter.drawPath(path)
 
-            # Draw Slot Content (Icon + Label)
-            angle_deg = (i * slice_span) - 90.0
-            mid_rad = math.radians(angle_deg)
-            r_icon = (self.inner_radius + self.outer_radius) / 2.0 - 6.0
-            r_label = (self.inner_radius + self.outer_radius) / 2.0 + 12.0
+            # Draw Slot Content (Icon + Label + Shortcut Key)
+            if is_dual:
+                ring = 0 if i < 8 else 1
+                s = i % 8
+                slice_span = 360.0 / 8.0
+                angle_deg = (s * slice_span) - 90.0
+                mid_rad = math.radians(angle_deg)
+                r_inner = 46.0 if ring == 0 else 132.0
+                r_outer = 126.0 if ring == 0 else 210.0
+                r_icon = (r_inner + r_outer) / 2.0 - 6.0
+                r_label = (r_inner + r_outer) / 2.0 + 10.0
+            else:
+                slice_span = 360.0 / count
+                angle_deg = (i * slice_span) - 90.0
+                mid_rad = math.radians(angle_deg)
+                r_icon = (self.inner_radius + self.outer_radius) / 2.0 - 6.0
+                r_label = (self.inner_radius + self.outer_radius) / 2.0 + 12.0
 
             ix = cx + r_icon * math.cos(mid_rad)
             iy = cy + r_icon * math.sin(mid_rad)
@@ -1029,7 +1154,7 @@ class RadialMenuWidget(QWidget):
             ly = cy + r_label * math.sin(mid_rad)
 
             # Icon
-            painter.setFont(QFont("Segoe UI Emoji", 14 if count <= 8 else 12))
+            painter.setFont(QFont("Segoe UI Emoji", 13 if is_dual else (14 if count <= 8 else 12)))
             painter.setPen(QPen(accent))
             icon_txt = item.get("icon", "✦")
             painter.drawText(
@@ -1039,31 +1164,39 @@ class RadialMenuWidget(QWidget):
             )
 
             # Label
-            painter.setFont(QFont("Segoe UI", 8 if count > 8 else 9, QFont.Weight.Medium))
+            painter.setFont(QFont("Segoe UI", 8 if (is_dual or count > 8) else 9, QFont.Weight.Medium))
             painter.setPen(QPen(QColor(theme.get("text_primary", "#ffffff")) if is_hovered else QColor(theme.get("text_secondary", "#94a3b8"))))
             label_txt = item.get("label", "")
-            if len(label_txt) > 10:
-                label_txt = label_txt[:9] + "…"
+            if len(label_txt) > (9 if is_dual else 10):
+                label_txt = label_txt[:8] + "…"
             painter.drawText(
                 QRectF(lx - 34, ly - 8, 68, 16),
                 Qt.AlignmentFlag.AlignCenter,
                 label_txt
             )
 
-            # Direction compass hints for beginners (N, NE, E...)
-            if self.settings.get("show_direction_hints", True) and count == 8:
+            # Direction compass hints (N, NE, E...)
+            if self.settings.get("show_direction_hints", True):
                 dir_names = ["N ↑", "NE ↗", "E →", "SE ↘", "S ↓", "SW ↙", "W ←", "NW ↖"]
-                r_hint = self.inner_radius + 11.0
-                hx = cx + r_hint * math.cos(mid_rad)
-                hy = cy + r_hint * math.sin(mid_rad)
-                painter.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
-                hint_color = QColor(accent if is_hovered else QColor(148, 163, 184, 120))
-                painter.setPen(QPen(hint_color))
-                painter.drawText(
-                    QRectF(hx - 16, hy - 7, 32, 14),
-                    Qt.AlignmentFlag.AlignCenter,
-                    dir_names[i]
-                )
+                if is_dual:
+                    ring = 0 if i < 8 else 1
+                    s = i % 8
+                    hint_text = dir_names[s] if ring == 0 else f"{dir_names[s].split()[0]}⁺"
+                    r_hint = 46.0 + 9.0 if ring == 0 else 132.0 + 9.0
+                    hx = cx + r_hint * math.cos(mid_rad)
+                    hy = cy + r_hint * math.sin(mid_rad)
+                    painter.setFont(QFont("Segoe UI", 6, QFont.Weight.Bold))
+                    hint_color = QColor(accent if is_hovered else QColor(148, 163, 184, 110))
+                    painter.setPen(QPen(hint_color))
+                    painter.drawText(QRectF(hx - 16, hy - 6, 32, 12), Qt.AlignmentFlag.AlignCenter, hint_text)
+                elif count == 8:
+                    r_hint = self.inner_radius + 11.0
+                    hx = cx + r_hint * math.cos(mid_rad)
+                    hy = cy + r_hint * math.sin(mid_rad)
+                    painter.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
+                    hint_color = QColor(accent if is_hovered else QColor(148, 163, 184, 120))
+                    painter.setPen(QPen(hint_color))
+                    painter.drawText(QRectF(hx - 16, hy - 7, 32, 14), Qt.AlignmentFlag.AlignCenter, dir_names[i])
 
         # 3. Ripple Ring Animation
 
@@ -1308,7 +1441,7 @@ class SettingsDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        grp = QGroupBox("Core Behavior")
+        grp = QGroupBox("Core Behavior & Shortcuts")
         form = QVBoxLayout(grp)
 
         # App Name
@@ -1318,22 +1451,102 @@ class SettingsDialog(QDialog):
         h_name.addWidget(self.edit_app_name)
         form.addLayout(h_name)
 
-        # Global Hotkey
+        # Global Hotkey with interactive key-capture recorder
         h_hotkey = QHBoxLayout()
         h_hotkey.addWidget(QLabel("Summon Hotkey:"))
-        self.edit_hotkey = QLineEdit(self.config.get("settings", {}).get("hotkey", "<alt>+<space>"))
-        self.edit_hotkey.setPlaceholderText("<alt>+<space> or <ctrl>+<space>")
+        self.edit_hotkey = QLineEdit(self.config.get("settings", {}).get("hotkey", "<alt>+g"))
+        self.edit_hotkey.setPlaceholderText("<alt>+g or <ctrl>+<shift>+<space>")
         h_hotkey.addWidget(self.edit_hotkey)
+
+        self._capturing_hotkey = False
+        self.btn_capture_hotkey = QPushButton("Press Keys...")
+        self.btn_capture_hotkey.setProperty("class", "secondary")
+
+        def toggle_capture():
+            self._capturing_hotkey = not self._capturing_hotkey
+            if self._capturing_hotkey:
+                self.btn_capture_hotkey.setText("Listening... (Esc)")
+                self.btn_capture_hotkey.setFocus()
+            else:
+                self.btn_capture_hotkey.setText("Press Keys...")
+
+        def capture_key_event(ev):
+            if not self._capturing_hotkey:
+                QPushButton.keyPressEvent(self.btn_capture_hotkey, ev)
+                return
+            k = ev.key()
+            if k == Qt.Key.Key_Escape:
+                self._capturing_hotkey = False
+                self.btn_capture_hotkey.setText("Press Keys...")
+                return
+            if k in (Qt.Key.Key_Control, Qt.Key.Key_Shift, Qt.Key.Key_Alt, Qt.Key.Key_Meta):
+                return
+            mods = ev.modifiers()
+            parts = []
+            if mods & Qt.KeyboardModifier.ControlModifier:
+                parts.append("<ctrl>")
+            if mods & Qt.KeyboardModifier.AltModifier:
+                parts.append("<alt>")
+            if mods & Qt.KeyboardModifier.ShiftModifier:
+                parts.append("<shift>")
+            if k == Qt.Key.Key_Space:
+                parts.append("<space>")
+            elif Qt.Key.Key_F1 <= k <= Qt.Key.Key_F12:
+                parts.append(f"<f{k - Qt.Key.Key_F1 + 1}>")
+            else:
+                ch = ev.text().strip().lower()
+                if ch:
+                    parts.append(ch)
+            if parts:
+                self.edit_hotkey.setText("+".join(parts))
+            self._capturing_hotkey = False
+            self.btn_capture_hotkey.setText("Press Keys...")
+
+        self.btn_capture_hotkey.clicked.connect(toggle_capture)
+        self.btn_capture_hotkey.keyPressEvent = capture_key_event
+        h_hotkey.addWidget(self.btn_capture_hotkey)
         form.addLayout(h_hotkey)
+
+        # Quick Hotkey Presets
+        h_presets = QHBoxLayout()
+        h_presets.addWidget(QLabel("Quick Presets:"))
+        for preset_label, preset_val in [("Alt+G", "<alt>+g"), ("Ctrl+Shift+Space", "<ctrl>+<shift>+<space>"), ("Ctrl+Space", "<ctrl>+<space>"), ("Alt+Space", "<alt>+<space>")]:
+            btn_pre = QPushButton(preset_label)
+            btn_pre.setProperty("class", "secondary")
+            btn_pre.clicked.connect(lambda checked, val=preset_val: self.edit_hotkey.setText(val))
+            h_presets.addWidget(btn_pre)
+        h_presets.addStretch()
+        form.addLayout(h_presets)
+
+        # Mouse Trigger selector (Middle click removed by default)
+        h_mouse = QHBoxLayout()
+        h_mouse.addWidget(QLabel("Mouse Summon Trigger:"))
+        self.combo_mouse_trigger = QComboBox()
+        self.combo_mouse_trigger.addItem("Disabled (Keyboard Only - Recommended)", "none")
+        self.combo_mouse_trigger.addItem("Right Click Hold / Flick", "right_click")
+        self.combo_mouse_trigger.addItem("Mouse Side Button (XButton1)", "side_button")
+        self.combo_mouse_trigger.addItem("Middle Click (Legacy)", "middle_click")
+
+        current_mt = str(self.config.get("settings", {}).get("mouse_trigger", "none")).lower()
+        if current_mt in ("false", "none", "off"):
+            self.combo_mouse_trigger.setCurrentIndex(0)
+        elif current_mt in ("right_click", "right"):
+            self.combo_mouse_trigger.setCurrentIndex(1)
+        elif current_mt in ("side_button", "xbutton1"):
+            self.combo_mouse_trigger.setCurrentIndex(2)
+        elif current_mt in ("middle_click", "middle", "true"):
+            self.combo_mouse_trigger.setCurrentIndex(3)
+        h_mouse.addWidget(self.combo_mouse_trigger)
+        form.addLayout(h_mouse)
 
         # Close on action
         self.chk_close_on_action = QCheckBox("Automatically close radial wheel when an action or slot is executed")
         self.chk_close_on_action.setChecked(self.config.get("settings", {}).get("close_on_action", True))
         form.addWidget(self.chk_close_on_action)
 
-        # Sound effects
-        self.chk_sound = QCheckBox("Enable acoustic chimes and hover tick feedback")
-        self.chk_sound.setChecked(self.config.get("settings", {}).get("sound_enabled", True))
+        # Sound effects (off by default for zero latency)
+        self.chk_sound = QCheckBox("Enable acoustic chimes and hover tick feedback (Zero Latency when Off)")
+        self.chk_sound.setChecked(self.config.get("settings", {}).get("sound_enabled", False))
         form.addWidget(self.chk_sound)
 
         # Run on Windows Startup
@@ -1442,25 +1655,84 @@ class SettingsDialog(QDialog):
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
-        layout.addWidget(QLabel("Configured Radial Slots (Root Level):"))
+        # Slot count & ring layout indicator
+        h_slots_ctrl = QHBoxLayout()
+        h_slots_ctrl.addWidget(QLabel("Wheel Slot Capacity (4 to 16):"))
+        self.spin_slot_count = QSpinBox()
+        self.spin_slot_count.setRange(4, 16)
+        curr_slots = int(self.config.get("settings", {}).get("slot_count", len(self.config.get("items", [])) or 8))
+        self.spin_slot_count.setValue(curr_slots)
+        h_slots_ctrl.addWidget(self.spin_slot_count)
+
+        self.lbl_layout_badge = QLabel()
+        def update_layout_badge(val: int):
+            if val <= 8:
+                self.lbl_layout_badge.setText("🔹 Layout: Single Ring (Standard 45° wedges)")
+                self.lbl_layout_badge.setStyleSheet("color: #38bdf8; font-weight: bold;")
+            elif val <= 12:
+                self.lbl_layout_badge.setText("🔸 Layout: Single Ring (Expanded 180px radius)")
+                self.lbl_layout_badge.setStyleSheet("color: #a855f7; font-weight: bold;")
+            else:
+                self.lbl_layout_badge.setText("⚡ Layout: Dual Ring (8 Inner + Outer Ring, 45° wedges)")
+                self.lbl_layout_badge.setStyleSheet("color: #f59e0b; font-weight: bold;")
+
+        self.spin_slot_count.valueChanged.connect(update_layout_badge)
+        update_layout_badge(curr_slots)
+        h_slots_ctrl.addWidget(self.lbl_layout_badge)
+        h_slots_ctrl.addStretch()
+        layout.addLayout(h_slots_ctrl)
+
+        layout.addWidget(QLabel("Configured Radial Slots (Double-click any cell to edit Label, Shortcut Key, or Command):"))
 
         self.slots_table = QTableWidget()
-        self.slots_table.setColumnCount(4)
-        self.slots_table.setHorizontalHeaderLabels(["Icon", "Label", "Type", "Payload / Command"])
+        self.slots_table.setColumnCount(5)
+        self.slots_table.setHorizontalHeaderLabels(["Icon", "Label", "Shortcut Key", "Type", "Payload / Command"])
         self.slots_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.slots_table.horizontalHeader().setStretchLastSection(True)
 
         items = self.config.get("items", [])
         self.slots_table.setRowCount(len(items))
         for row, item in enumerate(items):
-            self.slots_table.setItem(row, 0, QTableWidgetItem(str(item.get("icon", ""))))
-            self.slots_table.setItem(row, 1, QTableWidgetItem(str(item.get("label", ""))))
-            self.slots_table.setItem(row, 2, QTableWidgetItem(str(item.get("type", ""))))
-            self.slots_table.setItem(row, 3, QTableWidgetItem(str(item.get("payload", ""))))
+            self.slots_table.setItem(row, 0, QTableWidgetItem(str(item.get("icon", "✦"))))
+            self.slots_table.setItem(row, 1, QTableWidgetItem(str(item.get("label", f"Slot {row+1}"))))
+            self.slots_table.setItem(row, 2, QTableWidgetItem(str(item.get("shortcutKey", str(row + 1) if row < 9 else chr(65 + row - 9)))))
+            self.slots_table.setItem(row, 3, QTableWidgetItem(str(item.get("type", "command"))))
+            self.slots_table.setItem(row, 4, QTableWidgetItem(str(item.get("payload", ""))))
 
         layout.addWidget(self.slots_table)
 
         btn_row = QHBoxLayout()
+        btn_add_slot = QPushButton("+ Add Slot")
+        btn_add_slot.setProperty("class", "secondary")
+        def add_slot_row():
+            r = self.slots_table.rowCount()
+            if r >= 16:
+                QMessageBox.information(self, "Maximum Slots", "Radial Access supports up to 16 slots.")
+                return
+            self.slots_table.insertRow(r)
+            self.slots_table.setItem(r, 0, QTableWidgetItem("⚡"))
+            self.slots_table.setItem(r, 1, QTableWidgetItem(f"New Action {r+1}"))
+            self.slots_table.setItem(r, 2, QTableWidgetItem(str(r+1) if r < 9 else chr(65 + r - 9)))
+            self.slots_table.setItem(r, 3, QTableWidgetItem("command"))
+            self.slots_table.setItem(r, 4, QTableWidgetItem("calc.exe"))
+            if self.spin_slot_count.value() < r + 1:
+                self.spin_slot_count.setValue(r + 1)
+
+        btn_add_slot.clicked.connect(add_slot_row)
+        btn_row.addWidget(btn_add_slot)
+
+        btn_remove_slot = QPushButton("Remove Selected Slot")
+        btn_remove_slot.setProperty("class", "secondary")
+        def remove_slot_row():
+            curr = self.slots_table.currentRow()
+            if curr >= 0:
+                self.slots_table.removeRow(curr)
+                if self.spin_slot_count.value() > self.slots_table.rowCount():
+                    self.spin_slot_count.setValue(max(4, self.slots_table.rowCount()))
+
+        btn_remove_slot.clicked.connect(remove_slot_row)
+        btn_row.addWidget(btn_remove_slot)
+
         btn_open_json = QPushButton("Edit config.json in Notepad")
         btn_open_json.setProperty("class", "secondary")
         btn_open_json.clicked.connect(lambda: subprocess.Popen(f'notepad.exe "{CONFIG_PATH}"', shell=True))
@@ -1632,7 +1904,9 @@ class SettingsDialog(QDialog):
         """Saves values into self.config and notifies main controller."""
         s = self.config.setdefault("settings", {})
         s["app_name"] = self.edit_app_name.text().strip() or "Radial Access"
-        s["hotkey"] = self.edit_hotkey.text().strip() or "<alt>+<space>"
+        s["hotkey"] = self.edit_hotkey.text().strip() or "<alt>+g"
+        s["mouse_trigger"] = self.combo_mouse_trigger.currentData() or "none"
+        s["slot_count"] = self.spin_slot_count.value()
         s["close_on_action"] = self.chk_close_on_action.isChecked()
         s["sound_enabled"] = self.chk_sound.isChecked()
 
@@ -1655,6 +1929,25 @@ class SettingsDialog(QDialog):
 
         fps_choice = self.combo_fps.currentIndex()
         s["fps_limit"] = 60 if fps_choice == 0 else (30 if fps_choice == 1 else 15)
+
+        # Collect and update items from the interactive table
+        new_items = []
+        for r in range(self.slots_table.rowCount()):
+            icon = self.slots_table.item(r, 0).text().strip() if self.slots_table.item(r, 0) else "✦"
+            label = self.slots_table.item(r, 1).text().strip() if self.slots_table.item(r, 1) else f"Slot {r+1}"
+            shortcut = self.slots_table.item(r, 2).text().strip() if self.slots_table.item(r, 2) else ""
+            itype = self.slots_table.item(r, 3).text().strip() if self.slots_table.item(r, 3) else "command"
+            payload = self.slots_table.item(r, 4).text().strip() if self.slots_table.item(r, 4) else ""
+            new_items.append({
+                "slot": r,
+                "icon": icon,
+                "label": label,
+                "shortcutKey": shortcut,
+                "type": itype,
+                "payload": payload
+            })
+        if new_items:
+            self.config["items"] = new_items
 
         # Save registry startup preference
         self.set_windows_startup(self.chk_startup.isChecked())
@@ -1704,17 +1997,23 @@ class HotkeyListenerThread:
             except Exception as e:
                 print(f"[Radial Access] Keyboard listener notice: {e}")
 
-        # Mouse listener (middle click trigger)
-        if mouse and self.mouse_trigger in ("middle_click", "both", True):
+        # Mouse listener (optional gesture trigger, disabled by default to prevent accidental summons)
+        if mouse and self.mouse_trigger not in ("none", "disabled", "false", False, None):
             try:
                 def on_mouse_click(x, y, button, pressed):
-                    if button == mouse.Button.middle and pressed:
+                    if not pressed:
+                        return
+                    if self.mouse_trigger == "right_click" and button == mouse.Button.right:
+                        on_radial_trigger()
+                    elif self.mouse_trigger == "side_button" and str(button) in ("Button.x1", "Button.x2"):
+                        on_radial_trigger()
+                    elif self.mouse_trigger == "middle_click" and button == mouse.Button.middle:
                         on_radial_trigger()
 
                 self.mouse_listener = mouse.Listener(on_click=on_mouse_click)
                 self.mouse_listener.daemon = True
                 self.mouse_listener.start()
-                print("[Radial Access] Global Mouse Trigger active: Middle Mouse Button")
+                print(f"[Radial Access] Global Mouse Trigger active: {self.mouse_trigger}")
             except Exception as e:
                 print(f"[Radial Access] Mouse listener notice: {e}")
 
@@ -1784,15 +2083,16 @@ def main():
 
     bridge.open_settings.connect(open_settings_window)
 
-    # Hotkey Thread Worker
+    # Hotkey Thread Worker (mutable container for hot-reloading on Settings save)
     settings_sec = config.get("settings", {})
     hotkey_str = settings_sec.get("hotkey", "<alt>+g")
     settings_hotkey_str = settings_sec.get("settings_hotkey", "<ctrl>+<alt>+s")
-    mouse_trigger_str = settings_sec.get("mouse_trigger", "middle_click")
+    mouse_trigger_str = settings_sec.get("mouse_trigger", "none")
 
-    hotkey_worker = HotkeyListenerThread(hotkey_str, settings_hotkey_str, mouse_trigger_str, bridge)
-    hotkey_worker.start()
-
+    hotkey_worker_ref: List[HotkeyListenerThread] = [
+        HotkeyListenerThread(hotkey_str, settings_hotkey_str, mouse_trigger_str, bridge)
+    ]
+    hotkey_worker_ref[0].start()
 
     # Tray Icon Initialization
     tray_icon = QSystemTrayIcon()
@@ -1831,17 +2131,66 @@ def main():
             cfg_clean["settings"]["safe_mode"] = False
             save_config(cfg_clean)
             radial_window.reload_config(cfg_clean, is_safe_mode=False)
-            tray_icon.setToolTip(f"Radial Access ({hotkey_str})")
+            hk = cfg_clean.get("settings", {}).get("hotkey", hotkey_str)
+            tray_icon.setToolTip(f"Radial Access ({hk})")
             QMessageBox.information(None, "Safe Mode", "Restored normal configuration mode.")
 
         action_exit_safe = tray_menu.addAction("🛡️ Exit Safe Mode (Restore Normal)")
         action_exit_safe.triggered.connect(on_exit_safe_mode)
 
+    def restart_listeners_from_config(updated_cfg: Dict[str, Any]):
+        """Stops existing pynput hooks and restarts with updated hotkeys/triggers immediately."""
+        nonlocal hotkey_str, settings_hotkey_str, mouse_trigger_str
+        s = updated_cfg.get("settings", {})
+        hotkey_str = s.get("hotkey", "<alt>+g")
+        settings_hotkey_str = s.get("settings_hotkey", "<ctrl>+<alt>+s")
+        mouse_trigger_str = s.get("mouse_trigger", "none")
+
+        try:
+            hotkey_worker_ref[0].stop()
+        except Exception:
+            pass
+        new_worker = HotkeyListenerThread(hotkey_str, settings_hotkey_str, mouse_trigger_str, bridge)
+        new_worker.start()
+        hotkey_worker_ref[0] = new_worker
+
+        action_summon.setText(f"Summon Radial Wheel ({hotkey_str})")
+        tray_icon.setToolTip(f"Radial Access ({hotkey_str})")
+
+    # Wire live listener reload into SettingsDialog save handler
+    def open_settings_window_live():
+        if settings_dialog_ref[0] is not None and settings_dialog_ref[0].isVisible():
+            settings_dialog_ref[0].raise_()
+            settings_dialog_ref[0].activateWindow()
+            return
+
+        def on_settings_saved(new_cfg: Dict[str, Any]):
+            radial_window.reload_config(new_cfg, is_safe_mode=False)
+            restart_listeners_from_config(new_cfg)
+            print("[Radial Access] Configuration & global listeners hot-reloaded.")
+
+        dlg = SettingsDialog(config, is_safe_mode=is_safe, on_save_callback=on_settings_saved)
+        settings_dialog_ref[0] = dlg
+        dlg.exec()
+        settings_dialog_ref[0] = None
+
+    try:
+        bridge.open_settings.disconnect()
+    except Exception:
+        pass
+    bridge.open_settings.connect(open_settings_window_live)
+    try:
+        action_settings.triggered.disconnect()
+    except Exception:
+        pass
+    action_settings.triggered.connect(open_settings_window_live)
+
     action_reload = tray_menu.addAction("Reload config.json")
     def on_reload_config():
         fresh_cfg, safe_flag = load_config(force_safe_mode=False)
         radial_window.reload_config(fresh_cfg, is_safe_mode=safe_flag)
-        print("[Radial Access] Reloaded configuration from disk.")
+        restart_listeners_from_config(fresh_cfg)
+        print("[Radial Access] Reloaded configuration & hotkeys from disk.")
     action_reload.triggered.connect(on_reload_config)
 
     action_edit = tray_menu.addAction("Edit config.json in Notepad")
@@ -1855,7 +2204,7 @@ def main():
     action_quit = tray_menu.addAction("Exit Radial Access")
     def on_graceful_exit():
         CrashGuard.remove_running_flag()
-        hotkey_worker.stop()
+        hotkey_worker_ref[0].stop()
         app.quit()
     action_quit.triggered.connect(on_graceful_exit)
 
@@ -1864,7 +2213,7 @@ def main():
     # Double click on tray icon opens Settings! Single click summons wheel!
     def on_tray_activated(reason):
         if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
-            open_settings_window()
+            open_settings_window_live()
         elif reason == QSystemTrayIcon.ActivationReason.Trigger:
             radial_window.show_at_cursor()
 
@@ -1873,7 +2222,7 @@ def main():
 
     # Clean exit cleanup
     app.aboutToQuit.connect(CrashGuard.remove_running_flag)
-    app.aboutToQuit.connect(hotkey_worker.stop)
+    app.aboutToQuit.connect(lambda: hotkey_worker_ref[0].stop())
 
     print("==========================================================")
     print("  Radial Access - Native Windows Desktop Overlay Running! ")

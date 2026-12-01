@@ -1,7 +1,18 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { RadialItem, RadialSettings } from '../../types/radial';
-import { getPointerPolar, getSectorIndexForAngle, polarToCartesian } from '../../utils/radialMath';
+import {
+  DEAD_ZONE,
+  INNER_MIN,
+  INNER_MAX,
+  OUTER_MAX,
+  hitTest,
+  ringRadius,
+  sectorIndex,
+  getPointerPolar,
+  getSectorIndexForAngle,
+  polarToCartesian,
+} from '../../utils/radialMath';
 import { soundManager } from '../../utils/audio';
 import { THEME_CONFIG } from '../../utils/themeConfig';
 import { RadialSector } from './RadialSector';
@@ -93,9 +104,31 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
   const clampedX = Math.min(Math.max(position.x, safeMargin), window.innerWidth - safeMargin);
   const clampedY = Math.min(Math.max(position.y, safeMargin), window.innerHeight - safeMargin);
 
-  // Dynamic outer radius calculation based on slot count
-  const dynamicRadius = activeItems.length > 10 ? Math.max(settings.outerRadius, 195) : settings.outerRadius;
-  const dynamicInnerRadius = activeItems.length > 10 ? Math.max(settings.innerRadius, 70) : settings.innerRadius;
+  // Dynamic layout decision:
+  // 4 to 8: Single ring
+  // 9 to 12: Single ring with scaled larger radius (>=48px targets)
+  // 13 to 16: Two concentric rings (8 inner + up to 8 outer, fixed 45° angular slices)
+  const isDualRing =
+    settings.layoutMode === 'dual' ||
+    (settings.layoutMode === 'auto' && activeItems.length >= 13) ||
+    activeItems.length > 12;
+
+  // Concentric radial thresholds (in px)
+  const deadZoneRadius = settings.centerDeadzone || DEAD_ZONE; // 28 px
+  const innerRingMinR = 46;
+  const innerRingMaxR = 126; // boundary at INNER_MAX = 130
+  const outerRingMinR = 132;
+  const outerRingMaxR = OUTER_MAX; // 210 px
+
+  // Single ring dimensions
+  const singleOuterRadius =
+    activeItems.length > 8
+      ? ringRadius(activeItems.length, 48)
+      : settings.outerRadius || 170;
+  const singleInnerRadius = settings.innerRadius || 62;
+
+  const dynamicRadius = isDualRing ? outerRingMaxR : singleOuterRadius;
+  const dynamicInnerRadius = isDualRing ? innerRingMinR : singleInnerRadius;
 
   // Reset state on open / sub-menu change
   useEffect(() => {
@@ -131,11 +164,22 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
 
       // Start 500ms delay timer
       hoverTimerRef.current = setTimeout(() => {
-        const sectorSpan = 360 / activeItems.length;
-        const centerAngle = targetIdx * sectorSpan;
+        let centerAngle = 0;
+        let tooltipRadius = dynamicRadius + 32;
+
+        if (isDualRing) {
+          const ring = targetIdx >= 8 ? 1 : 0;
+          const s = targetIdx % 8;
+          centerAngle = s * 45;
+          tooltipRadius = ring === 0 ? innerRingMaxR + 18 : outerRingMaxR + 28;
+        } else {
+          const sectorSpan = 360 / activeItems.length;
+          centerAngle = targetIdx * sectorSpan;
+          tooltipRadius = dynamicRadius + 32;
+        }
 
         // Position tooltip just outside outer arc of hovered slot
-        const rawPoint = polarToCartesian(clampedX, clampedY, dynamicRadius + 32, centerAngle);
+        const rawPoint = polarToCartesian(clampedX, clampedY, tooltipRadius, centerAngle);
         // Clamp to screen bounds
         const tooltipX = Math.min(Math.max(rawPoint.x, 140), window.innerWidth - 140);
         const tooltipY = Math.min(Math.max(rawPoint.y, 60), window.innerHeight - 60);
@@ -154,7 +198,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
         clearTimeout(hoverTimerRef.current);
       }
     };
-  }, [hoveredIndex, activeItems, clampedX, clampedY, dynamicRadius]);
+  }, [hoveredIndex, activeItems, clampedX, clampedY, dynamicRadius, isDualRing, innerRingMaxR, outerRingMaxR]);
 
   // Handle item activation — ONLY ON CLICK!
   const handleItemClick = useCallback(
@@ -243,23 +287,21 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
       const dy = e.clientY - clampedY;
       setPointerCoord({ x: e.clientX, y: e.clientY });
 
-      const { distance, angleDegrees } = getPointerPolar(dx, dy);
-
-      // Compute hovered sector index purely for visual highlight (NO AUTO-OPEN ON HOVER)
-      if (distance < settings.centerDeadzone) {
-        setHoveredIndex(null);
-      } else if (distance <= dynamicRadius + 60) {
-        const sectorIdx = getSectorIndexForAngle(angleDegrees, activeItems.length);
-        if (sectorIdx >= 0 && sectorIdx < activeItems.length) {
-          setHoveredIndex(sectorIdx);
-        } else {
-          setHoveredIndex(null);
-        }
-      } else {
-        setHoveredIndex(null);
-      }
+      // Hit-testing using radial distance thresholds:
+      // dist < DEAD_ZONE: hub area
+      // Single-ring: 4..12 slots with dynamically scaled radius
+      // Dual-ring: 13..16 slots (inner ring < 130px, outer ring >= 130px) with radial hysteresis & fallback
+      const newHover = hitTest(
+        dx,
+        dy,
+        activeItems.length,
+        hoveredIndex,
+        isDualRing ? 'dual' : 'single',
+        settings.holdToFlickMode ?? true
+      );
+      setHoveredIndex(newHover);
     },
-    [clampedX, clampedY, settings.centerDeadzone, dynamicRadius, activeItems.length]
+    [clampedX, clampedY, activeItems.length, hoveredIndex, isDualRing, settings.holdToFlickMode]
   );
 
   // Hold-to-flick marking menu: releasing mouse button outside deadzone fires hovered item!
@@ -301,40 +343,80 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
         return;
       }
 
+      // Tab key: in dual ring, toggles between Inner ring (s) and Outer ring (s + 8)
+      if (e.key === 'Tab' && isDualRing && hoveredIndex !== null) {
+        e.preventDefault();
+        const currentRing = hoveredIndex >= 8 ? 1 : 0;
+        const currentSector = hoveredIndex % 8;
+        if (currentRing === 0) {
+          const outerTarget = currentSector + 8;
+          if (outerTarget < activeItems.length) {
+            setHoveredIndex(outerTarget);
+          }
+        } else {
+          setHoveredIndex(currentSector);
+        }
+        return;
+      }
+
       // Arrow key navigation to select sector by compass direction
+      const isCurrentOuter = hoveredIndex !== null && hoveredIndex >= 8;
       if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setHoveredIndex(0); // North
+        setHoveredIndex(isDualRing && isCurrentOuter && 8 < activeItems.length ? 8 : 0); // North (0°)
         return;
       }
       if (e.key === 'ArrowRight') {
         e.preventDefault();
-        const eastIdx = Math.round(activeItems.length * 0.25) % activeItems.length;
-        setHoveredIndex(eastIdx); // East
+        if (isDualRing) {
+          setHoveredIndex(isCurrentOuter && 10 < activeItems.length ? 10 : 2); // East (90°)
+        } else {
+          const eastIdx = Math.round(activeItems.length * 0.25) % activeItems.length;
+          setHoveredIndex(eastIdx); // East
+        }
         return;
       }
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        const southIdx = Math.round(activeItems.length * 0.5) % activeItems.length;
-        setHoveredIndex(southIdx); // South
+        if (isDualRing) {
+          setHoveredIndex(isCurrentOuter && 12 < activeItems.length ? 12 : 4); // South (180°)
+        } else {
+          const southIdx = Math.round(activeItems.length * 0.5) % activeItems.length;
+          setHoveredIndex(southIdx); // South
+        }
         return;
       }
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        const westIdx = Math.round(activeItems.length * 0.75) % activeItems.length;
-        setHoveredIndex(westIdx); // West
+        if (isDualRing) {
+          setHoveredIndex(isCurrentOuter && 14 < activeItems.length ? 14 : 6); // West (270°)
+        } else {
+          const westIdx = Math.round(activeItems.length * 0.75) % activeItems.length;
+          setHoveredIndex(westIdx); // West
+        }
         return;
       }
 
       // Quick access to Settings (Ctrl+, or S)
       if (
         (e.key === ',' && (e.ctrlKey || e.metaKey)) ||
-        (e.key.toLowerCase() === 's' && !e.ctrlKey && !e.metaKey && !e.altKey)
+        (e.key.toLowerCase() === 's' && !e.ctrlKey && !e.metaKey && !e.altKey && !activeItems.some(it => it.shortcutKey?.toUpperCase() === 'S'))
       ) {
         e.preventDefault();
         soundManager.playCloseSound();
         onClose();
         onOpenSettings?.();
+        return;
+      }
+
+      // Match custom item shortcut key (e.g. Q, W, E, 1, 2, etc.)
+      const pressedUpper = e.key.toUpperCase();
+      const matchedItem = activeItems.find(
+        (it) => it.shortcutKey && it.shortcutKey.toUpperCase() === pressedUpper
+      );
+      if (matchedItem) {
+        e.preventDefault();
+        handleItemClick(matchedItem);
         return;
       }
 
@@ -357,7 +439,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, activeItems, hoveredIndex, handleItemClick, handleBack, onClose, onOpenSettings, isSubMenu]);
+  }, [isOpen, activeItems, hoveredIndex, handleItemClick, handleBack, onClose, onOpenSettings, isSubMenu, isDualRing]);
 
 
   if (!isOpen) return null;
@@ -431,42 +513,118 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
               strokeDasharray="3 3"
             />
 
-            {/* Direction pointer laser line */}
-            {settings.showDirectionLine && pointerCoord && (
-              <line
-                x1={svgCenter}
-                y1={svgCenter}
-                x2={svgCenter + (pointerCoord.x - clampedX) * 0.72}
-                y2={svgCenter + (pointerCoord.y - clampedY) * 0.72}
-                stroke={currentHoveredItem?.color || theme.accent}
-                strokeWidth="2"
-                strokeDasharray="2 3"
-                className="opacity-75 pointer-events-none"
-              />
-            )}
+            {/* Direction pointer laser line (clamped inside outer wheel rim) */}
+            {settings.showDirectionLine && pointerCoord && (() => {
+              const dx = pointerCoord.x - clampedX;
+              const dy = pointerCoord.y - clampedY;
+              const dist = Math.hypot(dx, dy);
+              const maxLen = dynamicRadius * 0.92;
+              const scale = dist > maxLen && dist > 0 ? maxLen / dist : 0.72;
+              return (
+                <line
+                  x1={svgCenter}
+                  y1={svgCenter}
+                  x2={svgCenter + dx * scale}
+                  y2={svgCenter + dy * scale}
+                  stroke={currentHoveredItem?.color || theme.accent}
+                  strokeWidth="2"
+                  strokeDasharray="2 3"
+                  className="opacity-75 pointer-events-none"
+                />
+              );
+            })()}
 
             {/* Radial Sectors */}
-            {activeItems.map((item, index) => (
-              <RadialSector
-                key={item.id}
-                item={item}
-                index={index}
-                totalSectors={activeItems.length}
-                innerRadius={dynamicInnerRadius}
-                outerRadius={dynamicRadius}
-                centerX={svgCenter}
-                centerY={svgCenter}
-                isHovered={hoveredIndex === index}
-                themeAccent={theme.accent}
-                themeSectorNormal={theme.sectorNormal}
-                themeSectorHover={theme.sectorHover}
-                themeSectorActive={theme.sectorActive}
-                showDirectionHints={settings.showDirectionHints ?? true}
-                reducedMotion={settings.reducedMotion ?? false}
-                onSelect={() => handleItemClick(item)}
-                onHover={() => setHoveredIndex(index)}
-              />
-            ))}
+            {isDualRing ? (
+              <>
+                {/* Concentric boundary between inner & outer rings */}
+                <circle
+                  cx={svgCenter}
+                  cy={svgCenter}
+                  r={129}
+                  fill="none"
+                  stroke="rgba(255, 255, 255, 0.16)"
+                  strokeWidth="1.5"
+                  strokeDasharray="4 4"
+                />
+
+                {/* Inner Ring: 8 Sectors, 45° each (Slots 0 to 7) */}
+                {activeItems.slice(0, 8).map((item, index) => (
+                  <RadialSector
+                    key={`inner-${item.id}`}
+                    item={item}
+                    index={index}
+                    totalSectors={8}
+                    innerRadius={innerRingMinR}
+                    outerRadius={innerRingMaxR}
+                    centerX={svgCenter}
+                    centerY={svgCenter}
+                    isHovered={hoveredIndex === index}
+                    themeAccent={theme.accent}
+                    themeSectorNormal={theme.sectorNormal}
+                    themeSectorHover={theme.sectorHover}
+                    themeSectorActive={theme.sectorActive}
+                    showDirectionHints={settings.showDirectionHints ?? true}
+                    reducedMotion={settings.reducedMotion ?? false}
+                    isDualRing={true}
+                    ring={0}
+                    onSelect={() => handleItemClick(item)}
+                    onHover={() => setHoveredIndex(index)}
+                  />
+                ))}
+
+                {/* Outer Ring: Slots 8 to activeItems.length - 1, 45° each radially aligned */}
+                {activeItems.slice(8).map((item, i) => {
+                  const slotIdx = 8 + i;
+                  return (
+                    <RadialSector
+                      key={`outer-${item.id}`}
+                      item={item}
+                      index={slotIdx}
+                      totalSectors={8}
+                      innerRadius={outerRingMinR}
+                      outerRadius={outerRingMaxR}
+                      centerX={svgCenter}
+                      centerY={svgCenter}
+                      isHovered={hoveredIndex === slotIdx}
+                      themeAccent={theme.accent}
+                      themeSectorNormal={theme.sectorNormal}
+                      themeSectorHover={theme.sectorHover}
+                      themeSectorActive={theme.sectorActive}
+                      showDirectionHints={settings.showDirectionHints ?? true}
+                      reducedMotion={settings.reducedMotion ?? false}
+                      isDualRing={true}
+                      ring={1}
+                      onSelect={() => handleItemClick(item)}
+                      onHover={() => setHoveredIndex(slotIdx)}
+                    />
+                  );
+                })}
+              </>
+            ) : (
+              activeItems.map((item, index) => (
+                <RadialSector
+                  key={item.id}
+                  item={item}
+                  index={index}
+                  totalSectors={activeItems.length}
+                  innerRadius={dynamicInnerRadius}
+                  outerRadius={dynamicRadius}
+                  centerX={svgCenter}
+                  centerY={svgCenter}
+                  isHovered={hoveredIndex === index}
+                  themeAccent={theme.accent}
+                  themeSectorNormal={theme.sectorNormal}
+                  themeSectorHover={theme.sectorHover}
+                  themeSectorActive={theme.sectorActive}
+                  showDirectionHints={settings.showDirectionHints ?? true}
+                  reducedMotion={settings.reducedMotion ?? false}
+                  isDualRing={false}
+                  onSelect={() => handleItemClick(item)}
+                  onHover={() => setHoveredIndex(index)}
+                />
+              ))
+            )}
           </svg>
 
 
@@ -474,8 +632,8 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
           <div
             className="absolute rounded-full flex flex-col items-center justify-center cursor-pointer transition-all duration-150 border z-10 shadow-lg text-center"
             style={{
-              width: `${dynamicInnerRadius * 1.85}px`,
-              height: `${dynamicInnerRadius * 1.85}px`,
+              width: `${isDualRing ? 84 : dynamicInnerRadius * 1.85}px`,
+              height: `${isDualRing ? 84 : dynamicInnerRadius * 1.85}px`,
               left: '50%',
               top: '50%',
               transform: 'translate(-50%, -50%)',
