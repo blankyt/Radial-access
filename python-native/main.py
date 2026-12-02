@@ -36,7 +36,7 @@ try:
     )
     from PyQt6.QtWidgets import (
         QApplication, QWidget, QSystemTrayIcon, QMenu, QMessageBox, QDialog,
-        QVBoxLayout, QHBoxLayout, QTabWidget, QStackedWidget, QButtonGroup,
+        QVBoxLayout, QHBoxLayout, QGridLayout, QTabWidget, QStackedWidget, QButtonGroup,
         QScrollArea, QLabel, QLineEdit, QSpinBox, QDoubleSpinBox, QSlider,
         QCheckBox, QComboBox, QPushButton, QTableWidget, QTableWidgetItem,
         QHeaderView, QGroupBox, QFrame, QSizePolicy
@@ -1310,16 +1310,16 @@ class WheelPreviewWidget(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         cx, cy = self.width() / 2.0, self.height() / 2.0
-        # Outer rim background
-        painter.setBrush(QBrush(QColor(15, 23, 42, 220)))
-        painter.setPen(QPen(QColor(255, 255, 255, 24), 1.0))
+        # Outer rim background (obsidian monochrome)
+        painter.setBrush(QBrush(QColor(10, 10, 14, 235)))
+        painter.setPen(QPen(QColor(255, 255, 255, 36), 1.0))
         painter.drawEllipse(QPointF(cx, cy), 49.0, 49.0)
 
         is_dual = self.slot_count >= 13
         is_expanded = 9 <= self.slot_count <= 12
 
         if is_dual:
-            pen_dash = QPen(QColor(255, 255, 255, 42), 1.0, Qt.PenStyle.DashLine)
+            pen_dash = QPen(QColor(255, 255, 255, 56), 1.0, Qt.PenStyle.DashLine)
             painter.setPen(pen_dash)
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawEllipse(QPointF(cx, cy), 30.0, 30.0)
@@ -1335,90 +1335,269 @@ class WheelPreviewWidget(QWidget):
             py = cy - r * math.cos(angle)
 
             item = self.items[idx] if idx < len(self.items) else None
-            dot_color = QColor(item.get("color", "#38bdf8")) if item else QColor(148, 163, 184, 70)
+            dot_color = QColor(item.get("color", "#f4f4f5")) if item else QColor(161, 161, 170, 72)
             dot_r = 4.2 if (is_dual or self.slot_count > 10) else 5.2
 
             painter.setBrush(QBrush(dot_color))
-            painter.setPen(QPen(QColor(15, 23, 42, 230), 1.0))
+            painter.setPen(QPen(QColor(10, 10, 14, 230), 1.0))
             painter.drawEllipse(QPointF(px, py), dot_r, dot_r)
 
         # Center hub
-        painter.setBrush(QBrush(QColor("#0f172a")))
-        painter.setPen(QPen(QColor(56, 189, 248, 140), 1.3))
+        painter.setBrush(QBrush(QColor("#09090b")))
+        painter.setPen(QPen(QColor(255, 255, 255, 115), 1.2))
         painter.drawEllipse(QPointF(cx, cy), 9.5, 9.5)
         painter.end()
 
 
+SLOT_TYPE_LABELS = {
+    "command": "Custom Command",
+    "url": "Web URL",
+    "system": "System App",
+    "folder": "Folder",
+    "folder_path": "Folder Path",
+    "sub_menu": "Submenu",
+    "custom": "Tool",
+}
+
+SLOT_ICON_PRESETS = ["🌐", "⚡", "📝", "🔢", "📁", "📋", "✂️", "⚙️", "🔗", "💻", "🚀", "🎨"]
+SLOT_COLOR_PRESETS = ["#38bdf8", "#10b981", "#f97316", "#eab308", "#8b5cf6", "#06b6d4", "#a855f7", "#f4f4f5"]
+
+
+class SlotCardWidget(QFrame):
+    """Obsidian monochrome card widget matching the Web Preview radial selector grid."""
+    def __init__(
+        self,
+        idx: int,
+        item: Dict[str, Any],
+        total_active: int,
+        total_items: int,
+        is_selected: bool,
+        is_hidden: bool,
+        is_dual: bool,
+        on_select,
+        on_move_left,
+        on_move_right,
+        on_delete,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.idx = idx
+        self.on_select = on_select
+
+        if is_selected:
+            self.setObjectName("SlotCardSelected")
+        elif is_hidden:
+            self.setObjectName("SlotCardHidden")
+        else:
+            self.setObjectName("SlotCard")
+
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(14, 12, 14, 12)
+        root.setSpacing(10)
+
+        # ── Row 1: Slot Index + Shortcut Key on left, Move/Delete on right ──
+        top_row = QHBoxLayout()
+        top_row.setContentsMargins(0, 0, 0, 0)
+        top_row.setSpacing(4)
+
+        shortcut = str(item.get("shortcutKey") or (idx + 1 if idx < 9 else chr(65 + idx - 9))).upper()
+        lbl_slot = QLabel(f"Slot {idx + 1} · [{shortcut}]")
+        lbl_slot.setStyleSheet("font-family: Consolas, monospace; font-size: 11px; color: #a1a1aa; background: transparent;")
+        top_row.addWidget(lbl_slot)
+        top_row.addStretch()
+
+        btn_left = QPushButton("←")
+        btn_left.setObjectName("CardIconBtn")
+        btn_left.setFixedSize(22, 22)
+        btn_left.setEnabled(idx > 0)
+        btn_left.setToolTip("Move earlier")
+        btn_left.clicked.connect(lambda checked=False, i=idx: on_move_left(i))
+        top_row.addWidget(btn_left)
+
+        btn_right = QPushButton("→")
+        btn_right.setObjectName("CardIconBtn")
+        btn_right.setFixedSize(22, 22)
+        btn_right.setEnabled(idx < total_items - 1)
+        btn_right.setToolTip("Move later")
+        btn_right.clicked.connect(lambda checked=False, i=idx: on_move_right(i))
+        top_row.addWidget(btn_right)
+
+        btn_del = QPushButton("🗑")
+        btn_del.setObjectName("CardDeleteBtn")
+        btn_del.setFixedSize(22, 22)
+        btn_del.setToolTip("Remove slot")
+        btn_del.clicked.connect(lambda checked=False, i=idx: on_delete(i))
+        top_row.addWidget(btn_del)
+
+        root.addLayout(top_row)
+
+        # ── Row 2: Rounded Icon Container + Title & Description ─────────────
+        mid_row = QHBoxLayout()
+        mid_row.setContentsMargins(0, 0, 0, 0)
+        mid_row.setSpacing(11)
+
+        accent = item.get("color", "#f4f4f5")
+        icon_box = QLabel(str(item.get("icon", "✦")))
+        icon_box.setFixedSize(36, 36)
+        icon_box.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        icon_box.setStyleSheet(
+            f"background-color: rgba(255, 255, 255, 0.06); "
+            f"border: 1px solid rgba(255, 255, 255, 0.18); "
+            f"border-radius: 10px; font-size: 15px; color: {accent};"
+        )
+        mid_row.addWidget(icon_box, 0, Qt.AlignmentFlag.AlignTop)
+
+        text_col = QVBoxLayout()
+        text_col.setContentsMargins(0, 0, 0, 0)
+        text_col.setSpacing(2)
+
+        lbl_title = QLabel(str(item.get("label", f"Slot {idx + 1}")))
+        lbl_title.setStyleSheet("font-size: 12px; font-weight: 700; color: #ffffff; background: transparent;")
+        lbl_title.setWordWrap(False)
+        text_col.addWidget(lbl_title)
+
+        desc_text = str(item.get("description") or item.get("payload") or item.get("type") or "").strip()
+        if len(desc_text) > 54:
+            desc_text = desc_text[:51] + "..."
+        lbl_desc = QLabel(desc_text)
+        lbl_desc.setWordWrap(True)
+        lbl_desc.setStyleSheet("font-size: 11px; color: #a1a1aa; background: transparent;")
+        text_col.addWidget(lbl_desc)
+
+        mid_row.addLayout(text_col, 1)
+        root.addLayout(mid_row)
+        root.addStretch()
+
+        # ── Hairline Divider ────────────────────────────────────────────────
+        divider = QFrame()
+        divider.setFixedHeight(1)
+        divider.setStyleSheet("background-color: rgba(255, 255, 255, 0.10); border: none;")
+        root.addWidget(divider)
+
+        # ── Row 3: Type / Suboptions & Angle Degree ─────────────────────────
+        bot_row = QHBoxLayout()
+        bot_row.setContentsMargins(0, 0, 0, 0)
+        bot_row.setSpacing(6)
+
+        itype = str(item.get("type", "command"))
+        children = item.get("children") or []
+        is_folder = itype in ("folder", "sub_menu")
+
+        if is_hidden:
+            left_text = f"Hidden · {SLOT_TYPE_LABELS.get(itype, itype.title())}"
+            left_color = "#fbbf24"
+        elif is_folder:
+            arrow = "▲" if is_selected else "▼"
+            left_text = f"{len(children)} suboptions {arrow}"
+            left_color = "#e4e4e7"
+        else:
+            left_text = SLOT_TYPE_LABELS.get(itype, itype.replace("_", " ").title())
+            if is_dual:
+                ring_tag = "Outer" if idx >= 8 else "Inner"
+                left_text = f"{ring_tag} · {left_text}"
+            left_color = "#a1a1aa"
+
+        lbl_type = QLabel(left_text)
+        lbl_type.setStyleSheet(f"font-size: 11px; color: {left_color}; background: transparent;")
+        bot_row.addWidget(lbl_type)
+        bot_row.addStretch()
+
+        if is_hidden:
+            deg_str = "—"
+        elif is_dual:
+            deg_val = int(round((360.0 / 8.0) * (idx % 8)))
+            deg_str = f"{deg_val}°"
+        else:
+            denom = max(1, total_active)
+            deg_val = int(round((360.0 / denom) * idx))
+            deg_str = f"{deg_val}°"
+
+        lbl_deg = QLabel(deg_str)
+        lbl_deg.setStyleSheet("font-family: Consolas, monospace; font-size: 11px; color: #a1a1aa; background: transparent;")
+        bot_row.addWidget(lbl_deg)
+        root.addLayout(bot_row)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.on_select(self.idx)
+        super().mousePressEvent(event)
+
+
 class SettingsDialog(QDialog):
     """
-    Dedicated, modern Windows 11 style user settings window.
-    Designed to match the Web Preview Customizer modal (slate/obsidian cards,
-    underline tab navigation, live wheel preview, and crisp status footer).
+    Dedicated, modern monochrome obsidian user settings window.
+    Matches the Web Preview Customizer & Radial Selector card grid
+    (obsidian frosted surfaces, hairline borders, live wheel preview, and card grid).
     """
     def __init__(self, config: Dict[str, Any], is_safe_mode: bool, on_save_callback):
         super().__init__()
         self.config = json.loads(json.dumps(config))  # Deep copy
         self.is_safe_mode = is_safe_mode
         self.on_save_callback = on_save_callback
+        self.slot_items: List[Dict[str, Any]] = json.loads(json.dumps(self.config.get("items", [])))
+        self.selected_slot_index: Optional[int] = None
 
         self.setWindowTitle("Radial Access - Wheel & System Customizer")
-        self.resize(780, 640)
-        self.setMinimumSize(700, 540)
+        self.resize(960, 720)
+        self.setMinimumSize(780, 580)
 
-        # Modern Dark Slate Palette matching RadialCustomizerModal.tsx
+        # Clean Monochrome Obsidian Palette matching the Web Preview
         self.setStyleSheet("""
             QDialog {
-                background-color: #0f172a;
-                color: #f8fafc;
+                background-color: #070709;
+                color: #fafafa;
                 font-family: 'Segoe UI', sans-serif;
             }
             QFrame#HeaderBar, QFrame#FooterBar {
-                background-color: #070b14;
+                background-color: #0a0a0d;
                 border: none;
             }
             QFrame#HeaderBar {
-                border-bottom: 1px solid #1e293b;
+                border-bottom: 1px solid #222229;
             }
             QFrame#FooterBar {
-                border-top: 1px solid #1e293b;
+                border-top: 1px solid #222229;
             }
             QFrame#TabBarWrap {
-                background-color: #0b1120;
-                border-bottom: 1px solid #1e293b;
+                background-color: #070709;
+                border-bottom: 1px solid #222229;
             }
             QPushButton#TabBtn {
                 background-color: transparent;
-                color: #94a3b8;
+                color: #a1a1aa;
                 border: none;
                 border-bottom: 2px solid transparent;
                 border-radius: 0px;
-                padding: 11px 13px;
+                padding: 12px 15px;
                 font-size: 12px;
                 font-weight: 500;
             }
             QPushButton#TabBtn:hover {
-                color: #f8fafc;
-                background-color: rgba(30, 41, 59, 0.35);
+                color: #ffffff;
+                background-color: rgba(255, 255, 255, 0.04);
             }
             QPushButton#TabBtn:checked {
-                color: #38bdf8;
-                border-bottom: 2px solid #0ea5e9;
+                color: #ffffff;
+                border-bottom: 2px solid #ffffff;
                 font-weight: 700;
                 background-color: transparent;
             }
             QPushButton#SafeTabBtn {
                 background-color: transparent;
-                color: #94a3b8;
+                color: #a1a1aa;
                 border: none;
                 border-bottom: 2px solid transparent;
                 border-radius: 0px;
-                padding: 11px 13px;
+                padding: 12px 15px;
                 font-size: 12px;
                 font-weight: 500;
             }
             QPushButton#SafeTabBtn:hover {
                 color: #fde68a;
-                background-color: rgba(30, 41, 59, 0.35);
+                background-color: rgba(255, 255, 255, 0.04);
             }
             QPushButton#SafeTabBtn:checked {
                 color: #fbbf24;
@@ -1427,24 +1606,48 @@ class SettingsDialog(QDialog):
                 background-color: transparent;
             }
             QScrollArea {
-                background-color: #0f172a;
+                background-color: #070709;
                 border: none;
             }
             QWidget#ScrollPage {
-                background-color: #0f172a;
+                background-color: #070709;
             }
             QFrame#Card {
-                background-color: #080d18;
-                border: 1px solid #1e293b;
-                border-radius: 12px;
+                background-color: #0e0e12;
+                border: 1px solid #25252d;
+                border-radius: 14px;
             }
             QFrame#PreviewCard {
-                background-color: #0f172a;
-                border: 1px solid #1e293b;
-                border-radius: 10px;
+                background-color: #09090c;
+                border: 1px solid #27272f;
+                border-radius: 12px;
+            }
+            QFrame#SlotCard {
+                background-color: #0d0d11;
+                border: 1px solid #27272f;
+                border-radius: 14px;
+            }
+            QFrame#SlotCard:hover {
+                background-color: #131319;
+                border: 1px solid #484856;
+            }
+            QFrame#SlotCardSelected {
+                background-color: #17171f;
+                border: 1px solid #d4d4d8;
+                border-radius: 14px;
+            }
+            QFrame#SlotCardHidden {
+                background-color: #0a0a0d;
+                border: 1px solid #1c1c23;
+                border-radius: 14px;
+            }
+            QFrame#EditorDrawer {
+                background-color: #121217;
+                border: 1px solid #383844;
+                border-radius: 14px;
             }
             QLabel {
-                color: #cbd5e1;
+                color: #d4d4d8;
                 font-size: 12px;
             }
             QLabel#CardTitle {
@@ -1453,57 +1656,57 @@ class SettingsDialog(QDialog):
                 font-weight: 700;
             }
             QLabel#CardDesc {
-                color: #94a3b8;
+                color: #a1a1aa;
                 font-size: 11px;
             }
             QLabel#FieldLabel {
-                color: #cbd5e1;
+                color: #d4d4d8;
                 font-size: 12px;
                 font-weight: 600;
                 min-width: 175px;
             }
             QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {
-                background-color: #0f172a;
-                border: 1px solid #334155;
-                border-radius: 8px;
+                background-color: #09090c;
+                border: 1px solid #2b2b34;
+                border-radius: 9px;
                 padding: 7px 11px;
-                color: #f8fafc;
+                color: #fafafa;
                 font-size: 12px;
                 min-height: 18px;
             }
             QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {
-                border: 1px solid #0ea5e9;
-                background-color: #0b1220;
+                border: 1px solid #a1a1aa;
+                background-color: #050507;
             }
             QComboBox::drop-down {
                 border: none;
                 width: 24px;
             }
             QComboBox QAbstractItemView {
-                background-color: #0f172a;
-                color: #f8fafc;
-                border: 1px solid #334155;
-                selection-background-color: #0284c7;
+                background-color: #0e0e12;
+                color: #fafafa;
+                border: 1px solid #2b2b34;
+                selection-background-color: #27272f;
             }
             QSlider::groove:horizontal {
-                height: 6px;
-                background: #1e293b;
+                height: 5px;
+                background: #23232a;
                 border-radius: 3px;
             }
             QSlider::sub-page:horizontal {
-                background: #0ea5e9;
+                background: #ffffff;
                 border-radius: 3px;
             }
             QSlider::handle:horizontal {
-                background: #38bdf8;
-                border: 2px solid #0f172a;
+                background: #ffffff;
+                border: 2px solid #09090b;
                 width: 16px;
                 height: 16px;
-                margin: -5px 0;
+                margin: -6px 0;
                 border-radius: 8px;
             }
             QCheckBox {
-                color: #e2e8f0;
+                color: #e4e4e7;
                 font-size: 12px;
                 spacing: 10px;
                 padding: 3px 0px;
@@ -1512,55 +1715,78 @@ class SettingsDialog(QDialog):
                 width: 16px;
                 height: 16px;
                 border-radius: 4px;
-                border: 1px solid #475569;
-                background-color: #0f172a;
+                border: 1px solid #3f3f46;
+                background-color: #09090c;
             }
             QCheckBox::indicator:checked {
-                background-color: #0ea5e9;
-                border: 1px solid #38bdf8;
+                background-color: #ffffff;
+                border: 1px solid #ffffff;
             }
             QPushButton {
-                background-color: #0284c7;
-                color: #ffffff;
-                border: 1px solid #0ea5e9;
-                border-radius: 8px;
+                background-color: #ffffff;
+                color: #09090b;
+                border: 1px solid #e4e4e7;
+                border-radius: 9px;
                 padding: 8px 16px;
-                font-weight: 600;
+                font-weight: 700;
                 font-size: 12px;
             }
             QPushButton:hover {
-                background-color: #0369a1;
+                background-color: #e4e4e7;
             }
             QPushButton.secondary {
-                background-color: #1e293b;
-                border: 1px solid #334155;
-                color: #e2e8f0;
+                background-color: #16161c;
+                border: 1px solid #2d2d37;
+                color: #e4e4e7;
+                font-weight: 600;
                 padding: 7px 13px;
             }
             QPushButton.secondary:hover {
-                background-color: #334155;
+                background-color: #202029;
+                border-color: #52525b;
                 color: #ffffff;
             }
             QPushButton.preset {
-                background-color: #0f172a;
-                border: 1px solid #1e293b;
-                color: #94a3b8;
-                padding: 5px 10px;
+                background-color: #0d0d11;
+                border: 1px solid #25252d;
+                color: #a1a1aa;
+                padding: 5px 11px;
                 font-size: 11px;
-                border-radius: 7px;
+                font-weight: 600;
+                border-radius: 8px;
             }
             QPushButton.preset:hover {
-                border-color: #475569;
+                border-color: #52525b;
                 color: #ffffff;
             }
             QPushButton.preset_active {
-                background-color: #082f49;
-                border: 1px solid #0ea5e9;
-                color: #7dd3fc;
-                padding: 5px 10px;
+                background-color: #ffffff;
+                border: 1px solid #ffffff;
+                color: #09090b;
+                padding: 5px 11px;
                 font-size: 11px;
                 font-weight: 700;
-                border-radius: 7px;
+                border-radius: 8px;
+            }
+            QPushButton#CardIconBtn, QPushButton#CardDeleteBtn {
+                background-color: transparent;
+                border: 1px solid transparent;
+                border-radius: 5px;
+                color: #71717a;
+                padding: 0px;
+                font-size: 12px;
+                font-weight: 600;
+            }
+            QPushButton#CardIconBtn:hover {
+                color: #ffffff;
+                background-color: rgba(255, 255, 255, 0.08);
+            }
+            QPushButton#CardIconBtn:disabled {
+                color: #27272a;
+            }
+            QPushButton#CardDeleteBtn:hover {
+                color: #fb7185;
+                background-color: rgba(244, 63, 94, 0.12);
             }
             QPushButton.danger {
                 background-color: #dc2626;
@@ -1570,35 +1796,13 @@ class SettingsDialog(QDialog):
             QPushButton.danger:hover {
                 background-color: #b91c1c;
             }
-            QTableWidget {
-                background-color: #0b1120;
-                border: 1px solid #1e293b;
-                border-radius: 8px;
-                gridline-color: #1e293b;
-                color: #f8fafc;
-                font-size: 12px;
-                selection-background-color: #082f49;
-                selection-color: #e0f2fe;
-            }
-            QTableWidget::item {
-                padding: 5px 8px;
-            }
-            QHeaderView::section {
-                background-color: #111827;
-                color: #94a3b8;
-                padding: 6px 8px;
-                border: none;
-                border-bottom: 1px solid #1e293b;
-                font-weight: 700;
-                font-size: 11px;
-            }
             QScrollBar:vertical {
-                background: #080d18;
+                background: #09090c;
                 width: 8px;
                 border-radius: 4px;
             }
             QScrollBar::handle:vertical {
-                background: #334155;
+                background: #27272f;
                 border-radius: 4px;
                 min-height: 24px;
             }
@@ -1611,20 +1815,20 @@ class SettingsDialog(QDialog):
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
 
-        # ── Top Header Bar (matches RadialCustomizerModal.tsx) ──────────────
+        # ── Top Header Bar (matches Web Customizer) ─────────────────────────
         header_bar = QFrame()
         header_bar.setObjectName("HeaderBar")
         header_layout = QHBoxLayout(header_bar)
-        header_layout.setContentsMargins(20, 14, 20, 14)
+        header_layout.setContentsMargins(22, 14, 22, 14)
         header_layout.setSpacing(12)
 
         badge_icon = QLabel("✦")
-        badge_icon.setFixedSize(34, 34)
+        badge_icon.setFixedSize(36, 36)
         badge_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         badge_icon.setStyleSheet(
-            "background-color: rgba(14, 165, 233, 0.14); "
-            "border: 1px solid rgba(56, 189, 248, 0.35); "
-            "border-radius: 9px; color: #38bdf8; font-size: 16px; font-weight: bold;"
+            "background-color: rgba(255, 255, 255, 0.07); "
+            "border: 1px solid rgba(255, 255, 255, 0.22); "
+            "border-radius: 10px; color: #ffffff; font-size: 16px; font-weight: bold;"
         )
         header_layout.addWidget(badge_icon)
 
@@ -1632,8 +1836,8 @@ class SettingsDialog(QDialog):
         title_col.setSpacing(1)
         header_title = QLabel("Radial Wheel & System Customizer")
         header_title.setStyleSheet("font-size: 14px; font-weight: 700; color: #ffffff;")
-        header_sub = QLabel("Configure wheel capacity, hotkeys, themes, flick physics, and diagnostics")
-        header_sub.setStyleSheet("font-size: 11px; color: #94a3b8;")
+        header_sub = QLabel("Configure wheel capacity, radial wedge cards, hotkeys, themes, and diagnostics")
+        header_sub.setStyleSheet("font-size: 11px; color: #a1a1aa;")
         title_col.addWidget(header_title)
         title_col.addWidget(header_sub)
         header_layout.addLayout(title_col)
@@ -1642,26 +1846,27 @@ class SettingsDialog(QDialog):
         if self.is_safe_mode:
             status_pill = QLabel("SAFE MODE")
             status_pill.setStyleSheet(
-                "background-color: rgba(217, 119, 6, 0.22); color: #fbbf24; "
+                "background-color: rgba(217, 119, 6, 0.20); color: #fbbf24; "
                 "border: 1px solid rgba(245, 158, 11, 0.45); font-weight: 700; "
-                "padding: 4px 10px; border-radius: 6px; font-size: 10px;"
+                "padding: 4px 10px; border-radius: 7px; font-size: 10px;"
             )
         else:
             status_pill = QLabel("NATIVE ENGINE READY")
             status_pill.setStyleSheet(
-                "background-color: rgba(16, 185, 129, 0.14); color: #34d399; "
-                "border: 1px solid rgba(16, 185, 129, 0.35); font-weight: 700; "
-                "padding: 4px 10px; border-radius: 6px; font-size: 10px;"
+                "background-color: rgba(255, 255, 255, 0.06); color: #e4e4e7; "
+                "border: 1px solid rgba(255, 255, 255, 0.18); font-weight: 700; "
+                "padding: 4px 10px; border-radius: 7px; font-size: 10px;"
             )
         header_layout.addWidget(status_pill)
         main_layout.addWidget(header_bar)
 
-        # ── Horizontal Underline Tab Bar (Zero overflow / no arrows) ────────
+        # ── Centered Underline Tab Bar ──────────────────────────────────────
         tab_wrap = QFrame()
         tab_wrap.setObjectName("TabBarWrap")
         tab_row = QHBoxLayout(tab_wrap)
         tab_row.setContentsMargins(16, 0, 16, 0)
         tab_row.setSpacing(2)
+        tab_row.addStretch()
 
         self.tab_group = QButtonGroup(self)
         self.tab_group.setExclusive(True)
@@ -1703,11 +1908,11 @@ class SettingsDialog(QDialog):
         footer_bar = QFrame()
         footer_bar.setObjectName("FooterBar")
         btn_bar = QHBoxLayout(footer_bar)
-        btn_bar.setContentsMargins(20, 12, 20, 12)
+        btn_bar.setContentsMargins(22, 12, 22, 12)
         btn_bar.setSpacing(10)
 
         footer_note = QLabel(f"100% Offline  ·  Working Set: {get_process_memory_mb()} MB")
-        footer_note.setStyleSheet("font-size: 11px; color: #64748b;")
+        footer_note.setStyleSheet("font-size: 11px; color: #71717a;")
         btn_bar.addWidget(footer_note)
         btn_bar.addStretch()
 
@@ -1726,7 +1931,7 @@ class SettingsDialog(QDialog):
         card = QFrame()
         card.setObjectName("Card")
         v = QVBoxLayout(card)
-        v.setContentsMargins(16, 14, 16, 14)
+        v.setContentsMargins(18, 16, 18, 16)
         v.setSpacing(10)
 
         lbl_title = QLabel(title)
@@ -1739,10 +1944,19 @@ class SettingsDialog(QDialog):
             v.addWidget(lbl_sub)
         return card, v
 
+    @staticmethod
+    def _clear_layout(layout):
+        while layout.count():
+            child = layout.takeAt(0)
+            if child.widget() is not None:
+                child.widget().deleteLater()
+            elif child.layout() is not None:
+                SettingsDialog._clear_layout(child.layout())
+
     def create_general_tab(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setContentsMargins(22, 18, 22, 18)
         layout.setSpacing(14)
 
         card, form = self._make_card(
@@ -1825,7 +2039,7 @@ class SettingsDialog(QDialog):
         for preset_label, preset_val in [("Alt+G", "<alt>+g"), ("Ctrl+Shift+Space", "<ctrl>+<shift>+<space>"), ("Ctrl+Space", "<ctrl>+<space>"), ("Alt+Space", "<alt>+<space>")]:
             btn_pre = QPushButton(preset_label)
             btn_pre.setProperty("class", "preset")
-            btn_pre.clicked.connect(lambda checked, val=preset_val: self.edit_hotkey.setText(val))
+            btn_pre.clicked.connect(lambda checked=False, val=preset_val: self.edit_hotkey.setText(val))
             h_presets.addWidget(btn_pre)
         h_presets.addStretch()
         form.addLayout(h_presets)
@@ -1878,7 +2092,7 @@ class SettingsDialog(QDialog):
     def create_gestures_tab(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setContentsMargins(22, 18, 22, 18)
         layout.setSpacing(14)
 
         card, v = self._make_card(
@@ -1932,7 +2146,7 @@ class SettingsDialog(QDialog):
     def create_appearance_tab(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setContentsMargins(22, 18, 22, 18)
         layout.setSpacing(14)
 
         card, v = self._make_card(
@@ -1993,11 +2207,10 @@ class SettingsDialog(QDialog):
     def create_slots_tab(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(14)
+        layout.setContentsMargins(22, 18, 22, 18)
+        layout.setSpacing(16)
 
-        items = self.config.get("items", [])
-        curr_slots = max(4, min(16, int(self.config.get("settings", {}).get("slot_count", len(items) or 8))))
+        curr_slots = max(4, min(16, int(self.config.get("settings", {}).get("slot_count", len(self.slot_items) or 8))))
 
         # ── Card 1: Dynamic Wheel Capacity + Live Preview ───────────────────
         cap_card, cap_v = self._make_card(
@@ -2005,7 +2218,7 @@ class SettingsDialog(QDialog):
             "Automatically scales from single ring (4–12) to dual concentric rings (13–16) to preserve 45° flick sectors."
         )
 
-        # Top badge row
+        # Top status row
         badge_row = QHBoxLayout()
         self.lbl_layout_badge = QLabel()
         badge_row.addWidget(self.lbl_layout_badge)
@@ -2013,8 +2226,8 @@ class SettingsDialog(QDialog):
         self.lbl_slot_pill = QLabel(f"{curr_slots} Slots")
         self.lbl_slot_pill.setStyleSheet(
             "font-family: Consolas, monospace; font-size: 12px; font-weight: 700; "
-            "color: #38bdf8; background-color: #0f172a; border: 1px solid #1e293b; "
-            "padding: 3px 10px; border-radius: 6px;"
+            "color: #fafafa; background-color: rgba(255,255,255,0.07); "
+            "border: 1px solid rgba(255,255,255,0.20); padding: 4px 10px; border-radius: 7px;"
         )
         badge_row.addWidget(self.lbl_slot_pill)
         cap_v.addLayout(badge_row)
@@ -2026,13 +2239,13 @@ class SettingsDialog(QDialog):
         preview_frame = QFrame()
         preview_frame.setObjectName("PreviewCard")
         pv_v = QVBoxLayout(preview_frame)
-        pv_v.setContentsMargins(8, 8, 8, 6)
-        pv_v.setSpacing(2)
-        self.wheel_preview = WheelPreviewWidget(curr_slots, items)
+        pv_v.setContentsMargins(10, 8, 10, 8)
+        pv_v.setSpacing(3)
+        self.wheel_preview = WheelPreviewWidget(curr_slots, self.slot_items)
         pv_v.addWidget(self.wheel_preview, 0, Qt.AlignmentFlag.AlignCenter)
         self.lbl_preview_cap = QLabel()
         self.lbl_preview_cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_preview_cap.setStyleSheet("font-family: Consolas, monospace; font-size: 10px; color: #94a3b8;")
+        self.lbl_preview_cap.setStyleSheet("font-family: Consolas, monospace; font-size: 10px; color: #a1a1aa;")
         pv_v.addWidget(self.lbl_preview_cap)
         split_row.addWidget(preview_frame)
 
@@ -2042,7 +2255,7 @@ class SettingsDialog(QDialog):
         ticks_row = QHBoxLayout()
         for tick_lbl in ["4 (Single)", "8 (Classic)", "12 (Large)", "16 (Dual 8+8)"]:
             tl = QLabel(tick_lbl)
-            tl.setStyleSheet("font-family: Consolas, monospace; font-size: 10px; color: #64748b;")
+            tl.setStyleSheet("font-family: Consolas, monospace; font-size: 10px; color: #71717a;")
             ticks_row.addWidget(tl)
             if tick_lbl != "16 (Dual 8+8)":
                 ticks_row.addStretch()
@@ -2068,14 +2281,14 @@ class SettingsDialog(QDialog):
         for p_val in [4, 6, 8, 10, 12, 14, 16]:
             pb = QPushButton(str(p_val))
             pb.setCursor(Qt.CursorShape.PointingHandCursor)
-            pb.clicked.connect(lambda checked, v=p_val: self.spin_slot_count.setValue(v))
+            pb.clicked.connect(lambda checked=False, v=p_val: self.spin_slot_count.setValue(v))
             self._slot_preset_btns[p_val] = pb
             preset_row.addWidget(pb)
         preset_row.addStretch()
         ctrl_col.addLayout(preset_row)
 
         self.lbl_hidden_notice = QLabel()
-        self.lbl_hidden_notice.setStyleSheet("font-size: 11px; color: #f59e0b;")
+        self.lbl_hidden_notice.setStyleSheet("font-size: 11px; color: #fbbf24;")
         ctrl_col.addWidget(self.lbl_hidden_notice)
         ctrl_col.addStretch()
 
@@ -2083,36 +2296,369 @@ class SettingsDialog(QDialog):
         cap_v.addLayout(split_row)
         layout.addWidget(cap_card)
 
-        # ── Card 2: Configured Slots Table ──────────────────────────────────
-        tbl_card, tbl_v = self._make_card(
-            "Configured Radial Slots",
-            "Double-click any cell to customize Icon, Label, Shortcut Key, Type, or Command Payload."
-        )
+        # ── Section 2: Current Radial Wheel Layout (Card Grid Selector) ─────
+        grid_header = QHBoxLayout()
+        grid_header.setContentsMargins(2, 4, 2, 0)
+        self.lbl_grid_heading = QLabel(f"Current Radial Wheel Layout ({min(curr_slots, len(self.slot_items))} Wedges)")
+        self.lbl_grid_heading.setStyleSheet("font-size: 13px; font-weight: 700; color: #ffffff;")
+        grid_header.addWidget(self.lbl_grid_heading)
+        grid_header.addStretch()
 
-        self.slots_table = QTableWidget()
-        self.slots_table.setColumnCount(5)
-        self.slots_table.setHorizontalHeaderLabels(["Icon", "Label", "Shortcut", "Type", "Payload / Command"])
-        self.slots_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        self.slots_table.horizontalHeader().setStretchLastSection(True)
-        self.slots_table.verticalHeader().setDefaultSectionSize(30)
-        self.slots_table.setMinimumHeight(210)
-        self.slots_table.setColumnWidth(0, 56)
-        self.slots_table.setColumnWidth(1, 145)
-        self.slots_table.setColumnWidth(2, 76)
-        self.slots_table.setColumnWidth(3, 92)
+        lbl_grid_hint = QLabel("Click any wedge to edit  ·  Reorder or inspect folder suboptions")
+        lbl_grid_hint.setStyleSheet("font-size: 11px; color: #a1a1aa;")
+        grid_header.addWidget(lbl_grid_hint)
+        layout.addLayout(grid_header)
 
-        self.slots_table.setRowCount(len(items))
-        for row, item in enumerate(items):
-            icon_item = QTableWidgetItem(str(item.get("icon", "✦")))
-            # Preserve full original item metadata (children, color, description, id) across edits
-            icon_item.setData(Qt.ItemDataRole.UserRole, json.loads(json.dumps(item)))
-            self.slots_table.setItem(row, 0, icon_item)
-            self.slots_table.setItem(row, 1, QTableWidgetItem(str(item.get("label", f"Slot {row+1}"))))
-            self.slots_table.setItem(row, 2, QTableWidgetItem(str(item.get("shortcutKey", str(row + 1) if row < 9 else chr(65 + row - 9)))))
-            self.slots_table.setItem(row, 3, QTableWidgetItem(str(item.get("type", "command"))))
-            self.slots_table.setItem(row, 4, QTableWidgetItem(str(item.get("payload", ""))))
+        # Quick Action / Add Wedge Bar
+        add_bar = QFrame()
+        add_bar.setObjectName("Card")
+        add_h = QHBoxLayout(add_bar)
+        add_h.setContentsMargins(14, 10, 14, 10)
+        add_h.setSpacing(8)
 
-        tbl_v.addWidget(self.slots_table)
+        self.edit_new_label = QLineEdit()
+        self.edit_new_label.setPlaceholderText("New wedge label (e.g. GitHub, Dev Folder)...")
+        add_h.addWidget(self.edit_new_label, 2)
+
+        self.combo_new_type = QComboBox()
+        self.combo_new_type.addItem("Command", "command")
+        self.combo_new_type.addItem("Folder (Suboptions)", "folder")
+        self.combo_new_type.addItem("Web URL", "url")
+        self.combo_new_type.addItem("System App", "system")
+        add_h.addWidget(self.combo_new_type, 1)
+
+        self.edit_new_payload = QLineEdit()
+        self.edit_new_payload.setPlaceholderText("Command / URL / Path...")
+        add_h.addWidget(self.edit_new_payload, 2)
+
+        btn_add_slot = QPushButton("+ Add Wedge")
+        btn_add_slot.setCursor(Qt.CursorShape.PointingHandCursor)
+        add_h.addWidget(btn_add_slot)
+
+        btn_open_json = QPushButton("config.json")
+        btn_open_json.setProperty("class", "secondary")
+        btn_open_json.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_open_json.clicked.connect(lambda: subprocess.Popen(f'notepad.exe "{CONFIG_PATH}"', shell=True))
+        add_h.addWidget(btn_open_json)
+        layout.addWidget(add_bar)
+
+        # Cards Grid Container
+        self.cards_container = QWidget()
+        self.cards_grid = QGridLayout(self.cards_container)
+        self.cards_grid.setContentsMargins(0, 0, 0, 0)
+        self.cards_grid.setSpacing(12)
+        layout.addWidget(self.cards_container)
+
+        # Inline Selected Slot Editor & Suboptions Drawer (shown on card click)
+        self.editor_drawer = QFrame()
+        self.editor_drawer.setObjectName("EditorDrawer")
+        self.editor_drawer_layout = QVBoxLayout(self.editor_drawer)
+        self.editor_drawer_layout.setContentsMargins(18, 16, 18, 16)
+        self.editor_drawer_layout.setSpacing(12)
+        self.editor_drawer.setVisible(False)
+        layout.addWidget(self.editor_drawer)
+
+        layout.addStretch()
+
+        def select_slot(idx: int):
+            self.selected_slot_index = None if self.selected_slot_index == idx else idx
+            rebuild_cards()
+            rebuild_editor()
+
+        def move_slot(idx: int, delta: int):
+            target = idx + delta
+            if target < 0 or target >= len(self.slot_items):
+                return
+            self.slot_items[idx], self.slot_items[target] = self.slot_items[target], self.slot_items[idx]
+            if self.selected_slot_index == idx:
+                self.selected_slot_index = target
+            elif self.selected_slot_index == target:
+                self.selected_slot_index = idx
+            sync_slot_capacity(self.spin_slot_count.value())
+
+        def delete_slot(idx: int):
+            if idx < 0 or idx >= len(self.slot_items):
+                return
+            self.slot_items.pop(idx)
+            if self.selected_slot_index is not None:
+                if self.selected_slot_index == idx:
+                    self.selected_slot_index = None
+                elif self.selected_slot_index > idx:
+                    self.selected_slot_index -= 1
+            if self.spin_slot_count.value() > len(self.slot_items) and len(self.slot_items) >= 4:
+                self.spin_slot_count.setValue(len(self.slot_items))
+            else:
+                sync_slot_capacity(self.spin_slot_count.value())
+
+        def rebuild_cards():
+            self._clear_layout(self.cards_grid)
+            cap = self.spin_slot_count.value()
+            active_count = min(cap, len(self.slot_items))
+            is_dual = cap >= 13
+            self.lbl_grid_heading.setText(f"Current Radial Wheel Layout ({active_count} Wedges)")
+
+            cols = 4
+            for idx, item in enumerate(self.slot_items):
+                card = SlotCardWidget(
+                    idx=idx,
+                    item=item,
+                    total_active=active_count,
+                    total_items=len(self.slot_items),
+                    is_selected=(self.selected_slot_index == idx),
+                    is_hidden=(idx >= cap),
+                    is_dual=is_dual,
+                    on_select=select_slot,
+                    on_move_left=lambda i: move_slot(i, -1),
+                    on_move_right=lambda i: move_slot(i, 1),
+                    on_delete=delete_slot,
+                )
+                self.cards_grid.addWidget(card, idx // cols, idx % cols)
+
+            for c in range(cols):
+                self.cards_grid.setColumnStretch(c, 1)
+
+        def rebuild_editor():
+            self._clear_layout(self.editor_drawer_layout)
+            idx = self.selected_slot_index
+            if idx is None or idx < 0 or idx >= len(self.slot_items):
+                self.editor_drawer.setVisible(False)
+                return
+
+            item = self.slot_items[idx]
+            self.editor_drawer.setVisible(True)
+
+            # Drawer Header
+            hdr = QHBoxLayout()
+            lbl_ed = QLabel(f"Editing Slot {idx + 1} · {item.get('label', 'Wedge')}")
+            lbl_ed.setStyleSheet("font-size: 13px; font-weight: 700; color: #ffffff;")
+            hdr.addWidget(lbl_ed)
+            hdr.addStretch()
+
+            btn_done = QPushButton("Done")
+            btn_done.setProperty("class", "secondary")
+            btn_done.setCursor(Qt.CursorShape.PointingHandCursor)
+            def close_drawer():
+                self.selected_slot_index = None
+                rebuild_cards()
+                rebuild_editor()
+            btn_done.clicked.connect(close_drawer)
+            hdr.addWidget(btn_done)
+            self.editor_drawer_layout.addLayout(hdr)
+
+            # Row 1: Icon, Label, Shortcut, Type
+            row1 = QHBoxLayout()
+            row1.setSpacing(10)
+
+            col_icon = QVBoxLayout()
+            col_icon.setSpacing(4)
+            col_icon.addWidget(QLabel("Icon"))
+            ed_icon = QLineEdit(str(item.get("icon", "✦")))
+            ed_icon.setFixedWidth(64)
+            ed_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            col_icon.addWidget(ed_icon)
+            row1.addLayout(col_icon)
+
+            col_lbl = QVBoxLayout()
+            col_lbl.setSpacing(4)
+            col_lbl.addWidget(QLabel("Label"))
+            ed_label = QLineEdit(str(item.get("label", "")))
+            col_lbl.addWidget(ed_label)
+            row1.addLayout(col_lbl, 2)
+
+            col_key = QVBoxLayout()
+            col_key.setSpacing(4)
+            col_key.addWidget(QLabel("Key"))
+            default_key = str(idx + 1) if idx < 9 else chr(65 + idx - 9)
+            ed_key = QLineEdit(str(item.get("shortcutKey", default_key)))
+            ed_key.setFixedWidth(64)
+            ed_key.setMaxLength(3)
+            ed_key.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            col_key.addWidget(ed_key)
+            row1.addLayout(col_key)
+
+            col_type = QVBoxLayout()
+            col_type.setSpacing(4)
+            col_type.addWidget(QLabel("Type"))
+            cb_type = QComboBox()
+            type_options = ["command", "url", "system", "folder", "folder_path", "sub_menu", "custom"]
+            for t in type_options:
+                cb_type.addItem(SLOT_TYPE_LABELS.get(t, t), t)
+            curr_type = str(item.get("type", "command"))
+            t_idx = cb_type.findData(curr_type)
+            if t_idx >= 0:
+                cb_type.setCurrentIndex(t_idx)
+            col_type.addWidget(cb_type)
+            row1.addLayout(col_type, 1)
+            self.editor_drawer_layout.addLayout(row1)
+
+            # Row 2: Payload & Description
+            row2 = QHBoxLayout()
+            row2.setSpacing(10)
+
+            col_pay = QVBoxLayout()
+            col_pay.setSpacing(4)
+            col_pay.addWidget(QLabel("Payload / Command / URL"))
+            ed_payload = QLineEdit(str(item.get("payload", "")))
+            ed_payload.setPlaceholderText("e.g. code . or https://github.com or %USERPROFILE%\\Downloads")
+            col_pay.addWidget(ed_payload)
+            row2.addLayout(col_pay, 2)
+
+            col_desc = QVBoxLayout()
+            col_desc.setSpacing(4)
+            col_desc.addWidget(QLabel("Description"))
+            ed_desc = QLineEdit(str(item.get("description", "")))
+            ed_desc.setPlaceholderText("Short subtitle shown on card and tooltip")
+            col_desc.addWidget(ed_desc)
+            row2.addLayout(col_desc, 2)
+            self.editor_drawer_layout.addLayout(row2)
+
+            # Row 3: Quick Icon Presets + Accent Color Swatches
+            row3 = QHBoxLayout()
+            row3.setSpacing(6)
+            lbl_ip = QLabel("Quick Icons:")
+            lbl_ip.setStyleSheet("font-size: 11px; color: #a1a1aa;")
+            row3.addWidget(lbl_ip)
+            for sym in SLOT_ICON_PRESETS[:8]:
+                b_sym = QPushButton(sym)
+                b_sym.setProperty("class", "preset")
+                b_sym.setFixedSize(28, 26)
+                b_sym.setStyleSheet("padding: 0px; font-size: 12px;")
+                b_sym.setCursor(Qt.CursorShape.PointingHandCursor)
+                b_sym.clicked.connect(lambda checked=False, s=sym, box=ed_icon: box.setText(s))
+                row3.addWidget(b_sym)
+
+            row3.addSpacing(12)
+            lbl_cl = QLabel("Tint:")
+            lbl_cl.setStyleSheet("font-size: 11px; color: #a1a1aa;")
+            row3.addWidget(lbl_cl)
+            for col_hex in SLOT_COLOR_PRESETS:
+                b_col = QPushButton()
+                b_col.setFixedSize(18, 18)
+                b_col.setCursor(Qt.CursorShape.PointingHandCursor)
+                is_curr_col = item.get("color", "").lower() == col_hex.lower()
+                border_col = "#ffffff" if is_curr_col else "rgba(255,255,255,0.22)"
+                b_col.setStyleSheet(
+                    f"background-color: {col_hex}; border: 2px solid {border_col}; border-radius: 9px; padding: 0px;"
+                )
+                def set_slot_color(checked=False, c=col_hex):
+                    item["color"] = c
+                    self.wheel_preview.set_preview_state(self.spin_slot_count.value(), self.slot_items)
+                    rebuild_cards()
+                    rebuild_editor()
+                b_col.clicked.connect(set_slot_color)
+                row3.addWidget(b_col)
+            row3.addStretch()
+            self.editor_drawer_layout.addLayout(row3)
+
+            # Live field bindings
+            def on_text_changed():
+                item["icon"] = ed_icon.text().strip() or "✦"
+                item["label"] = ed_label.text().strip() or f"Slot {idx + 1}"
+                item["shortcutKey"] = ed_key.text().strip().upper()
+                item["payload"] = ed_payload.text().strip()
+                item["description"] = ed_desc.text().strip()
+                lbl_ed.setText(f"Editing Slot {idx + 1} · {item['label']}")
+                rebuild_cards()
+
+            ed_icon.textEdited.connect(lambda _: on_text_changed())
+            ed_icon.textChanged.connect(lambda _: on_text_changed())
+            ed_label.textEdited.connect(lambda _: on_text_changed())
+            ed_key.textEdited.connect(lambda _: on_text_changed())
+            ed_payload.textEdited.connect(lambda _: on_text_changed())
+            ed_desc.textEdited.connect(lambda _: on_text_changed())
+
+            def on_type_changed():
+                item["type"] = cb_type.currentData() or "command"
+                rebuild_cards()
+                rebuild_editor()
+
+            cb_type.currentIndexChanged.connect(lambda _: on_type_changed())
+
+            # Folder Suboptions Manager (if folder or sub_menu)
+            if str(item.get("type", "")) in ("folder", "sub_menu"):
+                sub_sep = QFrame()
+                sub_sep.setFixedHeight(1)
+                sub_sep.setStyleSheet("background-color: rgba(255,255,255,0.12); border: none;")
+                self.editor_drawer_layout.addWidget(sub_sep)
+
+                children = item.setdefault("children", [])
+                sub_hdr = QHBoxLayout()
+                lbl_sub_h = QLabel(f"Suboptions inside \"{item.get('label', 'Folder')}\" ({len(children)} items)")
+                lbl_sub_h.setStyleSheet("font-size: 12px; font-weight: 700; color: #ffffff;")
+                sub_hdr.addWidget(lbl_sub_h)
+                sub_hdr.addStretch()
+                self.editor_drawer_layout.addLayout(sub_hdr)
+
+                sub_add_row = QHBoxLayout()
+                sub_add_row.setSpacing(8)
+                ed_sub_lbl = QLineEdit()
+                ed_sub_lbl.setPlaceholderText("Suboption label...")
+                sub_add_row.addWidget(ed_sub_lbl, 2)
+
+                cb_sub_type = QComboBox()
+                cb_sub_type.addItem("Folder Path", "folder_path")
+                cb_sub_type.addItem("Command", "command")
+                cb_sub_type.addItem("System App", "system")
+                cb_sub_type.addItem("Web URL", "url")
+                sub_add_row.addWidget(cb_sub_type, 1)
+
+                ed_sub_pay = QLineEdit()
+                ed_sub_pay.setPlaceholderText("Path, command, or URL...")
+                sub_add_row.addWidget(ed_sub_pay, 2)
+
+                btn_add_sub = QPushButton("+ Add Suboption")
+                btn_add_sub.setCursor(Qt.CursorShape.PointingHandCursor)
+
+                def add_suboption():
+                    s_lbl = ed_sub_lbl.text().strip()
+                    if not s_lbl:
+                        return
+                    children.append({
+                        "id": f"sub_{int(time.time() * 1000)}",
+                        "label": s_lbl,
+                        "icon": "📄" if cb_sub_type.currentData() == "folder_path" else "⚡",
+                        "color": item.get("color", "#f4f4f5"),
+                        "type": cb_sub_type.currentData() or "command",
+                        "payload": ed_sub_pay.text().strip(),
+                        "description": f"Inside {item.get('label', 'Folder')}",
+                    })
+                    rebuild_cards()
+                    rebuild_editor()
+
+                btn_add_sub.clicked.connect(add_suboption)
+                sub_add_row.addWidget(btn_add_sub)
+                self.editor_drawer_layout.addLayout(sub_add_row)
+
+                for c_idx, ch in enumerate(children):
+                    ch_row = QFrame()
+                    ch_row.setStyleSheet(
+                        "background-color: #09090c; border: 1px solid #23232a; border-radius: 9px;"
+                    )
+                    ch_h = QHBoxLayout(ch_row)
+                    ch_h.setContentsMargins(10, 6, 10, 6)
+                    ch_h.setSpacing(8)
+                    lbl_ci = QLabel(f"{c_idx + 1}")
+                    lbl_ci.setStyleSheet("font-family: Consolas, monospace; font-size: 11px; color: #71717a;")
+                    ch_h.addWidget(lbl_ci)
+                    ch_h.addWidget(QLabel(str(ch.get("icon", "•"))))
+                    lbl_cn = QLabel(str(ch.get("label", "Suboption")))
+                    lbl_cn.setStyleSheet("font-size: 12px; font-weight: 600; color: #ffffff;")
+                    ch_h.addWidget(lbl_cn)
+                    lbl_cp = QLabel(f"·  {ch.get('type', 'command')}  ·  {ch.get('payload', '')}")
+                    lbl_cp.setStyleSheet("font-size: 11px; color: #a1a1aa;")
+                    ch_h.addWidget(lbl_cp, 1)
+
+                    btn_rm_sub = QPushButton("🗑")
+                    btn_rm_sub.setObjectName("CardDeleteBtn")
+                    btn_rm_sub.setFixedSize(22, 22)
+                    def remove_sub(checked=False, ci=c_idx):
+                        if 0 <= ci < len(children):
+                            children.pop(ci)
+                            rebuild_cards()
+                            rebuild_editor()
+                    btn_rm_sub.clicked.connect(remove_sub)
+                    ch_h.addWidget(btn_rm_sub)
+                    self.editor_drawer_layout.addWidget(ch_row)
 
         def sync_slot_capacity(val: int):
             val = max(4, min(16, int(val)))
@@ -2129,25 +2675,25 @@ class SettingsDialog(QDialog):
             if val <= 8:
                 self.lbl_layout_badge.setText("Single Ring Layout (Standard 45°+ Wedges)")
                 self.lbl_layout_badge.setStyleSheet(
-                    "background-color: rgba(14, 165, 233, 0.14); color: #38bdf8; "
-                    "border: 1px solid rgba(56, 189, 248, 0.35); padding: 2px 8px; "
-                    "border-radius: 5px; font-size: 10px; font-weight: 700;"
+                    "background-color: rgba(255, 255, 255, 0.06); color: #e4e4e7; "
+                    "border: 1px solid rgba(255, 255, 255, 0.16); padding: 3px 9px; "
+                    "border-radius: 6px; font-size: 11px; font-weight: 600;"
                 )
                 self.lbl_preview_cap.setText(f"{val} Wedges")
             elif val <= 12:
                 self.lbl_layout_badge.setText("Large Single Ring (48px+ Arc Targets)")
                 self.lbl_layout_badge.setStyleSheet(
-                    "background-color: rgba(245, 158, 11, 0.14); color: #fbbf24; "
-                    "border: 1px solid rgba(245, 158, 11, 0.35); padding: 2px 8px; "
-                    "border-radius: 5px; font-size: 10px; font-weight: 700;"
+                    "background-color: rgba(255, 255, 255, 0.08); color: #ffffff; "
+                    "border: 1px solid rgba(255, 255, 255, 0.22); padding: 3px 9px; "
+                    "border-radius: 6px; font-size: 11px; font-weight: 600;"
                 )
                 self.lbl_preview_cap.setText(f"{val} Wedges")
             else:
                 self.lbl_layout_badge.setText(f"Dual Concentric Rings (8 Inner + {val - 8} Outer)")
                 self.lbl_layout_badge.setStyleSheet(
-                    "background-color: rgba(168, 85, 247, 0.16); color: #d8b4fe; "
-                    "border: 1px solid rgba(168, 85, 247, 0.4); padding: 2px 8px; "
-                    "border-radius: 5px; font-size: 10px; font-weight: 700;"
+                    "background-color: rgba(255, 255, 255, 0.10); color: #ffffff; "
+                    "border: 1px solid rgba(255, 255, 255, 0.28); padding: 3px 9px; "
+                    "border-radius: 6px; font-size: 11px; font-weight: 600;"
                 )
                 self.lbl_preview_cap.setText(f"8 Inner + {val - 8} Outer")
 
@@ -2156,77 +2702,59 @@ class SettingsDialog(QDialog):
                 pb.style().unpolish(pb)
                 pb.style().polish(pb)
 
-            # Build live preview items from table rows so edits/additions reflect immediately
-            preview_items = []
-            for r in range(self.slots_table.rowCount()):
-                c0 = self.slots_table.item(r, 0)
-                base = c0.data(Qt.ItemDataRole.UserRole) if c0 else None
-                color = base.get("color", "#38bdf8") if isinstance(base, dict) else "#38bdf8"
-                preview_items.append({"color": color})
-            self.wheel_preview.set_preview_state(val, preview_items)
+            self.wheel_preview.set_preview_state(val, self.slot_items)
 
-            hidden = max(0, self.slots_table.rowCount() - val)
+            hidden = max(0, len(self.slot_items) - val)
             if hidden > 0:
                 self.lbl_hidden_notice.setText(f"{hidden} extra configured item(s) preserved and hidden beyond {val} slots.")
                 self.lbl_hidden_notice.setVisible(True)
             else:
                 self.lbl_hidden_notice.setVisible(False)
 
-        self.slider_slot_count.valueChanged.connect(sync_slot_capacity)
-        self.spin_slot_count.valueChanged.connect(sync_slot_capacity)
-        sync_slot_capacity(curr_slots)
+            rebuild_cards()
+            rebuild_editor()
 
-        btn_row = QHBoxLayout()
-        btn_add_slot = QPushButton("+ Add Slot")
-        btn_add_slot.setProperty("class", "secondary")
-        def add_slot_row():
-            r = self.slots_table.rowCount()
-            if r >= 16:
+        def add_new_wedge():
+            if len(self.slot_items) >= 16:
                 QMessageBox.information(self, "Maximum Slots", "Radial Access supports up to 16 slots.")
                 return
-            self.slots_table.insertRow(r)
-            self.slots_table.setItem(r, 0, QTableWidgetItem("⚡"))
-            self.slots_table.setItem(r, 1, QTableWidgetItem(f"New Action {r+1}"))
-            self.slots_table.setItem(r, 2, QTableWidgetItem(str(r+1) if r < 9 else chr(65 + r - 9)))
-            self.slots_table.setItem(r, 3, QTableWidgetItem("command"))
-            self.slots_table.setItem(r, 4, QTableWidgetItem("calc.exe"))
-            if self.spin_slot_count.value() < r + 1:
-                self.spin_slot_count.setValue(r + 1)
+            r = len(self.slot_items)
+            lbl = self.edit_new_label.text().strip() or f"New Action {r + 1}"
+            itype = self.combo_new_type.currentData() or "command"
+            pay = self.edit_new_payload.text().strip()
+            icon_map = {"folder": "📁", "url": "🌐", "system": "⚙️", "command": "⚡"}
+            new_entry: Dict[str, Any] = {
+                "id": f"slot_{int(time.time() * 1000)}_{r}",
+                "label": lbl,
+                "icon": icon_map.get(itype, "⚡"),
+                "color": SLOT_COLOR_PRESETS[r % len(SLOT_COLOR_PRESETS)],
+                "shortcutKey": str(r + 1) if r < 9 else chr(65 + r - 9),
+                "type": itype,
+                "payload": pay or ("explorer" if itype == "folder" else "calc.exe"),
+                "description": pay or f"{SLOT_TYPE_LABELS.get(itype, itype)} slot",
+            }
+            if itype == "folder":
+                new_entry["children"] = []
+            self.slot_items.append(new_entry)
+            self.edit_new_label.clear()
+            self.edit_new_payload.clear()
+            self.selected_slot_index = len(self.slot_items) - 1
+            if self.spin_slot_count.value() < len(self.slot_items):
+                self.spin_slot_count.setValue(len(self.slot_items))
             else:
                 sync_slot_capacity(self.spin_slot_count.value())
 
-        btn_add_slot.clicked.connect(add_slot_row)
-        btn_row.addWidget(btn_add_slot)
-
-        btn_remove_slot = QPushButton("Remove Selected Slot")
-        btn_remove_slot.setProperty("class", "secondary")
-        def remove_slot_row():
-            curr = self.slots_table.currentRow()
-            if curr >= 0:
-                self.slots_table.removeRow(curr)
-                if self.spin_slot_count.value() > self.slots_table.rowCount():
-                    self.spin_slot_count.setValue(max(4, self.slots_table.rowCount()))
-                else:
-                    sync_slot_capacity(self.spin_slot_count.value())
-
-        btn_remove_slot.clicked.connect(remove_slot_row)
-        btn_row.addWidget(btn_remove_slot)
-
-        btn_open_json = QPushButton("Edit config.json")
-        btn_open_json.setProperty("class", "secondary")
-        btn_open_json.clicked.connect(lambda: subprocess.Popen(f'notepad.exe "{CONFIG_PATH}"', shell=True))
-        btn_row.addWidget(btn_open_json)
-
-        btn_row.addStretch()
-        tbl_v.addLayout(btn_row)
-        layout.addWidget(tbl_card)
+        btn_add_slot.clicked.connect(add_new_wedge)
+        self.slider_slot_count.valueChanged.connect(sync_slot_capacity)
+        self.spin_slot_count.valueChanged.connect(sync_slot_capacity)
+        sync_slot_capacity(curr_slots)
 
         return widget
 
     def create_performance_tab(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setContentsMargins(22, 18, 22, 18)
         layout.setSpacing(14)
 
         card_mem, v_mem = self._make_card(
@@ -2283,7 +2811,7 @@ class SettingsDialog(QDialog):
     def create_safe_mode_tab(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setContentsMargins(22, 18, 22, 18)
         layout.setSpacing(14)
 
         card_safe, v_safe = self._make_card(
@@ -2423,27 +2951,18 @@ class SettingsDialog(QDialog):
         fps_choice = self.combo_fps.currentIndex()
         s["fps_limit"] = 60 if fps_choice == 0 else (30 if fps_choice == 1 else 15)
 
-        # Collect and update items while preserving nested children, colors, ids, and descriptions
+        # Persist structured slot cards while preserving children, colors, ids, and descriptions
         new_items = []
-        for r in range(self.slots_table.rowCount()):
-            cell0 = self.slots_table.item(r, 0)
-            base_item = cell0.data(Qt.ItemDataRole.UserRole) if cell0 else None
-            entry = json.loads(json.dumps(base_item)) if isinstance(base_item, dict) else {}
-
-            icon = cell0.text().strip() if cell0 else "✦"
-            label = self.slots_table.item(r, 1).text().strip() if self.slots_table.item(r, 1) else f"Slot {r+1}"
-            shortcut = self.slots_table.item(r, 2).text().strip() if self.slots_table.item(r, 2) else ""
-            itype = self.slots_table.item(r, 3).text().strip() if self.slots_table.item(r, 3) else "command"
-            payload = self.slots_table.item(r, 4).text().strip() if self.slots_table.item(r, 4) else ""
-
+        for r, item in enumerate(self.slot_items):
+            entry = json.loads(json.dumps(item))
             entry.setdefault("id", f"slot_{r}")
-            entry.setdefault("color", "#38bdf8")
+            entry.setdefault("color", "#f4f4f5")
             entry["slot"] = r
-            entry["icon"] = icon
-            entry["label"] = label
-            entry["shortcutKey"] = shortcut
-            entry["type"] = itype
-            entry["payload"] = payload
+            entry["icon"] = str(entry.get("icon", "✦")).strip() or "✦"
+            entry["label"] = str(entry.get("label", f"Slot {r + 1}")).strip() or f"Slot {r + 1}"
+            entry["shortcutKey"] = str(entry.get("shortcutKey", str(r + 1) if r < 9 else chr(65 + r - 9))).strip()
+            entry["type"] = str(entry.get("type", "command")).strip() or "command"
+            entry["payload"] = str(entry.get("payload", "")).strip()
             new_items.append(entry)
         if new_items:
             self.config["items"] = new_items

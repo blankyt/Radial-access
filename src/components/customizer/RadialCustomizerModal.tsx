@@ -24,8 +24,11 @@ import {
   RefreshCw,
   HardDrive,
   Download,
+  ArrowLeft,
+  ArrowRight,
 } from 'lucide-react';
 import { soundManager } from '../../utils/audio';
+import { DynamicIcon } from '../common/DynamicIcon';
 
 interface RadialCustomizerModalProps {
   isOpen: boolean;
@@ -73,7 +76,7 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
   const [newSlotLabel, setNewSlotLabel] = useState('');
   const [newSlotType, setNewSlotType] = useState<'folder' | 'tool' | 'custom_command'>('folder');
   const [newSlotIcon, setNewSlotIcon] = useState('Folder');
-  const [expandedFolderId, setExpandedFolderId] = useState<string | null>(null);
+  const [selectedSlotId, setSelectedSlotId] = useState<string | null>(null);
   const [newSubOptionLabel, setNewSubOptionLabel] = useState('');
   const [diagResults, setDiagResults] = useState<string[] | null>(null);
   const [isRecordingHotkey, setIsRecordingHotkey] = useState(false);
@@ -195,7 +198,33 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
 
   const handleDeleteSlot = (id: string) => {
     onUpdateMenuItems(menuItems.filter((m) => m.id !== id));
+    if (selectedSlotId === id) setSelectedSlotId(null);
     soundManager.playHoverTick(1);
+  };
+
+  const handleMoveSlot = (index: number, direction: 'left' | 'right') => {
+    const targetIdx = direction === 'left' ? index - 1 : index + 1;
+    if (targetIdx < 0 || targetIdx >= menuItems.length) return;
+    const updated = [...menuItems];
+    const tmp = updated[index];
+    updated[index] = updated[targetIdx];
+    updated[targetIdx] = tmp;
+    onUpdateMenuItems(updated);
+    soundManager.playHoverTick(0);
+  };
+
+  const handleUpdateItemDescription = (itemId: string, newDesc: string) => {
+    const updated = menuItems.map((item) =>
+      item.id === itemId ? { ...item, description: newDesc } : item
+    );
+    onUpdateMenuItems(updated);
+  };
+
+  const handleUpdateItemColor = (itemId: string, newColor: string) => {
+    const updated = menuItems.map((item) =>
+      item.id === itemId ? { ...item, color: newColor } : item
+    );
+    onUpdateMenuItems(updated);
   };
 
   const handleAddSubOption = (parentSlotId: string) => {
@@ -242,7 +271,7 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-black/75 backdrop-blur-md animate-in fade-in duration-100">
-      <div className="relative w-full max-w-3xl bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_32px_96px_-16px_rgba(0,0,0,0.95)] flex flex-col overflow-hidden max-h-[86vh]">
+      <div className="relative w-full max-w-5xl bg-neutral-950/90 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_32px_96px_-16px_rgba(0,0,0,0.95)] flex flex-col overflow-hidden max-h-[88vh]">
         {/* Header */}
         <div className="flex items-center justify-between px-7 py-5 border-b border-white/15 bg-black/50">
           <div className="flex items-center gap-3.5">
@@ -529,186 +558,258 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                 </div>
               </form>
 
-              {/* Current Slots List with Direct Shortcut Editing */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-400">
-                    Configured Wedges ({menuItems.length} total)
-                  </span>
-                  <span className="text-[11px] text-slate-500 font-mono">
-                    Edit shortcut keys & labels directly inline
+              {/* Current Slots Card Grid Selector */}
+              <div className="space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Layers className="w-4 h-4 text-zinc-200" />
+                    <span className="text-xs font-semibold text-white">
+                      Current Radial Wheel Layout ({menuItems.length} Wedges)
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-zinc-400">
+                    Click any card to edit key, label, color, or folder suboptions
                   </span>
                 </div>
 
-                {menuItems.map((item, idx) => {
-                  const isFolder = item.type === 'folder' || item.type === 'sub_menu';
-                  const isExpanded = expandedFolderId === item.id;
-                  const childrenCount = item.children?.length || 0;
-                  const currentSlotCount = settings.slotCount || settings.sectorCount || 8;
-                  const isHidden = idx >= currentSlotCount;
-                  const isDual = currentSlotCount >= 13;
-                  const isOuter = isDual && idx >= 8;
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                  {menuItems.map((item, idx) => {
+                    const isFolder = item.type === 'folder' || item.type === 'sub_menu';
+                    const isSelected = selectedSlotId === item.id;
+                    const childrenCount = item.children?.length || 0;
+                    const currentSlotCount = settings.slotCount || settings.sectorCount || 8;
+                    const activeCount = Math.min(currentSlotCount, menuItems.length);
+                    const isHidden = idx >= currentSlotCount;
+                    const isDual = currentSlotCount >= 13;
+                    const isOuter = isDual && idx >= 8;
+                    const angleDeg = isHidden
+                      ? '—'
+                      : isDual
+                      ? `${Math.round((360 / 8) * (idx % 8))}°`
+                      : `${Math.round((360 / Math.max(1, activeCount)) * idx)}°`;
 
-                  return (
-                    <div
-                      key={item.id}
-                      className={`rounded-xl border transition-all overflow-hidden ${
-                        isHidden
-                          ? 'border-white/10 bg-white/[0.02] opacity-60'
-                          : 'border-white/15 bg-white/[0.04] hover:border-white/30'
-                      }`}
-                    >
-                      <div className="p-3 flex items-center justify-between gap-2.5">
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
-                          <span className="text-xs font-mono text-zinc-500 w-5 shrink-0 text-center">
-                            #{idx}
-                          </span>
-                          <div
-                            className="w-7 h-7 rounded-lg flex items-center justify-center text-white shrink-0 border border-white/20"
-                            style={{ backgroundColor: item.color || '#27272a' }}
-                          >
-                            {isFolder ? <Folder className="w-3.5 h-3.5" /> : <Sparkles className="w-3.5 h-3.5" />}
+                    return (
+                      <div
+                        key={item.id}
+                        onClick={() => setSelectedSlotId(isSelected ? null : item.id)}
+                        className={`p-4 rounded-2xl border backdrop-blur-xl transition-colors flex flex-col justify-between cursor-pointer ${
+                          isSelected
+                            ? 'border-white/55 bg-white/[0.09]'
+                            : isHidden
+                            ? 'border-white/10 bg-white/[0.02] opacity-60 hover:border-white/25'
+                            : 'border-white/15 bg-white/[0.03] hover:border-white/30'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between mb-3">
+                            <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                              Slot {idx + 1} · [{item.shortcutKey || idx + 1}]
+                            </span>
+
+                            <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                              <button
+                                type="button"
+                                onClick={() => handleMoveSlot(idx, 'left')}
+                                disabled={idx === 0}
+                                className="p-1 text-zinc-500 hover:text-white disabled:opacity-25 cursor-pointer"
+                                title="Move earlier"
+                              >
+                                <ArrowLeft className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleMoveSlot(idx, 'right')}
+                                disabled={idx === menuItems.length - 1}
+                                className="p-1 text-zinc-500 hover:text-white disabled:opacity-25 cursor-pointer"
+                                title="Move later"
+                              >
+                                <ArrowRight className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteSlot(item.id)}
+                                className="p-1 text-zinc-500 hover:text-rose-400 ml-0.5 cursor-pointer"
+                                title="Remove slot"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </div>
 
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <input
-                                type="text"
-                                value={item.label}
-                                onChange={(e) => handleUpdateItemLabel(item.id, e.target.value)}
-                                className="text-xs font-semibold text-white bg-transparent border-b border-transparent hover:border-white/25 focus:border-white px-1 py-0.5 rounded focus:bg-black/60 outline-none max-w-[140px]"
-                                title="Click to rename slot"
+                          <div className="flex items-start gap-3">
+                            <div className="w-9 h-9 rounded-xl bg-white/[0.07] border border-white/20 flex items-center justify-center text-white shrink-0">
+                              <DynamicIcon
+                                name={item.icon || (isFolder ? 'Folder' : 'Sparkles')}
+                                size={17}
+                                color={item.color || '#f4f4f5'}
                               />
-
-                              {isDual && (
-                                <span
-                                  className={`text-[9px] font-mono px-1.5 py-0.5 rounded border ${
-                                    isOuter
-                                      ? 'bg-white/[0.08] border-white/25 text-zinc-200'
-                                      : 'bg-black/50 border-white/15 text-zinc-400'
-                                  }`}
-                                >
-                                  {isOuter ? 'Outer Ring' : 'Inner Ring'}
-                                </span>
-                              )}
-
-                              {item.directionHint && (
-                                <span className="text-[9px] font-mono text-zinc-400 bg-black/50 border border-white/15 px-1.5 py-0.5 rounded">
-                                  {item.directionHint}
-                                </span>
-                              )}
-
-                              {isHidden && (
-                                <span className="text-[9px] font-mono bg-white/[0.06] border border-white/20 text-zinc-300 px-1.5 py-0.5 rounded">
-                                  Hidden
-                                </span>
-                              )}
-
-                              {isFolder && (
-                                <span className="text-[10px] text-zinc-300 bg-white/[0.06] border border-white/20 px-1.5 py-0.5 rounded font-mono">
-                                  {childrenCount} suboption{childrenCount === 1 ? '' : 's'}
-                                </span>
-                              )}
                             </div>
-                            <span className="text-[10px] text-zinc-400 line-clamp-1 pl-1">
-                              {item.description}
-                            </span>
+                            <div className="min-w-0 flex-1">
+                              <span className="text-xs font-semibold text-white block truncate">
+                                {item.label}
+                              </span>
+                              <span className="text-[11px] text-zinc-400 block line-clamp-2 mt-0.5">
+                                {item.description || item.type}
+                              </span>
+                            </div>
                           </div>
                         </div>
 
-                        {/* Direct Shortcut Key Editor */}
-                        <div className="flex items-center gap-2 shrink-0">
-                          <div className="flex items-center gap-1 bg-black/50 border border-white/20 rounded-lg px-2 py-1">
-                            <span className="text-[10px] text-zinc-400 font-mono">Key:</span>
-                            <input
-                              type="text"
-                              value={item.shortcutKey || ''}
-                              maxLength={3}
-                              onKeyDown={(e) => {
-                                if (['Tab', 'Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
-                                if (e.key === 'Backspace' || e.key === 'Delete') {
-                                  e.preventDefault();
-                                  handleUpdateItemShortcut(item.id, '');
-                                  return;
-                                }
-                                if (e.key.length === 1 || /^F\d{1,2}$/i.test(e.key)) {
-                                  e.preventDefault();
-                                  handleUpdateItemShortcut(item.id, e.key.toUpperCase());
-                                  soundManager.playHoverTick(0);
-                                }
-                              }}
-                              onChange={(e) => handleUpdateItemShortcut(item.id, e.target.value)}
-                              placeholder="-"
-                              className="w-7 text-xs text-center font-mono font-bold bg-black/70 border border-white/20 rounded text-white focus:outline-none focus:border-white uppercase"
-                              title="Click and press any key (1-9, Q, W, E, F1...) to assign"
-                            />
-                          </div>
-
-                          {isFolder && (
-                            <button
-                              onClick={() => setExpandedFolderId(isExpanded ? null : item.id)}
-                              className="px-2 py-1 text-xs text-zinc-200 hover:text-white bg-white/[0.05] hover:bg-white/[0.1] border border-white/20 rounded-md flex items-center gap-1 cursor-pointer"
-                            >
-                              <span>{isExpanded ? 'Hide' : 'Suboptions'}</span>
-                              <ChevronRight
-                                className={`w-3 h-3 transition-transform ${isExpanded ? 'rotate-90' : ''}`}
-                              />
-                            </button>
+                        <div className="mt-4 pt-3 border-t border-white/10 flex items-center justify-between text-xs">
+                          {isHidden ? (
+                            <span className="text-[11px] text-amber-300 font-mono">Hidden</span>
+                          ) : isFolder ? (
+                            <span className="text-zinc-200 font-medium flex items-center gap-1.5">
+                              <span>{childrenCount} suboptions</span>
+                              <span className="text-[10px] text-zinc-400">{isSelected ? '▲' : '▼'}</span>
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-zinc-400 capitalize">
+                              {isDual ? `${isOuter ? 'Outer' : 'Inner'} · ` : ''}
+                              {item.type.replace('_', ' ')}
+                            </span>
                           )}
-                          <button
-                            onClick={() => handleDeleteSlot(item.id)}
-                            className="p-1.5 text-zinc-500 hover:text-rose-400 transition-colors cursor-pointer"
-                            title="Remove Slot"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+
+                          <span className="text-[11px] text-zinc-400 font-mono tabular-nums">
+                            {angleDeg}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Inline Selected Wedge Editor & Suboptions Drawer */}
+                {(() => {
+                  const selectedItem = menuItems.find((m) => m.id === selectedSlotId);
+                  if (!selectedItem) return null;
+                  const isFolder = selectedItem.type === 'folder' || selectedItem.type === 'sub_menu';
+                  const childrenCount = selectedItem.children?.length || 0;
+
+                  return (
+                    <div className="p-5 rounded-2xl bg-white/[0.05] border border-white/25 space-y-4">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2.5">
+                          <DynamicIcon
+                            name={selectedItem.icon || 'Sparkles'}
+                            size={16}
+                            color={selectedItem.color || '#f4f4f5'}
+                          />
+                          <h4 className="text-xs font-semibold text-white">
+                            Editing &quot;{selectedItem.label}&quot;
+                          </h4>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedSlotId(null)}
+                          className="text-xs text-zinc-200 hover:text-white px-3 py-1 bg-white/[0.08] border border-white/20 rounded-lg cursor-pointer"
+                        >
+                          Done
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="text-[11px] text-zinc-400 block mb-1">Label</label>
+                          <input
+                            type="text"
+                            value={selectedItem.label}
+                            onChange={(e) => handleUpdateItemLabel(selectedItem.id, e.target.value)}
+                            className="w-full px-3 py-1.5 text-xs bg-black/60 border border-white/20 rounded-lg text-white focus:outline-none focus:border-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[11px] text-zinc-400 block mb-1">Shortcut Key</label>
+                          <input
+                            type="text"
+                            value={selectedItem.shortcutKey || ''}
+                            maxLength={3}
+                            onKeyDown={(e) => {
+                              if (['Tab', 'Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
+                              if (e.key === 'Backspace' || e.key === 'Delete') {
+                                e.preventDefault();
+                                handleUpdateItemShortcut(selectedItem.id, '');
+                                return;
+                              }
+                              if (e.key.length === 1 || /^F\d{1,2}$/i.test(e.key)) {
+                                e.preventDefault();
+                                handleUpdateItemShortcut(selectedItem.id, e.key.toUpperCase());
+                                soundManager.playHoverTick(0);
+                              }
+                            }}
+                            onChange={(e) => handleUpdateItemShortcut(selectedItem.id, e.target.value)}
+                            placeholder="-"
+                            className="w-full px-3 py-1.5 text-xs font-mono font-bold bg-black/60 border border-white/20 rounded-lg text-white focus:outline-none focus:border-white uppercase"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[11px] text-zinc-400 block mb-1">Description</label>
+                          <input
+                            type="text"
+                            value={selectedItem.description || ''}
+                            onChange={(e) => handleUpdateItemDescription(selectedItem.id, e.target.value)}
+                            className="w-full px-3 py-1.5 text-xs bg-black/60 border border-white/20 rounded-lg text-white focus:outline-none focus:border-white"
+                          />
                         </div>
                       </div>
 
-                      {/* Folder Suboptions Drawer */}
-                      {isFolder && isExpanded && (
-                        <div className="p-3 bg-black/50 border-t border-white/15 space-y-2.5">
+                      <div className="flex items-center gap-2 pt-1">
+                        <span className="text-[11px] text-zinc-400">Icon Tint:</span>
+                        {['#38bdf8', '#10b981', '#f97316', '#eab308', '#8b5cf6', '#06b6d4', '#a855f7', '#f4f4f5'].map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => handleUpdateItemColor(selectedItem.id, c)}
+                            className="w-4 h-4 rounded-full transition-transform hover:scale-110 cursor-pointer"
+                            style={{
+                              backgroundColor: c,
+                              border: selectedItem.color === c ? '2px solid #ffffff' : '1px solid rgba(255,255,255,0.25)',
+                            }}
+                            aria-label={`Set tint ${c}`}
+                          />
+                        ))}
+                      </div>
+
+                      {isFolder && (
+                        <div className="pt-3 border-t border-white/15 space-y-2.5">
                           <div className="flex items-center justify-between text-[11px] text-zinc-300">
                             <span className="font-semibold text-white">
-                              Suboptions inside &quot;{item.label}&quot; (opened in radial wheel)
+                              Suboptions inside &quot;{selectedItem.label}&quot; (opened in radial wheel)
                             </span>
                             <span className="text-zinc-400 font-mono">{childrenCount} items</span>
                           </div>
 
-                          {/* Add SubOption Input */}
                           <div className="flex gap-2">
                             <input
                               type="text"
                               placeholder="New suboption name..."
                               value={newSubOptionLabel}
                               onChange={(e) => setNewSubOptionLabel(e.target.value)}
-                              className="flex-1 px-2.5 py-1 text-xs bg-black/60 border border-white/20 rounded text-white placeholder-zinc-500 focus:outline-none focus:border-white/45"
+                              className="flex-1 px-3 py-1.5 text-xs bg-black/60 border border-white/20 rounded-lg text-white placeholder-zinc-500 focus:outline-none focus:border-white/45"
                             />
                             <button
                               type="button"
-                              onClick={() => handleAddSubOption(item.id)}
-                              className="px-3 py-1 bg-white hover:bg-neutral-200 text-neutral-950 text-xs rounded font-semibold cursor-pointer"
+                              onClick={() => handleAddSubOption(selectedItem.id)}
+                              className="px-3.5 py-1.5 bg-white hover:bg-neutral-200 text-neutral-950 text-xs rounded-lg font-semibold cursor-pointer"
                             >
                               + Add Suboption
                             </button>
                           </div>
 
-                          {/* SubOptions list */}
-                          <div className="space-y-1">
-                            {item.children?.map((ch, cIdx) => (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                            {selectedItem.children?.map((ch, cIdx) => (
                               <div
                                 key={ch.id}
-                                className="px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/15 flex items-center justify-between text-xs"
+                                className="px-3 py-2 rounded-lg bg-black/50 border border-white/15 flex items-center justify-between text-xs"
                               >
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
                                   <span className="text-[10px] font-mono text-zinc-500">{cIdx + 1}</span>
-                                  <span className="text-zinc-200">{ch.label}</span>
-                                  <span className="text-[10px] text-zinc-500">({ch.type})</span>
+                                  <span className="text-zinc-200 truncate">{ch.label}</span>
                                 </div>
                                 <button
                                   type="button"
-                                  onClick={() => handleDeleteSubOption(item.id, ch.id)}
-                                  className="text-zinc-500 hover:text-rose-400 cursor-pointer"
+                                  onClick={() => handleDeleteSubOption(selectedItem.id, ch.id)}
+                                  className="text-zinc-500 hover:text-rose-400 cursor-pointer shrink-0 ml-2"
                                 >
                                   <Trash2 className="w-3 h-3" />
                                 </button>
@@ -719,7 +820,7 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                       )}
                     </div>
                   );
-                })}
+                })()}
               </div>
             </div>
           )}
