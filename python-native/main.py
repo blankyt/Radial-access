@@ -70,21 +70,21 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "slot_count": 8,
         "layout": "auto",
         "settings_hotkey": "<ctrl>+<alt>+s",
-        "outer_radius": 170,
-        "inner_radius": 62,
-        "center_deadzone": 38,
+        "outer_radius": 142,
+        "inner_radius": 48,
+        "center_deadzone": 32,
         "fps_limit": 60,
         "theme": {
-            "name": "Obsidian Sky",
-            "background": "#0b0f19",
-            "background_alpha": 235,
-            "slice_default": "#131b2e",
-            "slice_hover": "#1e293b",
-            "accent_color": "#0284c7",
-            "accent_secondary": "#6366f1",
-            "text_primary": "#f8fafc",
-            "text_secondary": "#94a3b8",
-            "border_color": "#334155"
+            "name": "Obsidian Mono",
+            "background": "#070709",
+            "background_alpha": 240,
+            "slice_default": "#0e0e13",
+            "slice_hover": "#1e1e26",
+            "accent_color": "#e4e4e7",
+            "accent_secondary": "#a1a1aa",
+            "text_primary": "#fafafa",
+            "text_secondary": "#a1a1aa",
+            "border_color": "#2b2b34"
         },
         "flick_gestures_enabled": True,
         "hold_to_flick_mode": True,
@@ -733,9 +733,9 @@ class RadialMenuWidget(QWidget):
         self.current_items: List[Dict[str, Any]] = list(self.root_items)
         self.current_title: str = "Safe Mode" if self.is_safe_mode else self.settings.get("app_name", "Radial Access")
 
-        self.outer_radius = self.settings.get("outer_radius", 170)
-        self.inner_radius = self.settings.get("inner_radius", 62)
-        self.deadzone_radius = self.settings.get("center_deadzone", 38)
+        self.outer_radius = self.settings.get("outer_radius", 142)
+        self.inner_radius = self.settings.get("inner_radius", 48)
+        self.deadzone_radius = self.settings.get("center_deadzone", 32)
         base_max_r = max(self.outer_radius, 210) if (self.slot_count > 12 or len(self.current_items) > 12) else self.outer_radius
         self.dialog_size = (base_max_r + 45) * 2
         self.center_pt = QPointF(self.dialog_size / 2.0, self.dialog_size / 2.0)
@@ -794,9 +794,9 @@ class RadialMenuWidget(QWidget):
         else:
             self.root_items = list(new_config.get("items", []))[:self.slot_count]
 
-        self.outer_radius = self.settings.get("outer_radius", 170)
-        self.inner_radius = self.settings.get("inner_radius", 62)
-        self.deadzone_radius = self.settings.get("center_deadzone", 38)
+        self.outer_radius = self.settings.get("outer_radius", 142)
+        self.inner_radius = self.settings.get("inner_radius", 48)
+        self.deadzone_radius = self.settings.get("center_deadzone", 32)
         self._update_canvas_for_count(len(self.root_items))
 
         self.menu_stack.clear()
@@ -921,15 +921,17 @@ class RadialMenuWidget(QWidget):
             ring = 0 if index < 8 else 1
             s = index % 8
             slice_span = 360.0 / 8.0
-            start_angle_deg = (s * slice_span) - (slice_span / 2.0) - 90.0
-            sweep_angle_deg = slice_span
+            gap_deg = min(1.5, max(0.6, slice_span * 0.038))
+            start_angle_deg = (s * slice_span) - (slice_span / 2.0) - 90.0 + gap_deg
+            sweep_angle_deg = slice_span - (2.0 * gap_deg)
             cur_inner = 46.0 if ring == 0 else 132.0
-            cur_outer = (126.0 if ring == 0 else 210.0) + (5.0 if is_hovered else 0.0)
+            cur_outer = (126.0 if ring == 0 else 210.0) + (4.0 if is_hovered else 0.0)
         else:
             slice_span = 360.0 / count
-            start_angle_deg = (index * slice_span) - (slice_span / 2.0) - 90.0
-            sweep_angle_deg = slice_span
-            cur_outer = self.outer_radius + (8.0 if is_hovered else 0.0)
+            gap_deg = min(1.6, max(0.6, slice_span * 0.04))
+            start_angle_deg = (index * slice_span) - (slice_span / 2.0) - 90.0 + gap_deg
+            sweep_angle_deg = slice_span - (2.0 * gap_deg)
+            cur_outer = self.outer_radius + (5.0 if is_hovered else 0.0)
             cur_inner = self.inner_radius
 
         cx, cy = self.center_pt.x(), self.center_pt.y()
@@ -1253,20 +1255,22 @@ class RadialMenuWidget(QWidget):
             accent = QColor(item_color_hex)
 
             if is_hovered:
-                hover_bg = QColor(theme.get("slice_hover", "#1e293b"))
-                hover_bg.setAlpha(250)
+                hover_bg = QColor(theme.get("slice_hover", "#1e1e26"))
+                hover_bg.setAlpha(248)
                 painter.setBrush(QBrush(hover_bg))
-                pen = QPen(accent, 2.0)
+                pen = QPen(accent, 1.8)
             else:
-                normal_bg = QColor(theme.get("slice_default", "#131b2e"))
-                normal_bg.setAlpha(self.settings.get("theme", {}).get("background_alpha", 235))
+                normal_bg = QColor(theme.get("slice_default", "#0e0e13"))
+                normal_bg.setAlpha(min(242, int(self.settings.get("theme", {}).get("background_alpha", 235))))
                 painter.setBrush(QBrush(normal_bg))
-                pen = QPen(QColor(theme.get("border_color", "#334155")), 1.0)
+                border_q = QColor(theme.get("border_color", "#2b2b34"))
+                border_q.setAlpha(155)
+                pen = QPen(border_q, 1.0)
 
             painter.setPen(pen)
             painter.drawPath(path)
 
-            # Draw Slot Content (Icon + Label + Shortcut Key)
+            # Draw Slot Content (Icon vertically above Label + Shortcut Key badge)
             if is_dual:
                 ring = 0 if i < 8 else 1
                 s = i % 8
@@ -1275,41 +1279,50 @@ class RadialMenuWidget(QWidget):
                 mid_rad = math.radians(angle_deg)
                 r_inner = 46.0 if ring == 0 else 132.0
                 r_outer = 126.0 if ring == 0 else 210.0
-                r_icon = (r_inner + r_outer) / 2.0 - 6.0
-                r_label = (r_inner + r_outer) / 2.0 + 10.0
+                r_content = (r_inner + r_outer) / 2.0 + 1.0
+                v_gap = 9.0
             else:
                 slice_span = 360.0 / count
                 angle_deg = (i * slice_span) - 90.0
                 mid_rad = math.radians(angle_deg)
-                r_icon = (self.inner_radius + self.outer_radius) / 2.0 - 6.0
-                r_label = (self.inner_radius + self.outer_radius) / 2.0 + 12.0
+                r_inner = float(self.inner_radius)
+                r_outer = float(self.outer_radius)
+                r_content = (r_inner + r_outer) / 2.0 + 3.0
+                v_gap = 10.0
 
-            ix = cx + r_icon * math.cos(mid_rad)
-            iy = cy + r_icon * math.sin(mid_rad)
-            lx = cx + r_label * math.cos(mid_rad)
-            ly = cy + r_label * math.sin(mid_rad)
+            wx = cx + r_content * math.cos(mid_rad)
+            wy = cy + r_content * math.sin(mid_rad)
 
-            # Icon
-            painter.setFont(QFont("Segoe UI Emoji", 13 if is_dual else (14 if count <= 8 else 12)))
-            painter.setPen(QPen(accent))
+            # Icon (centered cleanly above label in screen space)
+            painter.setFont(QFont("Segoe UI Emoji", 12 if is_dual else (13 if count <= 8 else 11)))
+            painter.setPen(QPen(QColor("#ffffff") if is_hovered else accent))
             icon_txt = item.get("icon", "✦")
             painter.drawText(
-                QRectF(ix - 18, iy - 14, 36, 28),
+                QRectF(wx - 16, wy - v_gap - 11, 32, 22),
                 Qt.AlignmentFlag.AlignCenter,
                 icon_txt
             )
 
-            # Label
-            painter.setFont(QFont("Segoe UI", 8 if (is_dual or count > 8) else 9, QFont.Weight.Medium))
-            painter.setPen(QPen(QColor(theme.get("text_primary", "#ffffff")) if is_hovered else QColor(theme.get("text_secondary", "#94a3b8"))))
+            # Label (centered cleanly below icon)
+            painter.setFont(QFont("Segoe UI", 8 if (is_dual or count > 8) else 9, QFont.Weight.DemiBold if is_hovered else QFont.Weight.Medium))
+            painter.setPen(QPen(QColor(theme.get("text_primary", "#ffffff")) if is_hovered else QColor(theme.get("text_secondary", "#a1a1aa"))))
             label_txt = item.get("label", "")
-            if len(label_txt) > (9 if is_dual else 10):
+            if len(label_txt) > (9 if is_dual else 11):
                 label_txt = label_txt[:8] + "…"
             painter.drawText(
-                QRectF(lx - 34, ly - 8, 68, 16),
+                QRectF(wx - 36, wy + v_gap - 8, 72, 16),
                 Qt.AlignmentFlag.AlignCenter,
                 label_txt
             )
+
+            # Shortcut Key Badge near outer corner (matches Web preview)
+            sk_txt = str(item.get("shortcutKey") or (i + 1 if i < 9 else chr(65 + i - 9))).upper()
+            badge_rad = math.radians(angle_deg + slice_span * 0.28)
+            bx = cx + (r_outer - 11.0) * math.cos(badge_rad)
+            by = cy + (r_outer - 11.0) * math.sin(badge_rad)
+            painter.setFont(QFont("Consolas", 7 if is_dual else 8, QFont.Weight.Bold))
+            painter.setPen(QPen(accent if is_hovered else QColor(148, 163, 184, 150)))
+            painter.drawText(QRectF(bx - 10, by - 7, 20, 14), Qt.AlignmentFlag.AlignCenter, sk_txt)
 
             # Direction compass hints (N, NE, E...)
             if self.settings.get("show_direction_hints", True):
@@ -1326,13 +1339,13 @@ class RadialMenuWidget(QWidget):
                     painter.setPen(QPen(hint_color))
                     painter.drawText(QRectF(hx - 16, hy - 6, 32, 12), Qt.AlignmentFlag.AlignCenter, hint_text)
                 elif count == 8:
-                    r_hint = self.inner_radius + 11.0
+                    r_hint = self.inner_radius + 10.0
                     hx = cx + r_hint * math.cos(mid_rad)
                     hy = cy + r_hint * math.sin(mid_rad)
-                    painter.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
-                    hint_color = QColor(accent if is_hovered else QColor(148, 163, 184, 120))
+                    painter.setFont(QFont("Segoe UI", 6, QFont.Weight.Bold))
+                    hint_color = QColor(accent if is_hovered else QColor(148, 163, 184, 115))
                     painter.setPen(QPen(hint_color))
-                    painter.drawText(QRectF(hx - 16, hy - 7, 32, 14), Qt.AlignmentFlag.AlignCenter, dir_names[i])
+                    painter.drawText(QRectF(hx - 16, hy - 6, 32, 12), Qt.AlignmentFlag.AlignCenter, dir_names[i])
 
         # 3. Hub & Outer Dimensions (zero-lag instant highlight, no ripple frame overhead)
         hub_r = 42.0 if is_dual else self.inner_radius

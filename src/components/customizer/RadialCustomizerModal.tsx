@@ -973,9 +973,9 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                 </div>
                 <input
                   type="range"
-                  min="140"
+                  min="120"
                   max="220"
-                  step="5"
+                  step="2"
                   value={settings.outerRadius}
                   onChange={(e) =>
                     onUpdateSettings({ ...settings, outerRadius: parseInt(e.target.value, 10) })
@@ -989,8 +989,8 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                 </div>
                 <input
                   type="range"
-                  min="36"
-                  max="65"
+                  min="24"
+                  max="64"
                   step="2"
                   value={settings.centerDeadzone}
                   onChange={(e) =>

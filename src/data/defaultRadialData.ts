@@ -130,9 +130,9 @@ Q4 2026,310500,34100,94.8%,28
 
 export const DEFAULT_SETTINGS: RadialSettings = {
   theme: 'obsidian',
-  outerRadius: 180,
-  innerRadius: 65,
-  centerDeadzone: 44,
+  outerRadius: 142,
+  innerRadius: 48,
+  centerDeadzone: 32,
   soundEnabled: false, // subtle, off by default, zero latency
   activationTrigger: 'right_click',
   holdToSelect: false,
@@ -146,7 +146,7 @@ export const DEFAULT_SETTINGS: RadialSettings = {
   globalHotkey: 'Alt+G',
   mouseTrigger: 'right_click',
   autoFitSectors: true,
-  showAddSlotButton: true,
+  showAddSlotButton: false,
   customHotkeysEnabled: true,
   reducedMotion: false,
   highContrastMode: false,

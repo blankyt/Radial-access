@@ -54,11 +54,13 @@ const RadialSectorBase: React.FC<RadialSectorProps> = ({
 
   const { iconSize, fontSize, labelOffset } = getAdaptiveSizing(sectorsInRing, isDualRing, ring);
 
-  // Mid radius for label/icon placement
+  // Place icon cleanly above label in screen coordinates so East/West wedges never collide
   const midRadius = (innerRadius + outerRadius) / 2;
-  const iconPos = polarToCartesian(centerX, centerY, midRadius - (isDualRing ? 6 : 8), centerAngle);
-  const textPos = polarToCartesian(centerX, centerY, midRadius + (isDualRing ? 8 : labelOffset), centerAngle);
-  const badgePos = polarToCartesian(centerX, centerY, outerRadius - 9, centerAngle + sectorSpan * 0.28);
+  const contentAnchor = polarToCartesian(centerX, centerY, midRadius + (isDualRing ? 1 : 3), centerAngle);
+  const verticalGap = isDualRing ? 8 : Math.min(11, Math.max(8, Math.round(labelOffset * 0.72)));
+  const iconPos = { x: contentAnchor.x, y: contentAnchor.y - verticalGap };
+  const textPos = { x: contentAnchor.x, y: contentAnchor.y + verticalGap };
+  const badgePos = polarToCartesian(centerX, centerY, outerRadius - 10, centerAngle + sectorSpan * 0.28);
   const hintPos = polarToCartesian(centerX, centerY, innerRadius + (isDualRing ? 9 : 11), centerAngle);
 
   // Direction compass label (N, NE, E, SE, S, SW, W, NW)
@@ -163,8 +165,8 @@ const RadialSectorBase: React.FC<RadialSectorProps> = ({
       {/* Folder Suboptions Indicator (Little sub-wedge dots) */}
       {isFolder && (
         <g className="pointer-events-none opacity-85">
-          <circle cx={iconPos.x - 3} cy={iconPos.y - iconSize / 2 - 2.5} r={1.5} fill={itemColor} />
-          <circle cx={iconPos.x + 3} cy={iconPos.y - iconSize / 2 - 2.5} r={1.5} fill={itemColor} />
+          <circle cx={iconPos.x - 3} cy={iconPos.y - iconSize / 2 - 2} r={1.4} fill={itemColor} />
+          <circle cx={iconPos.x + 3} cy={iconPos.y - iconSize / 2 - 2} r={1.4} fill={itemColor} />
         </g>
       )}
 

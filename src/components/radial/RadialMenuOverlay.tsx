@@ -118,12 +118,13 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
   const outerRingMinR = 132;
   const outerRingMaxR = OUTER_MAX; // 210 px
 
-  // Single ring dimensions
+  // Single ring dimensions (preserve generous leaf thickness even at 9-12 slots)
+  const baseOuter = settings.outerRadius || 142;
   const singleOuterRadius =
     activeItems.length > 8
-      ? ringRadius(activeItems.length, 48)
-      : settings.outerRadius || 170;
-  const singleInnerRadius = settings.innerRadius || 62;
+      ? Math.max(baseOuter, ringRadius(activeItems.length, 54))
+      : baseOuter;
+  const singleInnerRadius = Math.min(settings.innerRadius || 48, singleOuterRadius - 68);
 
   const dynamicRadius = isDualRing ? outerRingMaxR : singleOuterRadius;
   const dynamicInnerRadius = isDualRing ? innerRingMinR : singleInnerRadius;
@@ -799,7 +800,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
           ) : (
             <div className="relative w-full h-full flex flex-col items-center justify-center select-none">
               {/* Top subtle wheel label inside outer hub */}
-              <span className="absolute top-2.5 text-[8px] font-semibold tracking-wider uppercase text-zinc-400/90 max-w-[66px] truncate pointer-events-none">
+              <span className="absolute top-2 text-[7.5px] font-semibold tracking-wider uppercase text-zinc-400/90 max-w-[58px] truncate pointer-events-none">
                 {settings.customRadialName || 'Radial'}
               </span>
 
@@ -811,7 +812,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                   onClose();
                   onOpenSettings?.();
                 }}
-                className="w-9 h-9 rounded-full bg-white/[0.08] hover:bg-white/[0.20] border border-white/30 hover:border-white/75 flex items-center justify-center text-zinc-200 hover:text-white transition-all duration-100 hover:scale-105 shadow-[0_0_16px_rgba(0,0,0,0.6)] cursor-pointer z-20"
+                className="w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.20] border border-white/30 hover:border-white/75 flex items-center justify-center text-zinc-200 hover:text-white transition-all duration-100 hover:scale-105 shadow-[0_0_16px_rgba(0,0,0,0.6)] cursor-pointer z-20"
                 title="Open User Settings"
                 aria-label="Open User Settings"
               >
@@ -819,15 +820,15 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                   <img
                     src={settings.customRadialLogoUrl}
                     alt="Settings"
-                    className="w-6 h-6 rounded-full object-cover"
+                    className="w-5 h-5 rounded-full object-cover"
                   />
                 ) : (
-                  <Settings className="w-4 h-4" />
+                  <Settings className="w-3.5 h-3.5" />
                 )}
               </button>
 
               {/* Bottom subtle slot count hint */}
-              <span className="absolute bottom-2 text-[7.5px] font-mono text-zinc-500 pointer-events-none">
+              <span className="absolute bottom-1.5 text-[7px] font-mono text-zinc-500 pointer-events-none">
                 {activeItems.length} slots
               </span>
             </div>
