@@ -52,6 +52,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
     { title: settings.customRadialName || 'Radial Access', icon: 'Compass', items },
   ]);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const [pendingFolderIndex, setPendingFolderIndex] = useState<number | null>(null);
   const [secondaryTooltip, setSecondaryTooltip] = useState<SecondaryTooltipData | null>(null);
   const [rippleKey, setRippleKey] = useState<number>(0);
 
@@ -59,6 +60,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
   const pointerLineRef = useRef<SVGLineElement>(null);
   const prevHoveredIndexRef = useRef<number | null>(null);
   const hoverTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const subfolderHoverTimerRef = useRef<NodeJS.Timeout | null>(null);
   const submenuCooldownUntilRef = useRef<number>(0);
   const ignoreNextClickRef = useRef<boolean>(false);
 
@@ -128,10 +130,11 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
   const svgSize = (dynamicRadius + 28) * 2;
   const svgCenter = svgSize / 2;
 
-  // Reset state on open / sub-menu change
+  // Reset state on open / sub-menu change (ripple triggers ONLY after explicit click or confirmed dwell)
   useEffect(() => {
     if (isOpen) {
       setHoveredIndex(null);
+      setPendingFolderIndex(null);
       setSecondaryTooltip(null);
       setRippleKey((k) => k + 1);
       if (pointerLineRef.current) {
@@ -140,6 +143,10 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
       }
       if (hoverTimerRef.current) {
         clearTimeout(hoverTimerRef.current);
+      }
+      if (subfolderHoverTimerRef.current) {
+        clearTimeout(subfolderHoverTimerRef.current);
+        subfolderHoverTimerRef.current = null;
       }
     }
   }, [isOpen, clampedX, clampedY, menuStack.length, svgCenter]);
@@ -218,6 +225,11 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
       if (hoverTimerRef.current) {
         clearTimeout(hoverTimerRef.current);
       }
+      if (subfolderHoverTimerRef.current) {
+        clearTimeout(subfolderHoverTimerRef.current);
+        subfolderHoverTimerRef.current = null;
+      }
+      setPendingFolderIndex(null);
 
       if (item.type === 'add_slot') {
         soundManager.playActionChime(true);
@@ -280,8 +292,13 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
 
   const handleBack = useCallback(() => {
     setSecondaryTooltip(null);
+    setPendingFolderIndex(null);
     if (hoverTimerRef.current) {
       clearTimeout(hoverTimerRef.current);
+    }
+    if (subfolderHoverTimerRef.current) {
+      clearTimeout(subfolderHoverTimerRef.current);
+      subfolderHoverTimerRef.current = null;
     }
 
     if (isSubMenu) {
@@ -293,6 +310,55 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
       onClose();
     }
   }, [isSubMenu, onClose]);
+
+  // Debounced Hover-to-Open Subfolder: waits until dwell delay elapses before entering & triggering ripple
+  useEffect(() => {
+    if (subfolderHoverTimerRef.current) {
+      clearTimeout(subfolderHoverTimerRef.current);
+      subfolderHoverTimerRef.current = null;
+    }
+    setPendingFolderIndex(null);
+
+    if (!isOpen || settings.hoverToOpenSubfolder === false) {
+      return;
+    }
+
+    if (hoveredIndex !== null && activeItems[hoveredIndex]) {
+      const targetItem = activeItems[hoveredIndex];
+      const isFolder =
+        (targetItem.type === 'folder' || targetItem.type === 'sub_menu') &&
+        Array.isArray(targetItem.children) &&
+        targetItem.children.length > 0;
+
+      if (isFolder) {
+        const baseDelay = Math.max(150, Math.min(1000, settings.subfolderHoverDelayMs ?? 320));
+        const cooldownRemaining = Math.max(0, submenuCooldownUntilRef.current - Date.now());
+        const effectiveDelay = baseDelay + cooldownRemaining;
+        const targetIdx = hoveredIndex;
+
+        setPendingFolderIndex(targetIdx);
+        subfolderHoverTimerRef.current = setTimeout(() => {
+          subfolderHoverTimerRef.current = null;
+          setPendingFolderIndex(null);
+          handleItemClick(targetItem, false);
+        }, effectiveDelay);
+      }
+    }
+
+    return () => {
+      if (subfolderHoverTimerRef.current) {
+        clearTimeout(subfolderHoverTimerRef.current);
+        subfolderHoverTimerRef.current = null;
+      }
+    };
+  }, [
+    isOpen,
+    hoveredIndex,
+    activeItems,
+    settings.hoverToOpenSubfolder,
+    settings.subfolderHoverDelayMs,
+    handleItemClick,
+  ]);
 
   // Track mouse coordinates via direct SVG line DOM mutation (zero React re-render per pixel)
   const handleMouseMove = useCallback(
@@ -714,7 +780,10 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                 {currentHoveredItem.label}
               </span>
               <span className="text-[8px] text-zinc-400 font-mono mt-0.5 flex items-center gap-0.5">
-                <MousePointerClick className="w-2.5 h-2.5 inline" /> Click to open
+                <MousePointerClick className="w-2.5 h-2.5 inline" />{' '}
+                {pendingFolderIndex === hoveredIndex
+                  ? 'Hold to open...'
+                  : 'Click to open'}
               </span>
             </div>
           ) : isSubMenu ? (

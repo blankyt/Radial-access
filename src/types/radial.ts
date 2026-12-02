@@ -22,7 +22,13 @@ export type RadialTheme =
   | 'monolith'
   | 'high_contrast';
 
-export type ActivationTrigger = 'middle_click' | 'right_click' | 'space_drag' | 'hotkey_only' | 'floating_button';
+export type ActivationTrigger =
+  | 'middle_click'
+  | 'right_click'
+  | 'both_side_buttons'
+  | 'space_drag'
+  | 'hotkey_only'
+  | 'floating_button';
 
 export type ContextProfile = 'global' | 'vscode' | 'figma' | 'premiere' | 'chrome';
 
@@ -100,9 +106,11 @@ export interface RadialSettings {
   highContrastMode: boolean; // pure black & stark luminescent contrast
   // Active Context
   activeContext: ContextProfile; // 'global' | 'vscode' | 'figma' | 'premiere' | 'chrome'
-  // Mouse Flick Gestures
+  // Mouse Flick Gestures & Subfolder Debounce
   flickGestureEnabled: boolean; // Enables quick mouse drag / stroke flick activation without clicking
   flickSensitivity: 'high' | 'normal' | 'relaxed'; // Velocity & threshold preset
+  hoverToOpenSubfolder?: boolean; // Opens folder wedges automatically after dwell debounce
+  subfolderHoverDelayMs?: number; // Debounce delay in ms before entering subfolder & triggering ripple
   // Custom Branding
   customRadialName: string; // User-defined name for their radial menu
   customRadialLogoUrl?: string; // Custom image logo (base64 data-url or image path)

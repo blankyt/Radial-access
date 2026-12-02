@@ -123,19 +123,77 @@ export default function App() {
     return () => window.removeEventListener('mousemove', handleMouseMove);
   }, []);
 
-  // Global ContextMenu (Right-Click) to appear directly at cursor
+  // Global ContextMenu (Right-Click) & Dual Side-Button (X1 + X2) Triggers
   useEffect(() => {
+    const heldSideButtons = new Set<number>();
+    let chordTriggered = false;
+
     const handleGlobalContextMenu = (e: MouseEvent) => {
-      // Respect mouse trigger settings (disabled if set to 'none' or 'hotkey_only')
-      if (settings.mouseTrigger === 'none' || settings.activationTrigger === 'hotkey_only') {
+      // Only hijack right-click when right_click trigger is active
+      if (
+        settings.mouseTrigger === 'none' ||
+        settings.activationTrigger === 'hotkey_only' ||
+        settings.activationTrigger === 'both_side_buttons' ||
+        settings.mouseTrigger === 'both_side_buttons'
+      ) {
         return;
       }
       e.preventDefault();
       openRadialAt(e.clientX, e.clientY);
     };
 
+    const isSideChordEnabled =
+      settings.activationTrigger === 'both_side_buttons' ||
+      settings.mouseTrigger === 'both_side_buttons';
+
+    const handleSideMouseDown = (e: MouseEvent) => {
+      if (!isSideChordEnabled) return;
+      if (e.button === 3 || e.button === 4) {
+        e.preventDefault();
+        heldSideButtons.add(e.button);
+        const bothViaMask = (e.buttons & 24) === 24;
+        const bothViaSet = heldSideButtons.has(3) && heldSideButtons.has(4);
+        if ((bothViaMask || bothViaSet) && !chordTriggered) {
+          chordTriggered = true;
+          openRadialAt(e.clientX, e.clientY);
+        }
+      }
+    };
+
+    const handleSideMouseUp = (e: MouseEvent) => {
+      if (!isSideChordEnabled) return;
+      if (e.button === 3 || e.button === 4) {
+        e.preventDefault();
+        heldSideButtons.delete(e.button);
+        if (heldSideButtons.size === 0) {
+          chordTriggered = false;
+        }
+      }
+    };
+
+    const handleSideAuxClick = (e: MouseEvent) => {
+      if (isSideChordEnabled && (e.button === 3 || e.button === 4)) {
+        e.preventDefault();
+      }
+    };
+
+    const handleWindowBlur = () => {
+      heldSideButtons.clear();
+      chordTriggered = false;
+    };
+
     window.addEventListener('contextmenu', handleGlobalContextMenu);
-    return () => window.removeEventListener('contextmenu', handleGlobalContextMenu);
+    window.addEventListener('mousedown', handleSideMouseDown);
+    window.addEventListener('mouseup', handleSideMouseUp);
+    window.addEventListener('auxclick', handleSideAuxClick);
+    window.addEventListener('blur', handleWindowBlur);
+    return () => {
+      window.removeEventListener('contextmenu', handleGlobalContextMenu);
+      window.removeEventListener('mousedown', handleSideMouseDown);
+      window.removeEventListener('mouseup', handleSideMouseUp);
+      window.removeEventListener('auxclick', handleSideAuxClick);
+      window.removeEventListener('blur', handleWindowBlur);
+    };
   }, [openRadialAt, settings.mouseTrigger, settings.activationTrigger]);
 
   // Global Hotkey (Any custom hotkey or Spacebar) to appear directly at cursor

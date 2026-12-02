@@ -30,6 +30,8 @@
     "flick_threshold_speed": 450.0,
     "flick_min_distance": 50,
     "hover_tooltip_delay": 0.35,
+    "hover_to_open_subfolder": true,
+    "hover_subfolder_delay": 0.32,
     "close_on_action": true,
     "sound_enabled": false,
     "auto_trim_memory": true,

@@ -60,6 +60,7 @@ const THEMES: { id: RadialTheme; name: string; color: string; desc: string }[] =
 
 const TRIGGERS: { id: ActivationTrigger; label: string; desc: string }[] = [
   { id: 'right_click', label: 'Right-Click Anywhere', desc: 'Opens directly under cursor tip everywhere (0 travel distance)' },
+  { id: 'both_side_buttons', label: 'Both Side Buttons (X1 + X2)', desc: 'Press both thumb side buttons simultaneously to summon at cursor' },
   { id: 'space_drag', label: 'Space + Drag', desc: 'Hold Spacebar and move mouse cursor to flick' },
   { id: 'floating_button', label: 'Floating Quick Orb', desc: 'Click the on-screen glowing orb trigger' },
   { id: 'hotkey_only', label: 'Keyboard Hotkey Only', desc: 'Summon purely via customizable keyboard hotkey (e.g. Alt+G)' },
@@ -1020,7 +1021,11 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                     <button
                       key={tr.id}
                       onClick={() => {
-                        onUpdateSettings({ ...settings, activationTrigger: tr.id });
+                        onUpdateSettings({
+                          ...settings,
+                          activationTrigger: tr.id,
+                          mouseTrigger: tr.id === 'both_side_buttons' ? 'both_side_buttons' : tr.id === 'right_click' ? 'right_click' : settings.mouseTrigger,
+                        });
                         soundManager.playHoverTick(0);
                       }}
                       className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
@@ -1190,6 +1195,56 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                           </button>
                         ))}
                       </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Hover-to-Open Subfolder Debounce */}
+                <div className="p-3.5 rounded-xl bg-white/[0.04] border border-white/20 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <Folder className="w-4 h-4 text-zinc-200" />
+                      <div>
+                        <span className="text-xs font-semibold text-white block">
+                          Hover-to-Open Subfolder Debounce
+                        </span>
+                        <span className="text-[11px] text-zinc-400">
+                          Requires brief cursor dwell before entering a subfolder and firing the ripple transition
+                        </span>
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={settings.hoverToOpenSubfolder !== false}
+                      onChange={(e) =>
+                        onUpdateSettings({ ...settings, hoverToOpenSubfolder: e.target.checked })
+                      }
+                      className="w-4 h-4 accent-white rounded cursor-pointer"
+                    />
+                  </div>
+
+                  {settings.hoverToOpenSubfolder !== false && (
+                    <div className="pt-2 border-t border-white/15 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-zinc-300">Subfolder Hover Delay</span>
+                        <span className="text-xs font-mono text-white">
+                          {settings.subfolderHoverDelayMs ?? 320}ms
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="150"
+                        max="700"
+                        step="20"
+                        value={settings.subfolderHoverDelayMs ?? 320}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            ...settings,
+                            subfolderHoverDelayMs: Number(e.target.value),
+                          })
+                        }
+                        className="w-full accent-white cursor-pointer"
+                      />
                     </div>
                   )}
                 </div>

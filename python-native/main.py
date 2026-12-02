@@ -93,6 +93,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "flick_threshold_speed": 450.0,
         "flick_min_distance": 50,
         "hover_tooltip_delay": 0.35,
+        "hover_to_open_subfolder": True,
+        "hover_subfolder_delay": 0.32,
         "close_on_action": True,
         "sound_enabled": False,
         "auto_trim_memory": True,
@@ -745,6 +747,7 @@ class RadialMenuWidget(QWidget):
         self._suppress_next_release = False
         self._flick_cooldown_until = 0.0
         self._tooltip_shown_for_hover = False
+        self._subfolder_dwell_triggered_for = -1
 
         # Memory Optimization: Cached Sector Paths dictionary
         # Key: (count, inner_radius, outer_radius, is_hovered) -> QPainterPath
@@ -885,11 +888,27 @@ class RadialMenuWidget(QWidget):
             return
 
         # Repaint ONCE when hover tooltip dwell delay elapses (avoids continuous 60fps repaints)
+        now = time.time()
         if (0 <= self.hovered_index < len(self.current_items) or self.hovered_index == -3) and not self._tooltip_shown_for_hover:
             delay = self.settings.get("hover_tooltip_delay", 0.35)
-            if (time.time() - self.hover_start_time) >= delay:
+            if (now - self.hover_start_time) >= delay:
                 self._tooltip_shown_for_hover = True
                 self.update()
+
+        # Debounced hover-to-open subfolder: wait for dwell delay before opening & triggering feedback
+        if (
+            self.settings.get("hover_to_open_subfolder", True)
+            and 0 <= self.hovered_index < len(self.current_items)
+            and self.hovered_index != self._subfolder_dwell_triggered_for
+            and now >= self._flick_cooldown_until
+        ):
+            hovered_item = self.current_items[self.hovered_index]
+            children = hovered_item.get("children")
+            if hovered_item.get("type") in ("sub_menu", "folder") and children and len(children) > 0:
+                sub_delay = max(0.15, float(self.settings.get("hover_subfolder_delay", 0.32)))
+                if (now - self.hover_start_time) >= sub_delay:
+                    self._subfolder_dwell_triggered_for = self.hovered_index
+                    self.trigger_slot(self.hovered_index)
 
     def get_sector_path(self, index: int, count: int, is_hovered: bool) -> QPainterPath:
         """Returns cached QPainterPath wedge geometry or creates and caches it."""
@@ -1039,6 +1058,7 @@ class RadialMenuWidget(QWidget):
             self.hovered_index = new_hover
             self.hover_start_time = now
             self._tooltip_shown_for_hover = False
+            self._subfolder_dwell_triggered_for = -1
             self.update()
 
     def mousePressEvent(self, event):
@@ -1102,6 +1122,11 @@ class RadialMenuWidget(QWidget):
             allowed_buttons.append(Qt.MouseButton.RightButton)
         elif mt in ("middle_click", "middle"):
             allowed_buttons.append(Qt.MouseButton.MiddleButton)
+        elif mt in ("side_button", "xbutton1", "both_side_buttons", "x1+x2", "dual_side"):
+            for attr in ("BackButton", "XButton1", "ForwardButton", "XButton2"):
+                btn_val = getattr(Qt.MouseButton, attr, None)
+                if btn_val is not None:
+                    allowed_buttons.append(btn_val)
 
         if event.button() in allowed_buttons:
             slot = self.get_slot_at_pos(event.position(), allow_overshoot=True)
@@ -1173,6 +1198,7 @@ class RadialMenuWidget(QWidget):
             self.current_items = list(children)
             self.hovered_index = -1
             self._tooltip_shown_for_hover = False
+            self._subfolder_dwell_triggered_for = -1
             self.mouse_trail.clear()
             self._suppress_next_release = True
             self._flick_cooldown_until = time.time() + 0.35
@@ -2211,7 +2237,8 @@ class SettingsDialog(QDialog):
         self.combo_mouse_trigger = QComboBox()
         self.combo_mouse_trigger.addItem("Disabled (Keyboard Only - Recommended)", "none")
         self.combo_mouse_trigger.addItem("Right Click Hold / Flick", "right_click")
-        self.combo_mouse_trigger.addItem("Mouse Side Button (XButton1)", "side_button")
+        self.combo_mouse_trigger.addItem("Mouse Side Button (XButton1 / XButton2)", "side_button")
+        self.combo_mouse_trigger.addItem("Both Side Buttons Together (XButton1 + XButton2)", "both_side_buttons")
         self.combo_mouse_trigger.addItem("Middle Click (Legacy)", "middle_click")
 
         current_mt = str(self.config.get("settings", {}).get("mouse_trigger", "none")).lower()
@@ -2221,8 +2248,10 @@ class SettingsDialog(QDialog):
             self.combo_mouse_trigger.setCurrentIndex(1)
         elif current_mt in ("side_button", "xbutton1"):
             self.combo_mouse_trigger.setCurrentIndex(2)
-        elif current_mt in ("middle_click", "middle", "true"):
+        elif current_mt in ("both_side_buttons", "x1+x2", "dual_side"):
             self.combo_mouse_trigger.setCurrentIndex(3)
+        elif current_mt in ("middle_click", "middle", "true"):
+            self.combo_mouse_trigger.setCurrentIndex(4)
         h_mouse.addWidget(self.combo_mouse_trigger, 1)
         form.addLayout(h_mouse)
 
@@ -2297,6 +2326,22 @@ class SettingsDialog(QDialog):
         self.spin_tooltip_delay.setValue(float(self.config.get("settings", {}).get("hover_tooltip_delay", 0.35)))
         h_dwell.addWidget(self.spin_tooltip_delay, 1)
         v.addLayout(h_dwell)
+
+        # Hover-to-open subfolder debounce
+        self.chk_hover_subfolder = QCheckBox("Hover-to-open subfolders after dwell delay (debounce)")
+        self.chk_hover_subfolder.setChecked(self.config.get("settings", {}).get("hover_to_open_subfolder", True))
+        v.addWidget(self.chk_hover_subfolder)
+
+        h_sub_delay = QHBoxLayout()
+        lbl_sub_dl = QLabel("Subfolder Hover Debounce (seconds):")
+        lbl_sub_dl.setObjectName("FieldLabel")
+        h_sub_delay.addWidget(lbl_sub_dl)
+        self.spin_subfolder_delay = QDoubleSpinBox()
+        self.spin_subfolder_delay.setRange(0.15, 0.80)
+        self.spin_subfolder_delay.setSingleStep(0.05)
+        self.spin_subfolder_delay.setValue(float(self.config.get("settings", {}).get("hover_subfolder_delay", 0.32)))
+        h_sub_delay.addWidget(self.spin_subfolder_delay, 1)
+        v.addLayout(h_sub_delay)
 
         layout.addWidget(card)
         layout.addStretch()
@@ -3136,6 +3181,8 @@ class SettingsDialog(QDialog):
         s["flick_threshold_speed"] = float(self.spin_flick_speed.value())
         s["flick_min_distance"] = self.spin_flick_dist.value()
         s["hover_tooltip_delay"] = float(self.spin_tooltip_delay.value())
+        s["hover_to_open_subfolder"] = self.chk_hover_subfolder.isChecked()
+        s["hover_subfolder_delay"] = float(self.spin_subfolder_delay.value())
 
         s["outer_radius"] = self.spin_outer_r.value()
         s["inner_radius"] = self.spin_inner_r.value()
@@ -3245,14 +3292,34 @@ class HotkeyListenerThread:
         # Mouse listener (optional gesture trigger, disabled by default to prevent accidental summons)
         if mouse and self.mouse_trigger not in ("none", "disabled", "false", False, None):
             try:
+                held_side_buttons: set[str] = set()
+                chord_fired = False
+
                 def on_mouse_click(x, y, button, pressed):
+                    nonlocal chord_fired
+                    btn_name = str(button).lower()
+                    mt = str(self.mouse_trigger).lower()
+
+                    if mt in ("both_side_buttons", "x1+x2", "dual_side"):
+                        if btn_name in ("button.x1", "button.x2"):
+                            if pressed:
+                                held_side_buttons.add(btn_name)
+                                if "button.x1" in held_side_buttons and "button.x2" in held_side_buttons and not chord_fired:
+                                    chord_fired = True
+                                    on_radial_trigger()
+                            else:
+                                held_side_buttons.discard(btn_name)
+                                if not held_side_buttons:
+                                    chord_fired = False
+                        return
+
                     if not pressed:
                         return
-                    if self.mouse_trigger == "right_click" and button == mouse.Button.right:
+                    if mt in ("right_click", "right") and button == mouse.Button.right:
                         on_radial_trigger()
-                    elif self.mouse_trigger == "side_button" and str(button) in ("Button.x1", "Button.x2"):
+                    elif mt in ("side_button", "xbutton1") and btn_name in ("button.x1", "button.x2"):
                         on_radial_trigger()
-                    elif self.mouse_trigger == "middle_click" and button == mouse.Button.middle:
+                    elif mt in ("middle_click", "middle") and button == mouse.Button.middle:
                         on_radial_trigger()
 
                 self.mouse_listener = mouse.Listener(on_click=on_mouse_click)

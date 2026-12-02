@@ -153,6 +153,8 @@ export const DEFAULT_SETTINGS: RadialSettings = {
   activeContext: 'global',
   flickGestureEnabled: true,
   flickSensitivity: 'normal',
+  hoverToOpenSubfolder: true,
+  subfolderHoverDelayMs: 320,
   customRadialName: 'Radial Access',
   customRadialLogoIcon: 'Compass',
   customRadialTagline: 'Quick Tool & Custom File Interface',
