@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { RadialItem, RadialSettings, UserFolder } from '../../types/radial';
+import { RadialItem, RadialSettings, RadialTheme, UserFolder } from '../../types/radial';
+import { THEME_CONFIG, mixHex } from '../../utils/themeConfig';
 import {
   X,
   Download,
@@ -89,33 +90,84 @@ export const WindowsNativeModal: React.FC<WindowsNativeModalProps> = ({
       });
     };
 
+    const themeKey: RadialTheme = settings.theme || 'obsidian';
+    const webTheme = THEME_CONFIG[themeKey] || THEME_CONFIG.obsidian;
+    const nativeThemeNameMap: Record<RadialTheme, string> = {
+      obsidian: 'Arcane Void',
+      cyberpunk: 'Cyberpunk Neon',
+      nord: 'Nordic Frost',
+      emerald: 'Matrix Emerald',
+      amber: 'Twilight Amber',
+      crimson: 'Crimson Velvet',
+      violet: 'Ultraviolet Dusk',
+      cobalt: 'Cobalt Steel',
+      sakura: 'Sakura Night',
+      mint_slate: 'Mint Slate',
+      monolith: 'Pure Monolith',
+      high_contrast: 'Pure Monolith',
+    };
+    const isArcaneVoid = themeKey === 'obsidian';
+    const accentColor = isArcaneVoid ? '#7b4fb0' : webTheme.accent;
+    const accentSecondary = isArcaneVoid ? '#c09cf2' : mixHex(accentColor, '#ffffff', 0.34);
+
+    const formatHotkeyForPynput = (hk?: string): string => {
+      if (!hk) return '<alt>+g';
+      const parts = hk
+        .split('+')
+        .map((p) => p.trim().toLowerCase())
+        .filter(Boolean);
+      return parts
+        .map((p) => (p === 'alt' || p === 'ctrl' || p === 'shift' || p === 'space' ? `<${p}>` : p))
+        .join('+');
+    };
+
+    const rawTrigger = settings.mouseTrigger || settings.activationTrigger || 'none';
+    const nativeMouseTrigger =
+      rawTrigger === 'hotkey_only' || rawTrigger === 'floating_button' || rawTrigger === 'space_drag'
+        ? 'none'
+        : rawTrigger;
+
     const nativeJson = {
       settings: {
         app_name: settings.customRadialName || 'Radial Access',
         tagline: settings.customRadialTagline || 'Native Windows Quick Launcher',
+        hotkey: formatHotkeyForPynput(settings.globalHotkey),
+        mouse_trigger: nativeMouseTrigger,
+        slot_count: settings.slotCount || 8,
+        layout: settings.layoutMode || 'auto',
         settings_hotkey: '<ctrl>+<alt>+s',
-        outer_radius: settings.outerRadius || 170,
-        inner_radius: settings.innerRadius || 62,
-        center_deadzone: settings.centerDeadzone || 38,
+        outer_radius: settings.outerRadius || 142,
+        inner_radius: settings.innerRadius || 48,
+        center_deadzone: settings.centerDeadzone || 32,
         fps_limit: 60,
         theme: {
-          name: 'Obsidian Sky',
-          background: '#0b0f19',
-          background_alpha: 235,
-          slice_default: '#131b2e',
-          slice_hover: '#1e293b',
-          accent_color: '#0284c7',
-          accent_secondary: '#6366f1',
-          text_primary: '#f8fafc',
-          text_secondary: '#94a3b8',
-          border_color: '#334155',
+          name: nativeThemeNameMap[themeKey] || 'Arcane Void',
+          background: '#050508',
+          background_alpha: 238,
+          slice_default: '#0c0a14',
+          slice_hover: '#1b132b',
+          accent_color: accentColor,
+          accent_secondary: accentSecondary,
+          text_primary: '#f5f3ff',
+          text_secondary: '#cbd5e1',
+          border_color: accentColor,
         },
         flick_gestures_enabled: settings.flickGestureEnabled ?? true,
-        flick_threshold_speed: settings.flickSensitivity === 'high' ? 350.0 : settings.flickSensitivity === 'relaxed' ? 600.0 : 450.0,
+        hold_to_flick_mode: settings.holdToFlickMode ?? true,
+        show_direction_hints: settings.showDirectionHints ?? true,
+        context_switching_enabled: true,
+        flick_threshold_speed:
+          settings.flickSensitivity === 'high'
+            ? 350.0
+            : settings.flickSensitivity === 'relaxed'
+            ? 600.0
+            : 450.0,
         flick_min_distance: 50,
         hover_tooltip_delay: 0.35,
+        hover_to_open_subfolder: settings.hoverToOpenSubfolder ?? true,
+        hover_subfolder_delay: Number(((settings.subfolderHoverDelayMs ?? 320) / 1000).toFixed(2)),
         close_on_action: true,
-        sound_enabled: settings.soundEnabled ?? true,
+        sound_enabled: settings.soundEnabled ?? false,
         auto_trim_memory: true,
         safe_mode: false,
       },
@@ -156,7 +208,7 @@ echo [*] Installing dependencies (PyQt6, pynput)...
 pip install -r requirements.txt --quiet
 
 echo [*] Starting Radial Access Native Overlay...
-echo [*] Global Hotkey: Alt+Space
+echo [*] Global Hotkey: ${settings.globalHotkey || 'Alt+G'}
 python main.py
 `;
 
@@ -181,8 +233,8 @@ pause
 `;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
-      <div className="bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col shadow-[0_24px_80px_rgba(0,0,0,0.85)] overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md modal-backdrop-enter">
+      <div className="bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col shadow-[0_24px_80px_rgba(0,0,0,0.85)] overflow-hidden modal-panel-enter">
         {/* Header */}
         <div className="px-7 py-5 border-b border-white/15 flex items-center justify-between bg-black/45">
           <div className="flex items-center gap-3.5">

@@ -727,7 +727,7 @@ ARCANE_CIRCLE_CONFIG: Dict[str, Any] = {
     "hub_core_deg_per_sec": -24.0,
     "open_duration_sec": 0.25,
     "close_duration_sec": 0.15,
-    "frame_budget_ms": 22.0,
+    "frame_budget_ms": 28.0,
 }
 
 # (spin_multiplier, pulse_multiplier) by inner hub menu state
@@ -891,8 +891,34 @@ class RadialMenuWidget(QWidget):
         self._close_start_time = 0.0
         self._close_progress = 1.0
         self._last_tick_time = 0.0
+        self._last_perf_time = 0.0
         self._slow_frame_streak = 0
+        self._fast_frame_streak = 0
         self._throttled_30fps = False
+
+        # Smooth 60 FPS exponential damping state (node hover weights, reticle & hub veil)
+        self._node_hover_weights: Dict[int, float] = {}
+        self._reticle_angle: float = 0.0
+        self._reticle_alpha: float = 0.0
+        self._dim_core_alpha: float = 0.0
+
+        # Pre-cached QFont & QFontMetrics instances (zero per-frame QFont allocations)
+        self._font_icon_single = QFont("Segoe UI Emoji", 12)
+        self._font_icon_compact = QFont("Segoe UI Emoji", 11)
+        self._font_icon_hub = QFont("Segoe UI Emoji", 12)
+        self._font_label_single = QFont("Segoe UI", 9, QFont.Weight.Medium)
+        self._font_label_single_hover = QFont("Segoe UI", 9, QFont.Weight.DemiBold)
+        self._font_label_dual = QFont("Segoe UI", 8, QFont.Weight.Medium)
+        self._font_label_dual_hover = QFont("Segoe UI", 8, QFont.Weight.DemiBold)
+        self._font_badge = QFont("Consolas", 7, QFont.Weight.Bold)
+        self._font_hub_item = QFont("Segoe UI", 8, QFont.Weight.Bold)
+        self._font_hub_hint = QFont("Consolas", 7)
+        self._font_hub_back_arrow = QFont("Segoe UI", 12, QFont.Weight.Bold)
+        self._font_hub_back_title = QFont("Segoe UI", 8, QFont.Weight.DemiBold)
+        self._font_hub_brand = QFont("Segoe UI", 7, QFont.Weight.Bold)
+        self._font_safe_banner = QFont("Segoe UI", 8, QFont.Weight.Bold)
+        self._font_tooltip = QFont("Segoe UI", 9)
+        self._fm_tooltip = QFontMetrics(self._font_tooltip)
 
         # Pre-computed Arcane Geometry & Offscreen Bloom Cache
         self._arcane_cache: Optional[Dict[str, Any]] = None
@@ -910,9 +936,9 @@ class RadialMenuWidget(QWidget):
         self.setMouseTracking(False)
         self.resize(int(self.dialog_size), int(self.dialog_size))
 
-        # Animation Timer (ONLY active while visible; immediately stopped on hide)
+        # Animation Timer (PreciseTimer at 60 FPS while visible; immediately stopped on hide)
         self.anim_timer = QTimer(self)
-        self.anim_timer.setInterval(self._target_timer_interval_ms())
+        self._sync_timer_config()
         self.anim_timer.timeout.connect(self.on_anim_tick)
 
         # Single-Shot Idle Memory Trim Timer (fires once after close; zero periodic background wakeups)
@@ -930,6 +956,14 @@ class RadialMenuWidget(QWidget):
         if fps <= 30 or self._throttled_30fps:
             return 33
         return 16
+
+    def _sync_timer_config(self):
+        """Uses Windows PreciseTimer for smooth 60 FPS (~16ms) instead of ~15.6ms CoarseTimer jitter."""
+        interval = self._target_timer_interval_ms()
+        fps = int(self.settings.get("fps_limit", 60))
+        use_precise = (not self.is_safe_mode) and fps > 30 and (not self._throttled_30fps)
+        self.anim_timer.setTimerType(Qt.TimerType.PreciseTimer if use_precise else Qt.TimerType.CoarseTimer)
+        self.anim_timer.setInterval(interval)
 
     def _compute_wheel_radius(self, is_dual: bool) -> float:
         base_out = float(self.outer_radius)
@@ -1223,7 +1257,9 @@ class RadialMenuWidget(QWidget):
         self._arcane_cache = None
         self._aura_pixmap = None
         self._throttled_30fps = False
-        self.anim_timer.setInterval(self._target_timer_interval_ms())
+        self._slow_frame_streak = 0
+        self._fast_frame_streak = 0
+        self._sync_timer_config()
         self.update()
 
     def show_at_cursor(self):
@@ -1272,6 +1308,13 @@ class RadialMenuWidget(QWidget):
 
         now = time.time()
         self._last_tick_time = now
+        self._last_perf_time = time.perf_counter()
+        self._slow_frame_streak = 0
+        self._fast_frame_streak = 0
+        self._throttled_30fps = False
+        self._node_hover_weights.clear()
+        self._reticle_alpha = 0.0
+        self._dim_core_alpha = 0.0
         if self.is_safe_mode:
             self._opening = False
             self._open_progress = 1.0
@@ -1289,7 +1332,7 @@ class RadialMenuWidget(QWidget):
         self.activateWindow()
 
         # Start animation timer ONLY while visible
-        self.anim_timer.setInterval(self._target_timer_interval_ms())
+        self._sync_timer_config()
         if not self.anim_timer.isActive():
             self.anim_timer.start()
 
@@ -1309,6 +1352,9 @@ class RadialMenuWidget(QWidget):
         self.current_title = "Safe Mode" if self.is_safe_mode else self.settings.get("app_name", "Radial Access")
         self.hovered_index = -1
         self._pending_folder_index = -1
+        self._node_hover_weights.clear()
+        self._reticle_alpha = 0.0
+        self._dim_core_alpha = 0.0
         self.mouse_trail.clear()
         self._suppress_next_release = False
         self._flick_cooldown_until = 0.0
@@ -1355,18 +1401,28 @@ class RadialMenuWidget(QWidget):
             return
 
         now = time.time()
-        raw_dt = now - self._last_tick_time if self._last_tick_time > 0 else 0.016
+        perf_now = time.perf_counter()
+        raw_dt = (perf_now - self._last_perf_time) if self._last_perf_time > 0.0 else (1.0 / 60.0)
+        self._last_perf_time = perf_now
         self._last_tick_time = now
-        dt = min(0.1, max(0.0, raw_dt))
+        dt = min(0.05, max(0.0, raw_dt))
 
-        # Auto-cap to 30fps if frame time repeatedly exceeds 22ms budget
-        if (raw_dt * 1000.0) > ARCANE_CIRCLE_CONFIG["frame_budget_ms"] and raw_dt < 0.2:
-            self._slow_frame_streak += 1
-            if self._slow_frame_streak >= 3 and not self._throttled_30fps:
-                self._throttled_30fps = True
-                self.anim_timer.setInterval(self._target_timer_interval_ms())
-        elif (raw_dt * 1000.0) <= 17.5:
+        # Auto-cap to 30fps only on sustained slow frames (skip opening warmup) and recover smoothly to 60fps
+        frame_ms = raw_dt * 1000.0
+        if self._opening or self._closing:
             self._slow_frame_streak = 0
+        elif frame_ms > ARCANE_CIRCLE_CONFIG["frame_budget_ms"] and raw_dt < 0.2:
+            self._slow_frame_streak += 1
+            self._fast_frame_streak = 0
+            if self._slow_frame_streak >= 10 and not self._throttled_30fps:
+                self._throttled_30fps = True
+                self._sync_timer_config()
+        elif frame_ms <= 18.5:
+            self._fast_frame_streak += 1
+            self._slow_frame_streak = 0
+            if self._throttled_30fps and self._fast_frame_streak >= 15:
+                self._throttled_30fps = False
+                self._sync_timer_config()
 
         # Open / Close transitions
         if self._opening:
@@ -1384,7 +1440,7 @@ class RadialMenuWidget(QWidget):
                 self._finalize_hide()
             return
 
-        # Continuous ring rotation & state-reactive inner hub speed/pulse (zero snap!)
+        # Continuous ring rotation & state-reactive inner hub speed/pulse + smooth 60fps hover damping
         if not self.is_safe_mode:
             self._outer_angle = (self._outer_angle + ARCANE_CIRCLE_CONFIG["outer_ring_deg_per_sec"] * dt) % 360.0
             self._middle_angle = (self._middle_angle + ARCANE_CIRCLE_CONFIG["middle_ring_deg_per_sec"] * dt) % 360.0
@@ -1398,6 +1454,40 @@ class RadialMenuWidget(QWidget):
             self._hub_tri_angle = (self._hub_tri_angle + ARCANE_CIRCLE_CONFIG["hub_tri_deg_per_sec"] * spin_mult * 1.12 * dt) % 360.0
             self._hub_core_angle = (self._hub_core_angle + ARCANE_CIRCLE_CONFIG["hub_core_deg_per_sec"] * spin_mult * dt) % 360.0
             self._hub_pulse_phase = (self._hub_pulse_phase + (2.0 * math.pi / 2.8) * pulse_mult * dt) % (2.0 * math.pi)
+
+            # Frame-rate-independent exponential damping for nodes, reticle, and center veil
+            ease = 1.0 - math.exp(-22.0 * dt)
+            count = len(self.current_items)
+            active_indices = set(self._node_hover_weights.keys())
+            if 0 <= self.hovered_index < count:
+                active_indices.add(self.hovered_index)
+            for idx in active_indices:
+                target_w = 1.0 if (idx == self.hovered_index and idx < count) else 0.0
+                cur_w = self._node_hover_weights.get(idx, 0.0)
+                next_w = cur_w + (target_w - cur_w) * ease
+                if target_w == 0.0 and next_w < 0.004:
+                    self._node_hover_weights.pop(idx, None)
+                else:
+                    self._node_hover_weights[idx] = next_w
+
+            dim_target = 1.0 if ((0 <= self.hovered_index < count) or bool(self.menu_stack)) else 0.0
+            self._dim_core_alpha += (dim_target - self._dim_core_alpha) * ease
+
+            if 0 <= self.hovered_index < count:
+                if count > 12:
+                    target_ang = (self.hovered_index % 8) * 45.0
+                else:
+                    target_ang = self.hovered_index * (360.0 / max(1, count))
+                if self._reticle_alpha < 0.05:
+                    self._reticle_angle = target_ang
+                else:
+                    ang_delta = ((target_ang - self._reticle_angle + 180.0) % 360.0) - 180.0
+                    self._reticle_angle = (self._reticle_angle + ang_delta * ease) % 360.0
+                self._reticle_alpha += (1.0 - self._reticle_alpha) * ease
+            else:
+                self._reticle_alpha += (0.0 - self._reticle_alpha) * ease
+                if self._reticle_alpha < 0.004:
+                    self._reticle_alpha = 0.0
 
         # Hover tooltip dwell flag
         if (0 <= self.hovered_index < len(self.current_items) or self.hovered_index == -3) and not self._tooltip_shown_for_hover:
@@ -1550,6 +1640,7 @@ class RadialMenuWidget(QWidget):
                     self.current_items = parent_items
                     self.hovered_index = -1
                     self._pending_folder_index = -1
+                    self._node_hover_weights.clear()
                     self._tooltip_shown_for_hover = False
                     self._flick_cooldown_until = time.time() + 0.25
                     self.update()
@@ -1573,6 +1664,7 @@ class RadialMenuWidget(QWidget):
                 self.current_items = parent_items
                 self.hovered_index = -1
                 self._pending_folder_index = -1
+                self._node_hover_weights.clear()
                 self._tooltip_shown_for_hover = False
                 self._flick_cooldown_until = time.time() + 0.25
                 self.update()
@@ -1618,6 +1710,7 @@ class RadialMenuWidget(QWidget):
                 self.current_items = parent_items
                 self.hovered_index = -1
                 self._pending_folder_index = -1
+                self._node_hover_weights.clear()
                 self.update()
             else:
                 self.hide_menu()
@@ -1627,6 +1720,7 @@ class RadialMenuWidget(QWidget):
             self.current_items = parent_items
             self.hovered_index = -1
             self._pending_folder_index = -1
+            self._node_hover_weights.clear()
             self.update()
         elif key == Qt.Key.Key_Comma and (mods & Qt.KeyboardModifier.ControlModifier):
             self.hide_menu(animate=False)
@@ -1669,6 +1763,7 @@ class RadialMenuWidget(QWidget):
             self.current_items = list(children)
             self.hovered_index = -1
             self._pending_folder_index = -1
+            self._node_hover_weights.clear()
             self._tooltip_shown_for_hover = False
             self._subfolder_dwell_triggered_for = -1
             self.mouse_trail.clear()
@@ -1763,10 +1858,14 @@ class RadialMenuWidget(QWidget):
         primary_c = QColor(accent_bright) if (is_hovering or is_settings_hover) else QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 192)
         secondary_c = QColor(highlight_c) if (is_pending or is_settings_hover) else (QColor(accent_bright) if is_hovering else QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 165))
 
+        dim_alpha = 1.0 if (self.is_safe_mode and dim_core_for_label) else self._dim_core_alpha
+        reticle_alpha = (1.0 if is_hovering else 0.0) if self.is_safe_mode else self._reticle_alpha
+        reticle_ang = hovered_slot_angle if self.is_safe_mode else self._reticle_angle
+
         # Layer 1: Outer Alchemical Astrolabe Degree Ring (CW)
         painter.save()
         painter.rotate(self._hub_outer_angle)
-        painter.setOpacity(0.86 if dim_core_for_label else 1.0)
+        painter.setOpacity(1.0 - 0.14 * dim_alpha)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(QColor(primary_c.red(), primary_c.green(), primary_c.blue(), 200 if is_hovering else 128), 0.95))
         painter.drawEllipse(QPointF(0.0, 0.0), 46.8, 46.8)
@@ -1796,7 +1895,7 @@ class RadialMenuWidget(QWidget):
         # Layer 2: Counter-Rotating Hexagram Seal (Ignis △ + Aqua ▽, CCW)
         painter.save()
         painter.rotate(self._hub_hex_angle)
-        painter.setOpacity(0.42 if dim_core_for_label else 0.94)
+        painter.setOpacity(0.94 - 0.52 * dim_alpha)
         tri_up = QPolygonF([QPointF(0.0, -35.2), QPointF(30.5, 17.6), QPointF(-30.5, 17.6)])
         tri_dn = QPolygonF([QPointF(0.0, 35.2), QPointF(30.5, -17.6), QPointF(-30.5, -17.6)])
         painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -1814,10 +1913,11 @@ class RadialMenuWidget(QWidget):
             painter.drawEllipse(QPointF(vx, vy), 1.55, 1.55)
         painter.restore()
 
-        # Directional Target Reticle aligned to currently hovered slot angle
-        if is_hovering and hovered_slot_angle is not None:
+        # Directional Target Reticle smoothly aligned to hovered slot angle
+        if reticle_alpha > 0.02 and reticle_ang is not None:
             painter.save()
-            painter.rotate(hovered_slot_angle)
+            painter.setOpacity(reticle_alpha)
+            painter.rotate(reticle_ang)
             ret_pen = QPen(highlight_c, 1.65, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
             painter.setPen(ret_pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -1829,14 +1929,14 @@ class RadialMenuWidget(QWidget):
             painter.drawPolygon(spear)
             painter.restore()
 
-        # Readability scrim when hovered item label or submenu text is foregrounded
-        if dim_core_for_label:
+        # Smooth readability scrim when hovered item label or submenu text is foregrounded
+        if dim_alpha > 0.02:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QBrush(QColor(core_bg.red(), core_bg.green(), core_bg.blue(), 192)))
+            painter.setBrush(QBrush(QColor(core_bg.red(), core_bg.green(), core_bg.blue(), int(round(192 * dim_alpha)))))
             painter.drawEllipse(QPointF(0.0, 0.0), 27.5, 27.5)
 
         # Layers 3 & 4: Inner Tri-Prima Orbital Ring & Central Philosopher's Core
-        core_opacity = 0.16 if dim_core_for_label else 1.0
+        core_opacity = max(0.16, 1.0 - 0.84 * dim_alpha)
         painter.save()
         painter.setOpacity(core_opacity)
 
@@ -2137,10 +2237,16 @@ class RadialMenuWidget(QWidget):
         # LAYER 4: DATA-DRIVEN ARCANE SIGIL SLOT NODES & HOVER BEAM
         # =====================================================================
         node_r = 16.5 if is_dual else (17.5 if count > 10 else 20.5)
+        idle_outer_sigil_c = QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 92)
+        idle_node_fill_c = QColor(slice_default_c.red(), slice_default_c.green(), slice_default_c.blue(), 236)
+        hover_node_fill_c = QColor(slice_hover_c.red(), slice_hover_c.green(), slice_hover_c.blue(), 242)
+        idle_node_border_c = QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 156)
+
         for i in range(count):
             item = items[i]
             is_hovered = (i == self.hovered_index)
             is_pending = (i == self._pending_folder_index)
+            hover_w = (1.0 if is_hovered else 0.0) if self.is_safe_mode else self._node_hover_weights.get(i, 1.0 if is_hovered else 0.0)
 
             if is_dual:
                 ring = 0 if i < 8 else 1
@@ -2158,43 +2264,44 @@ class RadialMenuWidget(QWidget):
             item_color_hex = item.get("color", bright_hex)
             item_color = QColor(item_color_hex)
 
-            # Resonance arc beam from hub perimeter to hovered node
-            if is_hovered:
+            # Smooth 60 FPS resonance arc beam & radial node aura
+            if hover_w > 0.02:
                 beam_start_r = hub_r + 2.0
-                beam_end_r = max(beam_start_r + 4.0, orbit_r - (node_r * 1.15) - 2.0)
+                full_beam_end_r = max(beam_start_r + 4.0, orbit_r - (node_r * 1.15) - 2.0)
+                beam_end_r = beam_start_r + (full_beam_end_r - beam_start_r) * hover_w
                 bx1 = cx + beam_start_r * math.cos(rad)
                 by1 = cy + beam_start_r * math.sin(rad)
                 bx2 = cx + beam_end_r * math.cos(rad)
                 by2 = cy + beam_end_r * math.sin(rad)
 
-                painter.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 145), 4.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                painter.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), int(round(145 * hover_w))), 4.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
                 painter.drawLine(QPointF(bx1, by1), QPointF(bx2, by2))
-                painter.setPen(QPen(highlight_c, 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                painter.setPen(QPen(QColor(highlight_c.red(), highlight_c.green(), highlight_c.blue(), int(round(255 * hover_w))), 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
                 painter.drawLine(QPointF(bx1, by1), QPointF(bx2, by2))
 
                 mx, my = (bx1 + bx2) / 2.0, (by1 + by2) / 2.0
                 painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(QBrush(highlight_c))
+                painter.setBrush(QBrush(QColor(highlight_c.red(), highlight_c.green(), highlight_c.blue(), int(round(255 * hover_w)))))
                 painter.drawEllipse(QPointF(mx, my), 2.1, 2.1)
 
                 # Pre-styled soft radial node aura behind hovered sigil
                 glow_r = node_r * 1.95
                 node_glow = QRadialGradient(QPointF(nx, ny), glow_r)
-                node_glow.setColorAt(0.0, QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 155))
-                node_glow.setColorAt(0.5, QColor(accent.red(), accent.green(), accent.blue(), 75))
+                node_glow.setColorAt(0.0, QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), int(round(155 * hover_w))))
+                node_glow.setColorAt(0.5, QColor(accent.red(), accent.green(), accent.blue(), int(round(75 * hover_w))))
                 node_glow.setColorAt(1.0, QColor(accent.red(), accent.green(), accent.blue(), 0))
                 painter.setBrush(node_glow)
                 painter.drawEllipse(QPointF(nx, ny), glow_r, glow_r)
 
-            cur_scale = 1.15 if is_hovered else 1.0
+            cur_scale = 1.0 + 0.15 * hover_w
             painter.save()
             painter.translate(nx, ny)
             painter.scale(cur_scale, cur_scale)
 
             # Outer subtle glyph ring around sigil node
             outer_sigil_pen = QPen(
-                highlight_c if is_hovered else QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 92),
-                1.2 if is_hovered else 0.75,
+                _mix_qcolor(idle_outer_sigil_c, highlight_c, hover_w),
+                0.75 + 0.45 * hover_w,
                 Qt.PenStyle.DashLine,
             )
             painter.setPen(outer_sigil_pen)
@@ -2202,43 +2309,47 @@ class RadialMenuWidget(QWidget):
             painter.drawEllipse(QPointF(0.0, 0.0), node_r + 3.2, node_r + 3.2)
 
             # Node body circle colored dynamically by theme slice tokens
-            node_fill = QColor(slice_hover_c.red(), slice_hover_c.green(), slice_hover_c.blue(), 242) if is_hovered else QColor(slice_default_c.red(), slice_default_c.green(), slice_default_c.blue(), 236)
-            node_border = highlight_c if is_pending else (accent_bright if is_hovered else QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 156))
+            node_fill = _mix_qcolor(idle_node_fill_c, hover_node_fill_c, hover_w)
+            node_border = highlight_c if is_pending else _mix_qcolor(idle_node_border_c, accent_bright, hover_w)
             painter.setBrush(QBrush(node_fill))
-            painter.setPen(QPen(node_border, 1.55 if is_hovered else 1.05))
+            painter.setPen(QPen(node_border, 1.05 + 0.50 * hover_w))
             painter.drawEllipse(QPointF(0.0, 0.0), node_r, node_r)
 
             # Inner accent hairline circle
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 190 if is_hovered else 92), 0.75))
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), int(round(92 + 98 * hover_w))), 0.75))
             painter.drawEllipse(QPointF(0.0, 0.0), node_r - 3.2, node_r - 3.2)
 
-            # Slot icon centered inside sigil circle
-            painter.setFont(QFont("Segoe UI Emoji", 11 if is_dual else (12 if count <= 10 else 11)))
-            painter.setPen(QPen(QColor("#ffffff") if is_hovered else item_color))
+            # Slot icon centered inside sigil circle (cached QFont)
+            painter.setFont(self._font_icon_single if (not is_dual and count <= 10) else self._font_icon_compact)
+            painter.setPen(QPen(_mix_qcolor(item_color, QColor("#ffffff"), hover_w)))
             painter.drawText(QRectF(-14.0, -14.0, 28.0, 28.0), Qt.AlignmentFlag.AlignCenter, item.get("icon", "✦"))
 
-            # Crisp label anchored neatly below the node
+            # Crisp label anchored neatly below the node (cached QFont)
             label_txt = item.get("label", "")
             max_chars = 9 if is_dual else 11
             if len(label_txt) > max_chars:
                 label_txt = label_txt[:max_chars - 1] + "…"
-            lbl_font = QFont("Segoe UI", 8 if is_dual else 9, QFont.Weight.DemiBold if is_hovered else QFont.Weight.Medium)
+            if is_dual:
+                lbl_font = self._font_label_dual_hover if hover_w >= 0.5 else self._font_label_dual
+            else:
+                lbl_font = self._font_label_single_hover if hover_w >= 0.5 else self._font_label_single
             painter.setFont(lbl_font)
             lbl_y = node_r + 4.5
             painter.setPen(QPen(QColor(0, 0, 0, 220)))
             painter.drawText(QRectF(-39.0, lbl_y + 1.0, 78.0, 15.0), Qt.AlignmentFlag.AlignCenter, label_txt)
-            painter.setPen(QPen(QColor("#ffffff") if is_hovered else text_primary_c))
+            painter.setPen(QPen(_mix_qcolor(text_primary_c, QColor("#ffffff"), hover_w)))
             painter.drawText(QRectF(-39.0, lbl_y, 78.0, 15.0), Qt.AlignmentFlag.AlignCenter, label_txt)
 
-            # Direction hint or shortcut badge above node
+            # Direction hint or shortcut badge above node (cached QFont)
             if self.settings.get("show_direction_hints", True) and not is_dual:
                 dir_names = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
                 sk = str(item.get("shortcutKey", "")).strip()
                 badge_txt = dir_names[i] if count == 8 else sk
                 if badge_txt:
-                    painter.setFont(QFont("Consolas", 7, QFont.Weight.Bold))
-                    painter.setPen(QPen(highlight_c if is_hovered else QColor(text_secondary_c.red(), text_secondary_c.green(), text_secondary_c.blue(), 145)))
+                    painter.setFont(self._font_badge)
+                    idle_hint_c = QColor(text_secondary_c.red(), text_secondary_c.green(), text_secondary_c.blue(), 145)
+                    painter.setPen(QPen(_mix_qcolor(idle_hint_c, highlight_c, hover_w)))
                     painter.drawText(QRectF(-18.0, -(node_r + 16.0), 36.0, 12.0), Qt.AlignmentFlag.AlignCenter, badge_txt)
 
             painter.restore()
@@ -2267,38 +2378,38 @@ class RadialMenuWidget(QWidget):
             dim_core,
         )
 
-        # Center Hub Foreground Content (Hovered Item / Submenu Back / Idle Title + Slot Count)
+        # Center Hub Foreground Content (cached QFonts)
         if 0 <= self.hovered_index < count:
             hov_item = items[self.hovered_index]
-            painter.setFont(QFont("Segoe UI Emoji", 12))
+            painter.setFont(self._font_icon_hub)
             painter.setPen(QPen(accent_bright))
             painter.drawText(QRectF(cx - 16.0, cy - 22.0, 32.0, 20.0), Qt.AlignmentFlag.AlignCenter, hov_item.get("icon", "✦"))
 
             hov_lbl = hov_item.get("label", "")
             if len(hov_lbl) > 12:
                 hov_lbl = hov_lbl[:11] + "…"
-            painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+            painter.setFont(self._font_hub_item)
             painter.setPen(QPen(QColor("#ffffff")))
             painter.drawText(QRectF(cx - 40.0, cy - 2.0, 80.0, 15.0), Qt.AlignmentFlag.AlignCenter, hov_lbl)
 
             sub_hint = "Hold to open…" if (self._pending_folder_index == self.hovered_index) else "Release / Click"
-            painter.setFont(QFont("Consolas", 7))
+            painter.setFont(self._font_hub_hint)
             painter.setPen(QPen(QColor(highlight_c.red(), highlight_c.green(), highlight_c.blue(), 218)))
             painter.drawText(QRectF(cx - 42.0, cy + 13.0, 84.0, 12.0), Qt.AlignmentFlag.AlignCenter, sub_hint)
         elif self.menu_stack:
-            painter.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
+            painter.setFont(self._font_hub_back_arrow)
             painter.setPen(QPen(accent_bright))
             painter.drawText(QRectF(cx - 20.0, cy - 22.0, 40.0, 18.0), Qt.AlignmentFlag.AlignCenter, "←")
             sub_title = self.current_title[:11]
-            painter.setFont(QFont("Segoe UI", 8, QFont.Weight.DemiBold))
+            painter.setFont(self._font_hub_back_title)
             painter.setPen(QPen(QColor("#ffffff")))
             painter.drawText(QRectF(cx - 38.0, cy - 3.0, 76.0, 14.0), Qt.AlignmentFlag.AlignCenter, sub_title)
-            painter.setFont(QFont("Consolas", 7))
+            painter.setFont(self._font_hub_hint)
             painter.setPen(QPen(QColor(text_secondary_c.red(), text_secondary_c.green(), text_secondary_c.blue(), 210)))
             painter.drawText(QRectF(cx - 38.0, cy + 12.0, 76.0, 12.0), Qt.AlignmentFlag.AlignCenter, f"{count} · [BACK]")
         else:
             # Top Title (fits "RADIAL ACCESS" cleanly inside hub_r)
-            painter.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
+            painter.setFont(self._font_hub_brand)
             brand = "SAFE MODE" if self.is_safe_mode else self.current_title.upper()
             if len(brand) > 13:
                 brand = brand[:12] + "…"
@@ -2308,7 +2419,7 @@ class RadialMenuWidget(QWidget):
             painter.drawText(QRectF(cx - 42.0, cy - hub_r + 5.0, 84.0, 12.0), Qt.AlignmentFlag.AlignCenter, brand)
 
             # Bottom Slot Count
-            painter.setFont(QFont("Consolas", 7))
+            painter.setFont(self._font_hub_hint)
             painter.setPen(QPen(QColor(0, 0, 0, 220)))
             painter.drawText(QRectF(cx - 34.0, cy + hub_r - 16.0, 68.0, 12.0), Qt.AlignmentFlag.AlignCenter, f"{count} SLOTS")
             painter.setPen(QPen(QColor(highlight_c.red(), highlight_c.green(), highlight_c.blue(), 220)))
@@ -2322,7 +2433,7 @@ class RadialMenuWidget(QWidget):
             painter.setBrush(QBrush(QColor(245, 158, 11, 240)))
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawRoundedRect(banner_rect, 4.0, 4.0)
-            painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+            painter.setFont(self._font_safe_banner)
             painter.setPen(QPen(QColor(15, 23, 42)))
             painter.drawText(banner_rect, Qt.AlignmentFlag.AlignCenter, "⚠️ SAFE MODE ACTIVE")
 
@@ -2337,8 +2448,7 @@ class RadialMenuWidget(QWidget):
                     else items[self.hovered_index].get("description", items[self.hovered_index].get("label", ""))
                 )
                 if desc:
-                    fm = QFontMetrics(QFont("Segoe UI", 9))
-                    txt_w = min(self.dialog_size - 16.0, fm.horizontalAdvance(desc) + 24)
+                    txt_w = min(self.dialog_size - 16.0, self._fm_tooltip.horizontalAdvance(desc) + 24)
                     txt_h = 28
                     tip_x = max(8.0, min(cx - (txt_w / 2.0), self.dialog_size - txt_w - 8.0))
                     tip_y = min(cy + wheel_r + 12, self.dialog_size - txt_h - 6.0)
@@ -2346,7 +2456,7 @@ class RadialMenuWidget(QWidget):
                     painter.setBrush(QBrush(QColor(bg_color.red(), bg_color.green(), bg_color.blue(), 245)))
                     painter.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 165), 1.0))
                     painter.drawRoundedRect(tip_rect, 7.0, 7.0)
-                    painter.setFont(QFont("Segoe UI", 9))
+                    painter.setFont(self._font_tooltip)
                     painter.setPen(QPen(text_primary_c))
                     painter.drawText(tip_rect, Qt.AlignmentFlag.AlignCenter, desc)
 

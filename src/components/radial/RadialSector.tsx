@@ -173,7 +173,7 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
         onMouseEnter={() => onHover(index)}
       >
         <g
-          className={reducedMotion ? '' : 'transition-transform duration-150 ease-out'}
+          className={reducedMotion ? '' : 'transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]'}
           style={{
             transform: isHovered ? 'scale3d(1.15, 1.15, 1)' : 'scale3d(1, 1, 1)',
             transformOrigin: '0px 0px',
@@ -187,7 +187,7 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
             r={rNode * 1.95}
             fill={`url(#${glowGradientId})`}
             opacity={isHovered ? glowIntensity : 0}
-            className={`pointer-events-none ${reducedMotion ? '' : 'transition-opacity duration-150'}`}
+            className={`pointer-events-none ${reducedMotion ? '' : 'transition-opacity duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]'}`}
           />
 
           {/* Hit target cushion */}
@@ -202,7 +202,7 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
             stroke={isHovered ? activeBright : idleStroke}
             strokeWidth={isHovered ? 1.85 : isAddSlot ? 1.1 : 1.25}
             strokeDasharray={isAddSlot && !isHovered ? '3.5 2.5' : undefined}
-            className={reducedMotion ? '' : 'transition-colors duration-150'}
+            className={reducedMotion ? '' : 'transition-[fill,stroke,stroke-width] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]'}
           />
 
           {/* Inner Glyph Border Ring + Cardinal Sigil Ticks */}

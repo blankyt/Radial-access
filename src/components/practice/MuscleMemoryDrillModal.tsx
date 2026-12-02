@@ -124,8 +124,8 @@ export const MuscleMemoryDrillModal: React.FC<MuscleMemoryDrillModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
-      <div className="relative w-full max-w-lg bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden text-center">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md modal-backdrop-enter">
+      <div className="relative w-full max-w-lg bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden text-center modal-panel-enter">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-white/15 bg-black/45">
           <div className="flex items-center gap-2.5 text-white text-xs font-semibold">
@@ -179,11 +179,11 @@ export const MuscleMemoryDrillModal: React.FC<MuscleMemoryDrillModalProps> = ({
 
             {/* Target Direction Highlight Beam */}
             <div
-              className="absolute w-20 h-1.5 bg-gradient-to-r from-white/20 to-white rounded-full pointer-events-none transform origin-left"
+              className="absolute w-20 h-1.5 bg-gradient-to-r from-white/20 to-white rounded-full pointer-events-none origin-left transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]"
               style={{
                 left: '50%',
                 top: 'calc(50% - 3px)',
-                transform: `rotate(${targetAngle - 90}deg)`,
+                transform: `rotate3d(0, 0, 1, ${targetAngle - 90}deg)`,
               }}
             />
 
@@ -194,10 +194,9 @@ export const MuscleMemoryDrillModal: React.FC<MuscleMemoryDrillModalProps> = ({
 
             {/* Target Dot */}
             <div
-              className="absolute w-5 h-5 rounded-full bg-white border border-neutral-950 flex items-center justify-center text-[9px] text-neutral-950 font-bold pointer-events-none"
+              className="absolute left-1/2 top-1/2 w-5 h-5 rounded-full bg-white border border-neutral-950 flex items-center justify-center text-[9px] text-neutral-950 font-bold pointer-events-none transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]"
               style={{
-                left: `calc(50% + ${Math.cos(((targetAngle - 90) * Math.PI) / 180) * 70}px - 10px)`,
-                top: `calc(50% + ${Math.sin(((targetAngle - 90) * Math.PI) / 180) * 70}px - 10px)`,
+                transform: `translate3d(${(Math.cos(((targetAngle - 90) * Math.PI) / 180) * 70 - 10).toFixed(2)}px, ${(Math.sin(((targetAngle - 90) * Math.PI) / 180) * 70 - 10).toFixed(2)}px, 0)`,
               }}
             >
               ✦

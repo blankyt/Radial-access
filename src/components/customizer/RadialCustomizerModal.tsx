@@ -277,8 +277,8 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-black/75 backdrop-blur-md animate-in fade-in duration-100">
-      <div className="relative w-full max-w-5xl bg-neutral-950/90 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_32px_96px_-16px_rgba(0,0,0,0.95)] flex flex-col overflow-hidden max-h-[88vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-black/75 backdrop-blur-md modal-backdrop-enter">
+      <div className="relative w-full max-w-5xl bg-neutral-950/90 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_32px_96px_-16px_rgba(0,0,0,0.95)] flex flex-col overflow-hidden max-h-[88vh] modal-panel-enter">
         {/* Header */}
         <div className="flex items-center justify-between px-7 py-5 border-b border-white/15 bg-black/50">
           <div className="flex items-center gap-3.5">

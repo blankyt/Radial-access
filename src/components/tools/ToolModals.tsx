@@ -60,8 +60,8 @@ export const CalculatorModal: React.FC<CalculatorModalProps> = ({ isOpen, onClos
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
-      <div className="relative w-full max-w-sm bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md modal-backdrop-enter">
+      <div className="relative w-full max-w-sm bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden modal-panel-enter">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/15 bg-black/45">
           <div className="flex items-center gap-2 text-white text-xs font-semibold">
             <Calculator className="w-4 h-4 text-white" />
@@ -203,8 +203,8 @@ export const NotesModal: React.FC<NotesModalProps> = ({ isOpen, onClose, notesTe
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
-      <div className="relative w-full max-w-lg bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md modal-backdrop-enter">
+      <div className="relative w-full max-w-lg bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden modal-panel-enter">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/15 bg-black/45">
           <div className="flex items-center gap-2 text-white text-xs font-semibold">
             <PenTool className="w-4 h-4 text-white" />
@@ -301,8 +301,8 @@ export const ColorPaletteModal: React.FC<ColorPaletteModalProps> = ({ isOpen, on
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
-      <div className="relative w-full max-w-sm bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md modal-backdrop-enter">
+      <div className="relative w-full max-w-sm bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden modal-panel-enter">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/15 bg-black/45">
           <div className="flex items-center gap-2 text-white text-xs font-semibold">
             <Palette className="w-4 h-4 text-white" />
@@ -431,8 +431,8 @@ export const FocusTimerModal: React.FC<FocusTimerModalProps> = ({ isOpen, onClos
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
-      <div className="relative w-full max-w-xs bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden text-center">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md modal-backdrop-enter">
+      <div className="relative w-full max-w-xs bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden text-center modal-panel-enter">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/15 bg-black/45">
           <div className="flex items-center gap-2 text-white text-xs font-semibold">
             <Clock className="w-4 h-4 text-white" />
@@ -620,8 +620,8 @@ export const TextTransformerModal: React.FC<TextTransformerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
-      <div className="relative w-full max-w-lg bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md modal-backdrop-enter">
+      <div className="relative w-full max-w-lg bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden modal-panel-enter">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/15 bg-black/45">
           <div className="flex items-center gap-2 text-white text-xs font-semibold">
             <Sparkles className="w-4 h-4 text-white" />

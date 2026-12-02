@@ -578,7 +578,7 @@ export default function App() {
   const theme = THEME_CONFIG[settings.theme] || THEME_CONFIG.obsidian;
 
   return (
-    <div className={`min-h-screen flex flex-col font-sans ${theme.bgApp} text-slate-100 overflow-x-hidden relative`}>
+    <div className={`min-h-screen flex flex-col font-sans ${theme.bgApp} text-slate-100 overflow-x-hidden relative ${settings.reducedMotion ? 'radial-reduced-motion' : ''}`}>
       {/* Top Bar */}
       <TopBar
         filesCount={files.length}

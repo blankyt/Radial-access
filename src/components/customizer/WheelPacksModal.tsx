@@ -90,8 +90,8 @@ export const WheelPacksModal: React.FC<WheelPacksModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
-      <div className="relative w-full max-w-3xl bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col max-h-[90vh] overflow-hidden text-left">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md modal-backdrop-enter">
+      <div className="relative w-full max-w-3xl bg-neutral-950/85 backdrop-blur-2xl border border-white/25 rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col max-h-[90vh] overflow-hidden text-left modal-panel-enter">
         {/* Header */}
         <div className="flex items-center justify-between px-7 py-5 border-b border-white/15 bg-black/45">
           <div className="flex items-center gap-3">

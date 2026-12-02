@@ -28,8 +28,8 @@ export const ARCANE_CIRCLE_CONFIG = {
   /** Lifecycle transition durations (ms) */
   openDurationMs: 250,
   closeDurationMs: 150,
-  /** Frame-time budget (ms): throttles rAF updates to 30fps when frame time exceeds budget */
-  frameBudgetMs: 22,
+  /** Frame-time budget (ms): throttles rAF updates to 30fps only on sustained slow frames */
+  frameBudgetMs: 34,
   /** Fallback capped cadence interval when frame budget is exceeded (30fps) */
   cappedFrameIntervalMs: 1000 / 30,
 } as const;
@@ -421,17 +421,19 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
       const rawDt = now - lastTimestamp;
       lastTimestamp = now;
 
-      // Ignore tab-switch spikes > 200ms when measuring frame budget
-      if (rawDt > ARCANE_CIRCLE_CONFIG.frameBudgetMs && rawDt < 200) {
+      // Skip initial opening compositor/font warmup frames from tripping 30fps fallback
+      if (lifecyclePhaseRef.current === 'opening') {
+        slowFrameStreak = 0;
+      } else if (rawDt > ARCANE_CIRCLE_CONFIG.frameBudgetMs && rawDt < 200) {
         slowFrameStreak++;
         fastFrameStreak = 0;
-        if (slowFrameStreak >= 3) {
+        if (slowFrameStreak >= 10) {
           isCapped30Fps = true;
         }
-      } else if (rawDt <= 17) {
+      } else if (rawDt <= 18.5) {
         fastFrameStreak++;
         slowFrameStreak = 0;
-        if (isCapped30Fps && fastFrameStreak >= 12) {
+        if (isCapped30Fps && fastFrameStreak >= 6) {
           isCapped30Fps = false;
         }
       }
@@ -441,7 +443,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
         return;
       }
 
-      const elapsedSec = Math.min(0.1, (now - lastDrawTimestamp) / 1000);
+      const elapsedSec = Math.min(0.05, Math.max(0, (now - lastDrawTimestamp) / 1000));
       lastDrawTimestamp = now;
 
       const angles = ringAnglesRef.current;
@@ -450,18 +452,18 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
       angles.inner = (angles.inner + ARCANE_CIRCLE_CONFIG.innerGeometrySpeedDegPerSec * elapsedSec) % 360;
       angles.astrolabe = (angles.astrolabe + ARCANE_CIRCLE_CONFIG.innerAstrolabeSpeedDegPerSec * elapsedSec) % 360;
 
-      // Rotate whole ring layers via GPU transforms
+      // Rotate whole ring layers via sub-pixel smooth 60fps GPU transforms
       if (outerRingGroupRef.current) {
-        outerRingGroupRef.current.style.transform = `rotate3d(0, 0, 1, ${angles.outer.toFixed(2)}deg)`;
+        outerRingGroupRef.current.style.transform = `rotate3d(0, 0, 1, ${angles.outer.toFixed(3)}deg)`;
       }
       if (middleRingGroupRef.current) {
-        middleRingGroupRef.current.style.transform = `rotate3d(0, 0, 1, ${angles.middle.toFixed(2)}deg)`;
+        middleRingGroupRef.current.style.transform = `rotate3d(0, 0, 1, ${angles.middle.toFixed(3)}deg)`;
       }
       if (innerGeomGroupRef.current) {
-        innerGeomGroupRef.current.style.transform = `rotate3d(0, 0, 1, ${angles.inner.toFixed(2)}deg)`;
+        innerGeomGroupRef.current.style.transform = `rotate3d(0, 0, 1, ${angles.inner.toFixed(3)}deg)`;
       }
       if (innerAstrolabeGroupRef.current) {
-        innerAstrolabeGroupRef.current.style.transform = `rotate3d(0, 0, 1, ${angles.astrolabe.toFixed(2)}deg)`;
+        innerAstrolabeGroupRef.current.style.transform = `rotate3d(0, 0, 1, ${angles.astrolabe.toFixed(3)}deg)`;
       }
 
       // Subtle neighboring glyph resonance flicker ONLY around hovered slot
