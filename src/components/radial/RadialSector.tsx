@@ -1,6 +1,7 @@
 import React from 'react';
 import { RadialItem } from '../../types/radial';
 import { polarToCartesian } from '../../utils/radialMath';
+import { hexToRgba, mixHex } from '../../utils/themeConfig';
 import { DynamicIcon } from '../common/DynamicIcon';
 
 export interface RadialSectorProps {
@@ -25,6 +26,7 @@ export interface RadialSectorProps {
   nodeRadius?: number;
   hubRadius?: number;
   arcaneAccent?: string;
+  arcaneBright?: string;
   glowIntensity?: number;
   glowGradientId?: string;
   onSelect: (item: RadialItem) => void;
@@ -41,6 +43,8 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
   centerY,
   isHovered,
   themeAccent,
+  themeSectorNormal,
+  themeSectorHover,
   showDirectionHints = true,
   reducedMotion = false,
   isDualRing = false,
@@ -49,6 +53,7 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
   nodeRadius,
   hubRadius,
   arcaneAccent = '#7b4fb0',
+  arcaneBright,
   glowIntensity = 0.72,
   glowGradientId = 'arcane-node-glow-grad',
   onSelect,
@@ -77,10 +82,12 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
   const isFolder = item.type === 'folder' || item.type === 'sub_menu';
   const isAddSlot = item.type === 'add_slot';
 
-  // Primary purple arcane highlight (#7b4fb0 family), keeping silver/white idle linework
-  const activeViolet = arcaneAccent || themeAccent || '#7b4fb0';
-  const brightSilver = '#e6e8f2';
-  const idleStroke = isAddSlot ? 'rgba(203, 213, 225, 0.42)' : 'rgba(226, 232, 240, 0.58)';
+  // Primary theme-colored arcane highlight, keeping crisp silver-etched idle linework
+  const activeAccent = arcaneAccent || themeAccent || '#7b4fb0';
+  const activeBright = arcaneBright || mixHex(activeAccent, '#ffffff', 0.34);
+  const activeHighlight = mixHex(activeBright, '#ffffff', 0.58);
+  const brightSilver = mixHex('#e6e8f2', activeBright, 0.22);
+  const idleStroke = isAddSlot ? hexToRgba(brightSilver, 0.44) : hexToRgba(brightSilver, 0.62);
 
   // Label sizing & truncation
   const maxLabelLength = isDualRing ? 9 : totalSectors > 10 ? 10 : 12;
@@ -110,13 +117,13 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
       {/* Hub-to-Node Arcane Conduit Beam & Harmonic Arc (active on hover/selection) */}
       {isHovered && (
         <g className="pointer-events-none">
-          {/* Soft wide violet aura line (no blur filter, pure translucent stroke) */}
+          {/* Soft wide theme aura line (no blur filter, pure translucent stroke) */}
           <line
             x1={beamStart.x}
             y1={beamStart.y}
             x2={beamEnd.x}
             y2={beamEnd.y}
-            stroke={activeViolet}
+            stroke={activeAccent}
             strokeOpacity={0.38 * glowIntensity}
             strokeWidth={5}
             strokeLinecap="round"
@@ -128,7 +135,7 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
             x2={beamEnd.x}
             y2={beamEnd.y}
             pathLength={100}
-            stroke="#e9d5ff"
+            stroke={activeHighlight}
             strokeWidth={1.6}
             strokeLinecap="round"
             className={reducedMotion ? '' : 'arcane-beam-draw'}
@@ -138,8 +145,8 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
             d={`M ${beamStart.x} ${beamStart.y} Q ${arcCtrlA.x} ${arcCtrlA.y} ${beamEnd.x} ${beamEnd.y}`}
             fill="none"
             pathLength={100}
-            stroke={activeViolet}
-            strokeOpacity={0.75}
+            stroke={activeBright}
+            strokeOpacity={0.78}
             strokeWidth={0.9}
             className={reducedMotion ? '' : 'arcane-beam-draw'}
           />
@@ -147,8 +154,8 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
             d={`M ${beamStart.x} ${beamStart.y} Q ${arcCtrlB.x} ${arcCtrlB.y} ${beamEnd.x} ${beamEnd.y}`}
             fill="none"
             pathLength={100}
-            stroke={activeViolet}
-            strokeOpacity={0.5}
+            stroke={activeAccent}
+            strokeOpacity={0.55}
             strokeWidth={0.75}
             className={reducedMotion ? '' : 'arcane-beam-draw'}
           />
@@ -191,8 +198,8 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
             cx={0}
             cy={0}
             r={rNode}
-            fill={isHovered ? 'rgba(28, 17, 46, 0.96)' : 'rgba(7, 7, 11, 0.92)'}
-            stroke={isHovered ? '#c4a1f5' : idleStroke}
+            fill={isHovered ? themeSectorHover || 'rgba(28, 17, 46, 0.96)' : themeSectorNormal || 'rgba(7, 7, 11, 0.92)'}
+            stroke={isHovered ? activeBright : idleStroke}
             strokeWidth={isHovered ? 1.85 : isAddSlot ? 1.1 : 1.25}
             strokeDasharray={isAddSlot && !isHovered ? '3.5 2.5' : undefined}
             className={reducedMotion ? '' : 'transition-colors duration-150'}
@@ -204,22 +211,22 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
             cy={0}
             r={rNode - 3.8}
             fill="none"
-            stroke={isHovered ? activeViolet : 'rgba(226, 232, 240, 0.28)'}
+            stroke={isHovered ? activeAccent : hexToRgba(activeBright, 0.34)}
             strokeWidth={0.85}
             strokeDasharray="2.4 2.2"
           />
 
           {/* 4 Engraved Cardinal Micro-Marks on the Inner Glyph Border */}
-          <line x1={0} y1={-(rNode + 1.5)} x2={0} y2={-(rNode - 2.2)} stroke={isHovered ? '#e9d5ff' : 'rgba(226,232,240,0.45)'} strokeWidth={1} />
-          <line x1={0} y1={rNode - 2.2} x2={0} y2={rNode + 1.5} stroke={isHovered ? '#e9d5ff' : 'rgba(226,232,240,0.45)'} strokeWidth={1} />
-          <line x1={-(rNode + 1.5)} y1={0} x2={-(rNode - 2.2)} y2={0} stroke={isHovered ? '#e9d5ff' : 'rgba(226,232,240,0.45)'} strokeWidth={1} />
-          <line x1={rNode - 2.2} y1={0} x2={rNode + 1.5} y2={0} stroke={isHovered ? '#e9d5ff' : 'rgba(226,232,240,0.45)'} strokeWidth={1} />
+          <line x1={0} y1={-(rNode + 1.5)} x2={0} y2={-(rNode - 2.2)} stroke={isHovered ? activeHighlight : hexToRgba(brightSilver, 0.48)} strokeWidth={1} />
+          <line x1={0} y1={rNode - 2.2} x2={0} y2={rNode + 1.5} stroke={isHovered ? activeHighlight : hexToRgba(brightSilver, 0.48)} strokeWidth={1} />
+          <line x1={-(rNode + 1.5)} y1={0} x2={-(rNode - 2.2)} y2={0} stroke={isHovered ? activeHighlight : hexToRgba(brightSilver, 0.48)} strokeWidth={1} />
+          <line x1={rNode - 2.2} y1={0} x2={rNode + 1.5} y2={0} stroke={isHovered ? activeHighlight : hexToRgba(brightSilver, 0.48)} strokeWidth={1} />
 
           {/* Folder orbital pips on top-left rim */}
           {isFolder && (
             <g className="pointer-events-none">
-              <circle cx={-rNode * 0.72} cy={-rNode * 0.72} r={2} fill={isHovered ? '#e9d5ff' : activeViolet} />
-              <circle cx={-rNode * 0.5} cy={-rNode * 0.88} r={1.3} fill={isHovered ? '#e9d5ff' : brightSilver} opacity={0.8} />
+              <circle cx={-rNode * 0.72} cy={-rNode * 0.72} r={2} fill={isHovered ? activeHighlight : activeAccent} />
+              <circle cx={-rNode * 0.5} cy={-rNode * 0.88} r={1.3} fill={isHovered ? activeHighlight : brightSilver} opacity={0.8} />
             </g>
           )}
 
@@ -247,7 +254,7 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
                 cy={0}
                 r={6.2}
                 fill="rgba(6, 6, 10, 0.94)"
-                stroke={isHovered ? '#c4a1f5' : 'rgba(226, 232, 240, 0.34)'}
+                stroke={isHovered ? activeBright : hexToRgba(brightSilver, 0.36)}
                 strokeWidth={0.8}
               />
               <text
@@ -255,7 +262,7 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
                 y={0.4}
                 textAnchor="middle"
                 dominantBaseline="central"
-                fill={isHovered ? '#f3e8ff' : 'rgba(226, 232, 240, 0.78)'}
+                fill={isHovered ? activeHighlight : hexToRgba(brightSilver, 0.82)}
                 fontSize="7.5"
                 fontFamily="var(--font-mono), monospace"
                 fontWeight="700"
@@ -272,7 +279,7 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
               y={-(rNode + 6)}
               textAnchor="middle"
               dominantBaseline="central"
-              fill={isHovered ? '#d8b4fe' : 'rgba(203, 213, 225, 0.42)'}
+              fill={isHovered ? activeHighlight : 'rgba(203, 213, 225, 0.44)'}
               fontSize="7"
               fontFamily="var(--font-mono), monospace"
               fontWeight="600"

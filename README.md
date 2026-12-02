@@ -12,13 +12,15 @@
 
 ## ✨ What's New: Arcane Magic Circle & State-Reactive Inner Hub
 
-- **Concentric Arcane Sigil Architecture (`RadialMenuOverlay.tsx`)**: Replaces flat pie wedges with layered concentric SVG geometry—outer double hairline with 72 degree ticks, `Cinzel` Roman-numeral marks (`XII`–`XI`), counter-rotating middle glyph rings with satellite sigil nodes, and an inner sacred mandala + astrolabe collar anchored around data-driven slot nodes (`angle = 360 / count`).
-- **Animated Multi-Layered Inner Hub (`ArcaneInnerHubSigil.tsx`)**: Replaces the static center gear icon with four counter-rotating concentric SVG alchemical layers (Outer Astrolabe Degree Ring, Ignis/Aqua Hexagram Seal, Tri-Prima Orbital Escapement, and Central Philosopher's Core) plus a breathing aura and directional target reticle. Rotation velocity and pulse cadence seamlessly accelerate across `opening`, `open`, `hovering`, and `pending-folder` states via Web Animations `updatePlaybackRate` without angle snapping.
-- **Sharp SVG & Webfont Glyph Pack (`arcaneGeometry.ts`, `tailwind.config.ts`, `index.html`)**: 24 Elder Futhark runes (`ELDER_FUTHARK_GLYPHS`) and 8 classical alchemical glyphs (`ALCHEMICAL_GLYPHS`) rendered via reusable SVG `<defs>`/`<use>` instances, paired with pre-encoded `ARCANE_BASE64_GLYPHS` data URIs and `Noto Sans Runic` / `Cinzel` webfonts for zero-tofu sharpness on frame 0.
-- **Zero-Idle Lifecycle (`open` / `close` / `dispose`)**: Unmounts all SVG/DOM nodes when closed, cancels `requestAnimationFrame`, clears all timers, strips `will-change`, detaches window pointer/keyboard listeners, and pre-caches static ring geometry (`getCachedArcaneGeometry`) for instant reopening. Also auto-caps rAF to 30fps when frame times exceed budget and respects `prefers-reduced-motion`.
-- **Dual Mouse Side-Button Chord (`both_side_buttons`)**: Press both mouse side buttons (`X1` + `X2` / `button === 3` & `4`) simultaneously to summon the wheel directly at your cursor, alongside Right-Click, Middle-Click, `Space`+Drag, Floating Button, and Hotkey triggers.
+- **Concentric Arcane Sigil Architecture (`RadialMenuOverlay.tsx` & `python-native/main.py`)**: Replaces flat pie wedges in both the Web Playground and Windows Native PyQt6 overlay with layered concentric geometry—outer double hairline with 72 degree ticks, `Cinzel` Roman-numeral marks (`XII`–`XI`), counter-rotating middle glyph rings with satellite sigil nodes, and an inner sacred mandala + astrolabe collar anchored around data-driven slot nodes (`angle = 360 / count`).
+- **Animated Multi-Layered Inner Hub (`ArcaneInnerHubSigil.tsx` & `_draw_inner_hub_sigil`)**: Replaces the static center gear icon with four counter-rotating concentric alchemical layers (Outer Astrolabe Degree Ring, Ignis/Aqua Hexagram Seal, Tri-Prima Orbital Escapement, and Central Philosopher's Core) plus a breathing aura and directional target reticle. Rotation velocity and pulse cadence seamlessly accelerate across `opening`, `open`, `hovering`, and `pending-folder` states without angle snapping.
+- **Sharp Vector & Webfont Glyph Pack (`arcaneGeometry.ts`, `tailwind.config.ts`, `index.html`, `python-native/main.py`)**: 24 Elder Futhark runes and 8 classical alchemical glyphs rendered via reusable SVG `<defs>`/`<use>` instances (Web), `ARCANE_BASE64_GLYPHS` data URIs, `Noto Sans Runic` / `Cinzel` webfonts, and cached native PyQt6 `QPainterPath` paths (`ELDER_FUTHARK_DEFS` / `ALCHEMICAL_DEFS`) for zero-tofu sharpness on frame 0.
+- **Dynamic Theme-Colored Arcane Circles (12 Curated Themes)**: Switching themes in either Web (`THEME_CONFIG`) or Windows Native (`THEME_PRESETS`, defaulting to **`Arcane Void`**) authentically recolors the magic circle's secondary rings, Roman numerals, sacred octagram, astrolabe brackets, satellite filigree, animated inner hub, hover conduit beams, node glows, and ambient bloom while keeping outer etched silver linework sharp against near-black contrast.
+- **Zero-Idle Lifecycle & Resource Optimization**:
+  - **Web**: Unmounts all SVG/DOM nodes when closed, cancels `requestAnimationFrame`, clears all timers, strips `will-change`, detaches window pointer/keyboard listeners, and pre-caches static ring geometry (`getCachedArcaneGeometry`) for instant reopening. Auto-caps rAF to 30fps when frame times exceed budget and respects `prefers-reduced-motion`.
+  - **Windows Native (`python-native/main.py`)**: Stops the animation timer and disables mouse tracking on hide, runs a single-shot Win32 working-set trim + `gc.collect()` 1.5s after closing (zero periodic wake-up timers while idle), pre-caches `QPainterPath` geometry + `QPixmap` radial aura blooms + `QFont` metrics, and auto-throttles 60fps ➔ 30fps on slow frames.
+- **Dual Mouse Side-Button Chord (`both_side_buttons`)**: Press both mouse side buttons (`X1` + `X2`) simultaneously to summon the wheel directly at your cursor, alongside Right-Click, Middle-Click, `Space`+Drag, Floating Button, and Hotkey triggers (`Alt+G`).
 - **Debounced Hover-to-Open Subfolders**: Prevents accidental ripple triggers during rapid flicks using a configurable dwell timer (`subfolderHoverDelayMs: 320` ms in Web / `hover_subfolder_delay: 0.32` s in Windows Native).
-- **12 Curated Themes (`THEME_CONFIG`)**: `obsidian`, `cyberpunk`, `nord`, `emerald`, `amber`, `crimson`, `violet`, `cobalt`, `sakura`, `mint_slate`, `monolith`, and `high_contrast`.
 
 ---
 
@@ -97,8 +99,9 @@ Radial Access provides two coordinated environments:
    - Zero-install React 19 + TypeScript + Tailwind CSS v4 simulator running directly in your browser.
    - Features the animated Arcane Magic Circle overlay, multi-layered `ArcaneInnerHubSigil`, custom slot & folder editor, reflex drill trainer, built-in tools (Calculator, Notes, Color Lab, Focus Timer, Text Formatter), and portable `.radialpack.json` import/export.
 2. **🪟 Native Windows Desktop Companion (`python-native/`)**:
-   - Lightweight PyQt6 + `pynput` background tray service (~25–35 MB RAM with Win32 memory trimming).
-   - Intercepts global triggers (`<alt>+g`, custom hotkeys, or mouse gestures), auto-detects active foreground windows (`code.exe`, `figma.exe`, `premiere.exe`), and mirrors the compact wheel geometry (`outer_radius: 142`, `inner_radius: 48`, `center_deadzone: 32`) with debounced subfolder dwell (`0.32s`).
+   - Lightweight PyQt6 + `pynput` background tray service (~25–35 MB RAM with single-shot Win32 working-set trimming and zero background timers when hidden).
+   - Renders the full **Arcane Magic Circle** (`Arcane Void` default + 11 preset themes that recolor all filigree, runes, mandala, inner hub, and aura), 4-layer animated alchemical inner hub, cached `QPainterPath` glyphs, and offscreen `QPixmap` radial bloom.
+   - Intercepts global triggers (`<alt>+g`, custom hotkeys, or mouse gestures including `both_side_buttons`), auto-detects active foreground windows (`code.exe`, `figma.exe`), and mirrors the compact wheel geometry (`outer_radius: 142`, `inner_radius: 48`, `center_deadzone: 32`) with debounced subfolder dwell (`0.32s`).
 
 ---
 
@@ -210,8 +213,8 @@ npm run preview
   - `font-runic` (`--font-runic`): `"Noto Sans Runic"` (Elder Futhark fallback/typography)
 - **`src/utils/arcaneGeometry.ts`**:
   - `ELDER_FUTHARK_GLYPHS` (24 runes), `ALCHEMICAL_GLYPHS` (8 glyphs), `ARCANE_GLYPH_PACK` (combined 32 SVG defs with Unicode metadata), `ARCANE_BASE64_GLYPHS` (`Record<string, string>` base64 SVG data URIs), `ROMAN_MARKS`, and `getCachedArcaneGeometry(size)`.
-- **`python-native/config.json`**:
-  - Mirrored compact defaults: `outer_radius: 142`, `inner_radius: 48`, `center_deadzone: 32`, `slot_count: 8`, `hotkey: "<alt>+g"`, `settings_hotkey: "<ctrl>+<alt>+s"`, `hover_to_open_subfolder: true`, `hover_subfolder_delay: 0.32`, `auto_trim_memory: true`.
+- **`python-native/config.json` & `ARCANE_CIRCLE_CONFIG` / `ARCANE_HUB_SPEEDS` in `python-native/main.py`**:
+  - Mirrored compact defaults: `theme.name: "Arcane Void"` (`accent_color: "#7b4fb0"`, `accent_secondary: "#c09cf2"`), `outer_radius: 142`, `inner_radius: 48`, `center_deadzone: 32`, `slot_count: 8`, `hotkey: "<alt>+g"`, `settings_hotkey: "<ctrl>+<alt>+s"`, `fps_limit: 60`, `hover_to_open_subfolder: true`, `hover_subfolder_delay: 0.32`, `auto_trim_memory: true`.
 
 ---
 
@@ -245,11 +248,11 @@ npm run preview
 ├── PROJECT_OVERVIEW.md                  # Architectural breakdown, workflows & Fitts's Law math
 ├── README.md                            # Features, setup guide & updated variables reference
 ├── python-native/                       # Native Windows 11 PyQt6 tray application
-│   ├── main.py                          # Desktop overlay, gesture engine, Win32 trim & settings UI
-│   ├── config.json                      # Native configuration (radii, hotkeys, themes, dwell delay, context items)
-│   ├── requirements.txt                 # PyQt6, pynput, pyinstaller
+│   ├── main.py                          # Arcane Magic Circle overlay, vector glyph pack, gesture engine, Win32 trim & settings UI
+│   ├── config.json                      # Native configuration (Arcane Void theme, radii, hotkeys, dwell delay, context items)
+│   ├── requirements.txt                 # Runtime dependencies (PyQt6, pynput)
 │   ├── run.bat                          # One-click virtual environment launcher
-│   └── build_exe.bat                    # Standalone PyInstaller executable packager
+│   └── build_exe.bat                    # Standalone PyInstaller executable packager (installs pyinstaller automatically)
 └── src/                                 # React 19 + TypeScript + Tailwind CSS v4 web playground
     ├── components/
     │   ├── radial/

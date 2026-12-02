@@ -3,7 +3,7 @@ import { RadialItem, RadialSettings } from '../../types/radial';
 import { hitTest, polarToCartesian } from '../../utils/radialMath';
 import { getCachedArcaneGeometry, ARCANE_GLYPH_PACK } from '../../utils/arcaneGeometry';
 import { soundManager } from '../../utils/audio';
-import { THEME_CONFIG } from '../../utils/themeConfig';
+import { THEME_CONFIG, hexToRgba, mixHex } from '../../utils/themeConfig';
 import { ArcaneSigilNode } from './RadialSector';
 import { ArcaneInnerHubSigil, ArcaneInnerHubState } from './ArcaneInnerHubSigil';
 import { DynamicIcon } from '../common/DynamicIcon';
@@ -169,9 +169,21 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
   const isSubMenu = menuStack.length > 1;
   const theme = THEME_CONFIG[settings.theme] || THEME_CONFIG.obsidian;
   const activeAccent =
-    settings.theme === 'obsidian' || settings.theme === 'monolith' || settings.theme === 'violet'
+    settings.theme === 'obsidian'
       ? ARCANE_CIRCLE_CONFIG.accentColor
+      : settings.theme === 'monolith'
+      ? '#d4d4d8'
       : theme.accent || ARCANE_CIRCLE_CONFIG.accentColor;
+  const activeBright =
+    settings.theme === 'obsidian'
+      ? ARCANE_CIRCLE_CONFIG.accentBright
+      : settings.theme === 'monolith'
+      ? '#ffffff'
+      : mixHex(activeAccent, '#ffffff', 0.34);
+  const activeHighlight = mixHex(activeBright, '#ffffff', 0.58);
+  const silverEtched = mixHex('#e2e8f0', activeBright, 0.24);
+  const ringTint = mixHex('#e2e8f0', activeBright, 0.62);
+  const discCenterBg = mixHex('#08080c', activeAccent, 0.14);
 
   // Responsive & single-size scaling
   const isDualRing =
@@ -999,18 +1011,20 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
           height: `${svgSize}px`,
         }}
       >
-        {/* Static pre-rendered outer purple/silver ambient bloom layer (radial-gradient, zero per-frame blur filter) */}
+        {/* Static pre-rendered outer theme-colored ambient bloom layer (radial-gradient, zero per-frame blur filter) */}
         <div
           className="absolute left-1/2 top-1/2 rounded-full pointer-events-none"
           style={{
             width: `${svgSize * 1.14}px`,
             height: `${svgSize * 1.14}px`,
             transform: 'translate3d(-50%, -50%, 0)',
-            background: `radial-gradient(circle, rgba(123, 79, 176, ${
-              0.24 * ARCANE_CIRCLE_CONFIG.glowIntensity
-            }) 0%, rgba(123, 79, 176, ${
-              0.08 * ARCANE_CIRCLE_CONFIG.glowIntensity
-            }) 52%, rgba(5, 5, 8, 0) 76%)`,
+            background: `radial-gradient(circle, ${hexToRgba(
+              activeAccent,
+              0.28 * ARCANE_CIRCLE_CONFIG.glowIntensity
+            )} 0%, ${hexToRgba(
+              activeAccent,
+              0.09 * ARCANE_CIRCLE_CONFIG.glowIntensity
+            )} 52%, rgba(5, 5, 8, 0) 76%)`,
           }}
         />
 
@@ -1018,10 +1032,11 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
         {!isReducedMotion && !isClosing && rippleKey > 0 && (
           <div
             key={rippleKey}
-            className="absolute left-1/2 top-1/2 rounded-full border border-[#b78ef0]/55 radial-ripple-burst"
+            className="absolute left-1/2 top-1/2 rounded-full border radial-ripple-burst"
             style={{
               width: `${geom.outerR * 2}px`,
               height: `${geom.outerR * 2}px`,
+              borderColor: hexToRgba(activeBright, 0.58),
             }}
           />
         )}
@@ -1038,9 +1053,9 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
             className="overflow-visible"
           >
             <defs>
-              {/* Pre-rendered soft ambient disc fill */}
+              {/* Pre-rendered soft ambient disc fill tinted cleanly by active theme */}
               <radialGradient id="arcane-circle-bg-grad" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stopColor="rgba(16, 11, 26, 0.92)" />
+                <stop offset="0%" stopColor={hexToRgba(discCenterBg, 0.92)} />
                 <stop offset="58%" stopColor="rgba(7, 7, 11, 0.88)" />
                 <stop offset="90%" stopColor="rgba(5, 5, 8, 0.72)" />
                 <stop offset="100%" stopColor="rgba(5, 5, 8, 0)" />
@@ -1048,7 +1063,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
 
               {/* Pre-rendered hover node glow gradient (zero expensive blur filters) */}
               <radialGradient id="arcane-node-glow-grad" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stopColor="#b78ef0" stopOpacity="0.65" />
+                <stop offset="0%" stopColor={activeBright} stopOpacity="0.65" />
                 <stop offset="45%" stopColor={activeAccent} stopOpacity="0.32" />
                 <stop offset="100%" stopColor={activeAccent} stopOpacity="0" />
               </radialGradient>
@@ -1094,8 +1109,8 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                 cy={svgCenter}
                 r={geom.hubCollarR}
                 fill="none"
-                stroke="#b78ef0"
-                strokeOpacity={0.55}
+                stroke={activeBright}
+                strokeOpacity={0.6}
                 strokeWidth={1.15}
                 strokeDasharray="10 6 3 5"
                 className={!isReducedMotion && !isClosing ? 'arcane-collar-flow pointer-events-none' : 'pointer-events-none'}
@@ -1113,7 +1128,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                   r={geom.innerGeomR}
                   fill="none"
                   pathLength={100}
-                  stroke="rgba(226, 232, 240, 0.28)"
+                  stroke={hexToRgba(silverEtched, 0.32)}
                   strokeWidth={1}
                   className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open'}
                 />
@@ -1122,7 +1137,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                   cy={svgCenter}
                   r={geom.innerCoreR}
                   fill="none"
-                  stroke="rgba(183, 142, 240, 0.26)"
+                  stroke={hexToRgba(activeBright, 0.34)}
                   strokeWidth={0.9}
                   strokeDasharray="3 4"
                 />
@@ -1131,7 +1146,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                   d={geom.mandalaSquareA}
                   fill="none"
                   pathLength={100}
-                  stroke="rgba(226, 232, 240, 0.30)"
+                  stroke={hexToRgba(silverEtched, 0.32)}
                   strokeWidth={1}
                   className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open'}
                 />
@@ -1139,7 +1154,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                   d={geom.mandalaSquareB}
                   fill="none"
                   pathLength={100}
-                  stroke="rgba(183, 142, 240, 0.32)"
+                  stroke={hexToRgba(activeBright, 0.42)}
                   strokeWidth={0.95}
                   className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open'}
                 />
@@ -1150,7 +1165,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                     d={p}
                     fill="none"
                     pathLength={100}
-                    stroke="rgba(226, 232, 240, 0.24)"
+                    stroke={hexToRgba(ringTint, 0.28)}
                     strokeWidth={0.85}
                     className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open'}
                   />
@@ -1162,8 +1177,8 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                     cx={pt.x}
                     cy={pt.y}
                     r={1.7}
-                    fill="#c09cf2"
-                    opacity={0.72}
+                    fill={activeBright}
+                    opacity={0.78}
                   />
                 ))}
                 {geom.innerConnectorLines.map((ln, idx) => (
@@ -1173,7 +1188,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                     y1={ln.y1}
                     x2={ln.x2}
                     y2={ln.y2}
-                    stroke="rgba(226, 232, 240, 0.16)"
+                    stroke={hexToRgba(silverEtched, 0.18)}
                     strokeWidth={0.75}
                   />
                 ))}
@@ -1191,7 +1206,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                     d={arcD}
                     fill="none"
                     pathLength={100}
-                    stroke="rgba(192, 156, 242, 0.48)"
+                    stroke={hexToRgba(activeBright, 0.54)}
                     strokeWidth={1.15}
                     strokeLinecap="round"
                     className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open'}
@@ -1204,8 +1219,8 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                   >
                     <path
                       d={fin.path}
-                      fill="rgba(16, 11, 26, 0.95)"
-                      stroke="#c09cf2"
+                      fill={hexToRgba(discCenterBg, 0.95)}
+                      stroke={activeBright}
                       strokeWidth={1.05}
                     />
                   </g>
@@ -1232,7 +1247,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                   r={geom.middleOuterR}
                   fill="none"
                   pathLength={100}
-                  stroke="rgba(226, 232, 240, 0.34)"
+                  stroke={hexToRgba(silverEtched, 0.38)}
                   strokeWidth={1}
                   className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open-delay-1'}
                 />
@@ -1242,7 +1257,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                   r={geom.middleInnerR}
                   fill="none"
                   pathLength={100}
-                  stroke="rgba(226, 232, 240, 0.25)"
+                  stroke={hexToRgba(ringTint, 0.34)}
                   strokeWidth={0.9}
                   className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open-delay-1'}
                 />
@@ -1251,13 +1266,13 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                   cy={svgCenter}
                   r={(geom.middleOuterR + geom.middleInnerR) / 2}
                   fill="none"
-                  stroke="rgba(226, 232, 240, 0.14)"
+                  stroke={hexToRgba(activeBright, 0.22)}
                   strokeWidth={0.7}
                   strokeDasharray="2 5"
                 />
 
                 {/* Middle Ring Alchemical / Runic Glyphs from <defs> pack */}
-                <g style={{ color: 'rgba(226, 232, 240, 0.56)' }}>
+                <g style={{ color: hexToRgba(ringTint, 0.62) }}>
                   {geom.middleRunes.map((rune, idx) => (
                     <g
                       key={idx}
@@ -1278,8 +1293,8 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                       cx={0}
                       cy={0}
                       r={sat.r}
-                      fill="rgba(7, 7, 11, 0.94)"
-                      stroke="rgba(226, 232, 240, 0.56)"
+                      fill={hexToRgba(discCenterBg, 0.94)}
+                      stroke={hexToRgba(silverEtched, 0.6)}
                       strokeWidth={1.05}
                     />
                     <circle
@@ -1287,12 +1302,12 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                       cy={0}
                       r={sat.r - 2.3}
                       fill="none"
-                      stroke="rgba(183, 142, 240, 0.34)"
+                      stroke={hexToRgba(activeBright, 0.45)}
                       strokeWidth={0.7}
                     />
                     <g
                       transform={`rotate(${sat.angle}) scale(${(sat.r * 0.055).toFixed(3)})`}
-                      style={{ color: 'rgba(232, 236, 248, 0.78)' }}
+                      style={{ color: hexToRgba(activeHighlight, 0.84) }}
                     >
                       <use href={`#${sat.glyphId}`} />
                     </g>
@@ -1321,7 +1336,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                   r={geom.outerR}
                   fill="none"
                   pathLength={100}
-                  stroke="rgba(226, 232, 240, 0.54)"
+                  stroke={hexToRgba(silverEtched, 0.58)}
                   strokeWidth={1.2}
                   className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open-delay-2'}
                 />
@@ -1331,7 +1346,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                   r={geom.outerInnerLineR}
                   fill="none"
                   pathLength={100}
-                  stroke="rgba(226, 232, 240, 0.34)"
+                  stroke={hexToRgba(ringTint, 0.42)}
                   strokeWidth={0.95}
                   className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open-delay-2'}
                 />
@@ -1340,7 +1355,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                   cy={svgCenter}
                   r={geom.outerRuneR - 11}
                   fill="none"
-                  stroke="rgba(226, 232, 240, 0.22)"
+                  stroke={hexToRgba(activeBright, 0.28)}
                   strokeWidth={0.8}
                 />
 
@@ -1352,7 +1367,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                     y1={t.y1}
                     x2={t.x2}
                     y2={t.y2}
-                    stroke={t.major ? 'rgba(226, 232, 240, 0.62)' : 'rgba(226, 232, 240, 0.26)'}
+                    stroke={t.major ? hexToRgba(silverEtched, 0.66) : hexToRgba(ringTint, 0.32)}
                     strokeWidth={t.major ? 1.15 : 0.75}
                   />
                 ))}
@@ -1366,7 +1381,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                     transform={`translate(${mark.x}, ${mark.y}) rotate(${mark.angle})`}
                     textAnchor="middle"
                     dominantBaseline="central"
-                    fill="rgba(216, 180, 254, 0.64)"
+                    fill={hexToRgba(activeBright, 0.76)}
                     fontSize={Math.max(7.2, svgSize * 0.0195)}
                     fontFamily="var(--font-arcane), 'Cinzel', Georgia, serif"
                     fontWeight="600"
@@ -1377,7 +1392,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                 ))}
 
                 {/* Sharp Elder Futhark Runic Ring instanced from SVG Glyph Pack */}
-                <g style={{ color: 'rgba(226, 232, 240, 0.64)' }}>
+                <g style={{ color: hexToRgba(silverEtched, 0.68) }}>
                   {geom.outerRunes.map((rune, idx) => (
                     <React.Fragment key={idx}>
                       <g
@@ -1393,7 +1408,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                           cx={rune.dotX}
                           cy={rune.dotY}
                           r={1.05}
-                          fill="rgba(183, 142, 240, 0.45)"
+                          fill={hexToRgba(activeBright, 0.56)}
                         />
                       )}
                     </React.Fragment>
@@ -1410,7 +1425,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                 y1={svgCenter}
                 x2={svgCenter}
                 y2={svgCenter}
-                stroke={currentHoveredItem ? ARCANE_CIRCLE_CONFIG.accentBright : 'rgba(226, 232, 240, 0.35)'}
+                stroke={currentHoveredItem ? activeBright : hexToRgba(silverEtched, 0.38)}
                 strokeWidth="1.25"
                 strokeDasharray="2 3"
                 className="opacity-70 pointer-events-none"
@@ -1450,6 +1465,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                       nodeRadius={nodeR}
                       hubRadius={geom.hubR}
                       arcaneAccent={activeAccent}
+                      arcaneBright={activeBright}
                       glowIntensity={ARCANE_CIRCLE_CONFIG.glowIntensity}
                       glowGradientId="arcane-node-glow-grad"
                       onSelect={handleSectorSelect}
@@ -1481,6 +1497,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                         nodeRadius={nodeR}
                         hubRadius={geom.hubR}
                         arcaneAccent={activeAccent}
+                        arcaneBright={activeBright}
                         glowIntensity={ARCANE_CIRCLE_CONFIG.glowIntensity}
                         glowGradientId="arcane-node-glow-grad"
                         onSelect={handleSectorSelect}
@@ -1512,6 +1529,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                     nodeRadius={nodeR}
                     hubRadius={geom.hubR}
                     arcaneAccent={activeAccent}
+                    arcaneBright={activeBright}
                     glowIntensity={ARCANE_CIRCLE_CONFIG.glowIntensity}
                     glowGradientId="arcane-node-glow-grad"
                     onSelect={handleSectorSelect}
@@ -1537,9 +1555,10 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
               !isReducedMotion && !isClosing ? 'arcane-hub-pulse' : ''
             }`}
             style={{
-              background: `radial-gradient(circle, rgba(123, 79, 176, ${
+              background: `radial-gradient(circle, ${hexToRgba(
+                activeAccent,
                 currentHoveredItem ? 0.56 : 0.36
-              }) 0%, rgba(123, 79, 176, 0.14) 55%, rgba(5, 5, 8, 0) 75%)`,
+              )} 0%, ${hexToRgba(activeAccent, 0.15)} 55%, rgba(5, 5, 8, 0) 75%)`,
             }}
           />
         </div>
@@ -1553,15 +1572,16 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
             left: '50%',
             top: '50%',
             transform: 'translate3d(-50%, -50%, 0)',
-            backgroundColor: 'rgba(7, 6, 12, 0.94)',
+            backgroundColor: theme.hubBg || 'rgba(7, 6, 12, 0.94)',
             borderColor: currentHoveredItem
-              ? ARCANE_CIRCLE_CONFIG.accentBright
+              ? activeBright
               : isSubMenu
-              ? 'rgba(216, 180, 254, 0.65)'
-              : 'rgba(183, 142, 240, 0.45)',
-            boxShadow: `0 0 22px rgba(123, 79, 176, ${
-              currentHoveredItem ? 0.48 : 0.25
-            })`,
+              ? hexToRgba(activeBright, 0.7)
+              : hexToRgba(activeBright, 0.48),
+            boxShadow: `0 0 22px ${hexToRgba(
+              activeAccent,
+              currentHoveredItem ? 0.48 : 0.28
+            )}`,
           }}
           onClick={handleBack}
           onContextMenu={(e) => {
@@ -1582,7 +1602,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
               size={hubDiameter - 2}
               menuState={innerHubState}
               accentColor={activeAccent}
-              accentBright={ARCANE_CIRCLE_CONFIG.accentBright}
+              accentBright={activeBright}
               hoveredAngleDeg={hoveredAngleDeg}
               customLogoUrl={settings.customRadialLogoUrl}
               dimCoreForLabel={Boolean(currentHoveredItem || isSubMenu)}
@@ -1595,19 +1615,22 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
               <DynamicIcon
                 name={currentHoveredItem.icon || (currentHoveredItem.type === 'folder' ? 'Folder' : 'Circle')}
                 className="w-4 h-4 mb-0.5"
-                color={ARCANE_CIRCLE_CONFIG.accentBright}
+                color={activeBright}
               />
               <span className="text-[10px] font-semibold text-white tracking-tight line-clamp-1 max-w-[78px] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
                 {currentHoveredItem.label}
               </span>
-              <span className="text-[8px] text-purple-200/85 font-mono mt-0.5 flex items-center gap-0.5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+              <span
+                className="text-[8px] font-mono mt-0.5 flex items-center gap-0.5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]"
+                style={{ color: hexToRgba(activeHighlight, 0.88) }}
+              >
                 <MousePointerClick className="w-2.5 h-2.5 inline" />{' '}
                 {pendingFolderIndex === hoveredIndex ? 'Hold to open...' : 'Click to open'}
               </span>
             </div>
           ) : isSubMenu ? (
             <div className="relative z-10 flex flex-col items-center justify-center text-zinc-200 hover:text-white px-1">
-              <ArrowLeft className="w-4 h-4 mb-0.5 text-purple-200" />
+              <ArrowLeft className="w-4 h-4 mb-0.5" style={{ color: activeHighlight }} />
               <span className="text-[10px] font-semibold tracking-tight line-clamp-1 max-w-[76px] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
                 {currentLevel.title}
               </span>
@@ -1629,12 +1652,26 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                   close(true);
                   onOpenSettings?.();
                 }}
-                className="w-10 h-10 rounded-full bg-transparent hover:bg-[#7b4fb0]/20 hover:ring-1 hover:ring-[#e9d5ff]/55 transition-all duration-150 hover:scale-105 cursor-pointer z-20"
+                className="w-10 h-10 rounded-full bg-transparent transition-all duration-150 hover:scale-105 cursor-pointer z-20"
+                style={{
+                  outlineColor: hexToRgba(activeHighlight, 0.55),
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.backgroundColor = hexToRgba(activeAccent, 0.22);
+                  e.currentTarget.style.boxShadow = `0 0 0 1px ${hexToRgba(activeHighlight, 0.55)}`;
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.backgroundColor = 'transparent';
+                  e.currentTarget.style.boxShadow = 'none';
+                }}
                 title="Open User Settings"
                 aria-label="Open User Settings"
               />
 
-              <span className="absolute bottom-1.5 text-[7.5px] font-mono tabular-nums text-zinc-300 pointer-events-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
+              <span
+                className="absolute bottom-1.5 text-[7.5px] font-mono tabular-nums pointer-events-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]"
+                style={{ color: hexToRgba(activeHighlight, 0.86) }}
+              >
                 {activeItems.length} slots
               </span>
             </div>
@@ -1642,7 +1679,10 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
         </div>
 
         {/* Bottom guidance label */}
-        <div className="absolute -bottom-9 left-1/2 -translate-x-1/2 whitespace-nowrap px-3.5 py-1 bg-[#07070c]/90 border border-[#7b4fb0]/35 rounded-full text-[11px] text-zinc-300 flex items-center gap-2 pointer-events-none select-none">
+        <div
+          className="absolute -bottom-9 left-1/2 -translate-x-1/2 whitespace-nowrap px-3.5 py-1 bg-[#07070c]/90 border rounded-full text-[11px] text-zinc-300 flex items-center gap-2 pointer-events-none select-none"
+          style={{ borderColor: hexToRgba(activeAccent, 0.42) }}
+        >
           <span className="font-medium text-zinc-200">Hold &amp; Flick or Click Node</span>
           <span className="text-zinc-500 font-mono text-[10px]">[Esc]</span>
         </div>
@@ -1658,11 +1698,17 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
             transform: 'translate3d(-50%, -50%, 0)',
           }}
         >
-          <div className="bg-[#08070e]/92 border border-[#7b4fb0]/45 shadow-2xl backdrop-blur-xl rounded-xl p-3.5 max-w-[260px] text-left text-zinc-100 flex flex-col gap-2">
+          <div
+            className="bg-[#08070e]/92 border shadow-2xl backdrop-blur-xl rounded-xl p-3.5 max-w-[260px] text-left text-zinc-100 flex flex-col gap-2"
+            style={{ borderColor: hexToRgba(activeAccent, 0.5) }}
+          >
             <div className="flex items-start gap-2.5">
               <div
-                className="w-7 h-7 rounded-lg flex items-center justify-center text-white shrink-0 border border-[#b78ef0]/40"
-                style={{ backgroundColor: 'rgba(123, 79, 176, 0.32)' }}
+                className="w-7 h-7 rounded-lg flex items-center justify-center text-white shrink-0 border"
+                style={{
+                  backgroundColor: hexToRgba(activeAccent, 0.32),
+                  borderColor: hexToRgba(activeBright, 0.45),
+                }}
               >
                 <DynamicIcon
                   name={
@@ -1699,7 +1745,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
 
             <div className="flex items-center justify-between pt-1 border-t border-white/10 text-[10px] text-zinc-400 font-mono">
               <span className="flex items-center gap-1 text-zinc-200">
-                <MousePointerClick className="w-3 h-3 text-purple-300" />
+                <MousePointerClick className="w-3 h-3" style={{ color: activeBright }} />
                 <span>Click to open</span>
               </span>
               {secondaryTooltip.item.shortcutKey && (
@@ -1714,7 +1760,10 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
 
       {/* Bottom Floating Breadcrumb Bar */}
       <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 pointer-events-none">
-        <div className="flex items-center gap-3.5 px-4 py-2.5 rounded-xl bg-[#07070c]/90 border border-[#7b4fb0]/35 shadow-2xl backdrop-blur-xl text-xs text-zinc-200 radial-bar-enter">
+        <div
+          className="flex items-center gap-3.5 px-4 py-2.5 rounded-xl bg-[#07070c]/90 border shadow-2xl backdrop-blur-xl text-xs text-zinc-200 radial-bar-enter"
+          style={{ borderColor: hexToRgba(activeAccent, 0.42) }}
+        >
           <div className="flex items-center gap-1.5 font-medium">
             {menuStack.map((level, idx) => (
               <React.Fragment key={idx}>
@@ -1733,7 +1782,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
           <div className="w-px h-3.5 bg-white/15" />
 
           <div className="text-zinc-300 flex items-center gap-2">
-            <MousePointerClick className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+            <MousePointerClick className="w-3.5 h-3.5 shrink-0" style={{ color: activeBright }} />
             {currentHoveredItem ? (
               <span>
                 <strong className="text-white">{currentHoveredItem.label}</strong>

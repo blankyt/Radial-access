@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef } from 'react';
+import { hexToRgba, mixHex } from '../../utils/themeConfig';
 
 export type ArcaneInnerHubState =
   | 'opening'
@@ -145,12 +146,14 @@ export const ArcaneInnerHubSigil: React.FC<ArcaneInnerHubSigilProps> = ({
     return ticks;
   }, []);
 
-  const primaryStroke = isHovering ? accentBright : 'rgba(226, 232, 240, 0.72)';
+  const highlightColor = mixHex(accentBright, '#ffffff', 0.58);
+  const silverEtched = mixHex('#e2e8f0', accentBright, 0.24);
+  const primaryStroke = isHovering ? accentBright : hexToRgba(silverEtched, 0.75);
   const secondaryStroke = isPendingFolder
-    ? '#e9d5ff'
+    ? highlightColor
     : isHovering
     ? accentBright
-    : 'rgba(183, 142, 240, 0.58)';
+    : hexToRgba(accentBright, 0.62);
   const ringOpacity = dimCoreForLabel ? 0.85 : 1;
 
   return (
@@ -245,8 +248,8 @@ export const ArcaneInnerHubSigil: React.FC<ArcaneInnerHubSigilProps> = ({
           <g key={deg} transform={`rotate(${deg}) translate(0, -44.1)`}>
             <path
               d="M 0 -1.9 L 1.5 0 L 0 1.9 L -1.5 0 Z"
-              fill={isHovering ? accentBright : '#e2e8f0'}
-              fillOpacity={isHovering ? 0.92 : 0.65}
+              fill={isHovering ? accentBright : silverEtched}
+              fillOpacity={isHovering ? 0.92 : 0.68}
             />
           </g>
         ))}
@@ -315,13 +318,13 @@ export const ArcaneInnerHubSigil: React.FC<ArcaneInnerHubSigilProps> = ({
           <path
             d="M -6.5 -47.2 A 47.6 47.6 0 0 1 6.5 -47.2"
             fill="none"
-            stroke="#f3e8ff"
+            stroke={highlightColor}
             strokeWidth="1.6"
             strokeLinecap="round"
           />
           <polygon
             points="0,-51.2 2.4,-46.4 -2.4,-46.4"
-            fill="#f3e8ff"
+            fill={highlightColor}
           />
         </g>
       )}
@@ -390,10 +393,10 @@ export const ArcaneInnerHubSigil: React.FC<ArcaneInnerHubSigilProps> = ({
                 cy="0"
                 r="2.1"
                 fill="rgba(7, 6, 12, 0.96)"
-                stroke={idx === 0 ? '#f3e8ff' : accentBright}
+                stroke={idx === 0 ? highlightColor : accentBright}
                 strokeWidth="0.95"
               />
-              <circle cx="0" cy="0" r="0.7" fill="#f3e8ff" />
+              <circle cx="0" cy="0" r="0.7" fill={highlightColor} />
             </g>
           ))}
         </g>
@@ -450,19 +453,19 @@ export const ArcaneInnerHubSigil: React.FC<ArcaneInnerHubSigilProps> = ({
                 cx="0"
                 cy="0"
                 r="5.2"
-                fill="rgba(123, 79, 176, 0.24)"
+                fill={hexToRgba(accentColor, 0.26)}
                 stroke={accentBright}
                 strokeWidth="1.05"
               />
               {/* Radiant 4-point Core Cross */}
               <path
                 d="M -11.5 0 L -5.5 0 M 5.5 0 L 11.5 0 M 0 -11.5 L 0 -5.5 M 0 5.5 L 0 11.5"
-                stroke="#f3e8ff"
+                stroke={highlightColor}
                 strokeWidth="0.95"
                 strokeLinecap="round"
-                strokeOpacity="0.85"
+                strokeOpacity="0.88"
               />
-              <circle cx="0" cy="0" r="1.85" fill="#f3e8ff" />
+              <circle cx="0" cy="0" r="1.85" fill={highlightColor} />
             </>
           )}
         </g>

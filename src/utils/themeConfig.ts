@@ -16,6 +16,36 @@ export interface ThemeColors {
   hubBg: string;
 }
 
+export function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '').trim();
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean.padEnd(6, '0').slice(0, 6);
+  const num = parseInt(full, 16);
+  if (Number.isNaN(num)) return [123, 79, 176];
+  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+}
+
+export function hexToRgba(hex: string, alpha: number): string {
+  const [r, g, b] = hexToRgb(hex);
+  const a = Math.max(0, Math.min(1, alpha));
+  return `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`;
+}
+
+export function mixHex(hexA: string, hexB: string, t: number): string {
+  const ratio = Math.max(0, Math.min(1, t));
+  const [r1, g1, b1] = hexToRgb(hexA);
+  const [r2, g2, b2] = hexToRgb(hexB);
+  const r = Math.round(r1 + (r2 - r1) * ratio);
+  const g = Math.round(g1 + (g2 - g1) * ratio);
+  const b = Math.round(b1 + (b2 - b1) * ratio);
+  return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
+}
+
 export const THEME_CONFIG: Record<RadialTheme, ThemeColors> = {
   obsidian: {
     bgApp: 'bg-[#050507]',

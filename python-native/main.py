@@ -31,7 +31,7 @@ from typing import List, Dict, Any, Optional, Tuple
 try:
     from PyQt6.QtCore import Qt, QPoint, QPointF, QRectF, QTimer, pyqtSignal, QObject, QSize
     from PyQt6.QtGui import (
-        QPainter, QPainterPath, QColor, QPen, QBrush, QFont,
+        QPainter, QPainterPath, QColor, QPen, QBrush, QFont, QPolygonF,
         QCursor, QIcon, QPixmap, QLinearGradient, QRadialGradient, QFontMetrics
     )
     from PyQt6.QtWidgets import (
@@ -70,21 +70,21 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "slot_count": 8,
         "layout": "auto",
         "settings_hotkey": "<ctrl>+<alt>+s",
-        "outer_radius": 170,
-        "inner_radius": 62,
-        "center_deadzone": 38,
+        "outer_radius": 142,
+        "inner_radius": 48,
+        "center_deadzone": 32,
         "fps_limit": 60,
         "theme": {
-            "name": "Obsidian Sky",
-            "background": "#0b0f19",
-            "background_alpha": 235,
-            "slice_default": "#131b2e",
-            "slice_hover": "#1e293b",
-            "accent_color": "#0284c7",
-            "accent_secondary": "#6366f1",
-            "text_primary": "#f8fafc",
-            "text_secondary": "#94a3b8",
-            "border_color": "#334155"
+            "name": "Arcane Void",
+            "background": "#050508",
+            "background_alpha": 238,
+            "slice_default": "#0c0a14",
+            "slice_hover": "#1b132b",
+            "accent_color": "#7b4fb0",
+            "accent_secondary": "#c09cf2",
+            "text_primary": "#f5f3ff",
+            "text_secondary": "#cbd5e1",
+            "border_color": "#7b4fb0"
         },
         "flick_gestures_enabled": True,
         "hold_to_flick_mode": True,
@@ -291,7 +291,18 @@ SAFE_MODE_ITEMS: List[Dict[str, Any]] = [
 ]
 
 # Preset Color Themes
-THEME_PRESETS: Dict[str, Dict[str, str]] = {
+THEME_PRESETS: Dict[str, Dict[str, Any]] = {
+    "Arcane Void": {
+        "background": "#050508",
+        "background_alpha": 238,
+        "slice_default": "#0c0a14",
+        "slice_hover": "#1b132b",
+        "accent_color": "#7b4fb0",
+        "accent_secondary": "#c09cf2",
+        "text_primary": "#f5f3ff",
+        "text_secondary": "#cbd5e1",
+        "border_color": "#7b4fb0"
+    },
     "Obsidian Sky": {
         "background": "#0b0f19",
         "background_alpha": 235,
@@ -699,17 +710,127 @@ class ActionExecutor:
 
 
 # ============================================================================
-# RADIAL MENU WIDGET (HIGH PERFORMANCE & MEMORY OPTIMIZED)
+# ARCANE MAGIC CIRCLE TUNABLES & VECTOR GLYPH PACK
+# ============================================================================
+
+ARCANE_CIRCLE_CONFIG: Dict[str, Any] = {
+    "accent_color": "#7b4fb0",
+    "accent_bright": "#c09cf2",
+    "glow_intensity": 0.85,
+    "outer_ring_deg_per_sec": 6.2,
+    "middle_ring_deg_per_sec": -10.4,
+    "inner_geom_deg_per_sec": 9.8,
+    "inner_astrolabe_deg_per_sec": -14.5,
+    "hub_outer_deg_per_sec": 13.8,
+    "hub_hex_deg_per_sec": -20.0,
+    "hub_tri_deg_per_sec": 32.7,
+    "hub_core_deg_per_sec": -24.0,
+    "open_duration_sec": 0.25,
+    "close_duration_sec": 0.15,
+    "frame_budget_ms": 22.0,
+}
+
+# (spin_multiplier, pulse_multiplier) by inner hub menu state
+ARCANE_HUB_SPEEDS: Dict[str, Tuple[float, float]] = {
+    "opening": (1.85, 1.50),
+    "open": (1.00, 1.00),
+    "hovering": (2.85, 2.25),
+    "pending_folder": (4.10, 3.10),
+    "closing": (0.00, 0.00),
+}
+
+ARCANE_ROMAN_MARKS = ["XII", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI"]
+
+# Sharp vector geometry in [-10, 10] space: (polylines, circles(cx, cy, r), dots(cx, cy))
+ELDER_FUTHARK_DEFS: List[Dict[str, Any]] = [
+    {"id": "fehu", "lines": [[(-4, -8.5), (-4, 8.5)], [(-4, -3), (4.5, -8)], [(-4, 2), (4.5, -3)]], "dots": [(-4, -8.5), (4.5, -8)]},
+    {"id": "uruz", "lines": [[(-4.5, 8.5), (-4.5, -8), (4.5, -1.5), (4.5, 8.5)]], "dots": [(-4.5, 8.5), (4.5, 8.5)]},
+    {"id": "thurisaz", "lines": [[(-3.5, -8.5), (-3.5, 8.5)], [(-3.5, -3.8), (4.5, 0), (-3.5, 3.8)]], "dots": [(4.5, 0)]},
+    {"id": "ansuz", "lines": [[(-4, -8.5), (-4, 8.5)], [(-4, -7), (4.5, -2)], [(-4, -1.5), (4.5, 3.5)]], "dots": [(4.5, -2), (4.5, 3.5)]},
+    {"id": "raido", "lines": [[(-4, -8.5), (-4, 8.5)], [(-4, -8), (4.5, -3.5), (-4, 0.5), (4.5, 8.5)]], "dots": [(-4, -8.5), (4.5, 8.5)]},
+    {"id": "kenaz", "lines": [[(4, -7.5), (-4.5, 0), (4, 7.5)]], "dots": [(-4.5, 0)]},
+    {"id": "gebo", "lines": [[(-5.2, -7.8), (5.2, 7.8)], [(5.2, -7.8), (-5.2, 7.8)]], "dots": [(0, 0)]},
+    {"id": "wunjo", "lines": [[(-3.5, -8.5), (-3.5, 8.5)], [(-3.5, -8), (4.5, -3.2), (-3.5, 1.2)]], "dots": [(4.5, -3.2)]},
+    {"id": "hagalaz", "lines": [[(-4.5, -8.5), (-4.5, 8.5)], [(4.5, -8.5), (4.5, 8.5)], [(-4.5, -2), (4.5, 2.5)]]},
+    {"id": "nauthiz", "lines": [[(0, -8.5), (0, 8.5)], [(-5.2, -2.5), (5.2, 2.5)]], "dots": [(0, -8.5), (0, 8.5)]},
+    {"id": "isa", "lines": [[(0, -8.5), (0, 8.5)], [(-2.2, -8.5), (2.2, -8.5)], [(-2.2, 8.5), (2.2, 8.5)]], "dots": [(0, 0)]},
+    {"id": "jera", "lines": [[(-1.5, -8), (4, -3.2), (-1.5, 1.6)], [(1.5, -1.6), (-4, 3.2), (1.5, 8)]]},
+    {"id": "eihwaz", "lines": [[(0, -8.5), (0, 8.5)], [(0, -8), (4.5, -4.2)], [(0, 8), (-4.5, 4.2)]], "dots": [(4.5, -4.2), (-4.5, 4.2)]},
+    {"id": "perthro", "lines": [[(-4, -8.5), (-4, 8.5)], [(-4, -8), (4.2, -4.2), (-0.5, -1.4)], [(-4, 8), (4.2, 4.2), (-0.5, 1.4)]]},
+    {"id": "algiz", "lines": [[(0, -8.5), (0, 8.5)], [(0, -1.2), (-5.2, -7.2)], [(0, -1.2), (5.2, -7.2)]], "dots": [(-5.2, -7.2), (5.2, -7.2), (0, -8.5)]},
+    {"id": "sowilo", "lines": [[(4, -8), (-3.8, -1), (3.8, 1), (-4, 8)]], "dots": [(4, -8), (-4, 8)]},
+    {"id": "tiwaz", "lines": [[(0, -8), (0, 8.5)], [(-5.2, -2.8), (0, -8), (5.2, -2.8)]], "dots": [(0, -8)]},
+    {"id": "berkano", "lines": [[(-3.8, -8.5), (-3.8, 8.5)], [(-3.8, -8), (4, -3.8), (-3.8, 0), (4, 4.2), (-3.8, 8)]]},
+    {"id": "ehwaz", "lines": [[(-4.8, -8.5), (-4.8, 8.5)], [(4.8, -8.5), (4.8, 8.5)], [(-4.8, -8), (0, -2), (4.8, -8)]]},
+    {"id": "mannaz", "lines": [[(-4.8, -8.5), (-4.8, 8.5)], [(4.8, -8.5), (4.8, 8.5)], [(-4.8, -7.8), (4.8, 1.2)], [(4.8, -7.8), (-4.8, 1.2)]]},
+    {"id": "laguz", "lines": [[(-3.5, -8.5), (-3.5, 8.5)], [(-3.5, -8), (4.5, -2.2)]], "dots": [(-3.5, 8.5), (4.5, -2.2)]},
+    {"id": "ingwaz", "lines": [[(0, -6.2), (5.2, 0), (0, 6.2), (-5.2, 0), (0, -6.2)]], "dots": [(0, 0)]},
+    {"id": "othala", "lines": [[(0, -8), (4.8, -2.8), (-4.8, 8)], [(0, -8), (-4.8, -2.8), (4.8, 8)]], "dots": [(0, -8)]},
+    {"id": "dagaz", "lines": [[(-4.8, -7.8), (-4.8, 7.8), (4.8, -7.8), (4.8, 7.8), (-4.8, -7.8)]]},
+]
+
+ALCHEMICAL_DEFS: List[Dict[str, Any]] = [
+    {"id": "alch-fire", "lines": [[(0, -7.5), (6.8, 5.2), (-6.8, 5.2), (0, -7.5)]], "dots": [(0, 1.2)]},
+    {"id": "alch-water", "lines": [[(-6.8, -5.2), (6.8, -5.2), (0, 7.5), (-6.8, -5.2)]], "dots": [(0, -1.2)]},
+    {"id": "alch-air", "lines": [[(0, -7.5), (6.8, 5.2), (-6.8, 5.2), (0, -7.5)], [(-5.4, -0.8), (5.4, -0.8)]]},
+    {"id": "alch-earth", "lines": [[(-6.8, -5.2), (6.8, -5.2), (0, 7.5), (-6.8, -5.2)], [(-5.4, 0.8), (5.4, 0.8)]]},
+    {"id": "alch-salt", "circles": [(0.0, 0.0, 6.2)], "lines": [[(-6.2, 0), (6.2, 0)]]},
+    {"id": "alch-sulphur", "lines": [[(0, -7.8), (5.2, 0.4), (-5.2, 0.4), (0, -7.8)], [(0, 0.4), (0, 8.2)], [(-3.8, 4.8), (3.8, 4.8)]]},
+    {"id": "alch-mercury", "circles": [(0.0, 0.0, 4.2)], "lines": [[(-4.8, -7.4), (-2.2, -5.0), (0, -4.3), (2.2, -5.0), (4.8, -7.4)], [(0, 4.2), (0, 8.8)], [(-3.4, 6.6), (3.4, 6.6)]]},
+    {"id": "alch-sol", "circles": [(0.0, 0.0, 6.2)], "dots": [(0, 0)]},
+]
+
+_GLYPH_PATH_CACHE: Dict[str, Tuple[QPainterPath, List[Tuple[float, float]]]] = {}
+
+
+def get_cached_glyph_path(glyph_def: Dict[str, Any]) -> Tuple[QPainterPath, List[Tuple[float, float]]]:
+    gid = glyph_def["id"]
+    if gid in _GLYPH_PATH_CACHE:
+        return _GLYPH_PATH_CACHE[gid]
+
+    path = QPainterPath()
+    for poly in glyph_def.get("lines", []):
+        if not poly:
+            continue
+        path.moveTo(poly[0][0], poly[0][1])
+        for px, py in poly[1:]:
+            path.lineTo(px, py)
+    for cx, cy, r in glyph_def.get("circles", []):
+        path.addEllipse(QPointF(cx, cy), r, r)
+
+    dots = list(glyph_def.get("dots", []))
+    _GLYPH_PATH_CACHE[gid] = (path, dots)
+    return path, dots
+
+
+def _shortest_angle_diff(a: float, b: float) -> float:
+    return abs((((a - b) % 360.0) + 540.0) % 360.0 - 180.0)
+
+
+def _mix_qcolor(c1: QColor, c2: QColor, t: float) -> QColor:
+    t = max(0.0, min(1.0, float(t)))
+    return QColor(
+        int(round(c1.red() + (c2.red() - c1.red()) * t)),
+        int(round(c1.green() + (c2.green() - c1.green()) * t)),
+        int(round(c1.blue() + (c2.blue() - c1.blue()) * t)),
+        int(round(c1.alpha() + (c2.alpha() - c1.alpha()) * t)),
+    )
+
+
+# ============================================================================
+# RADIAL MENU WIDGET (ARCANE MAGIC CIRCLE & ZERO-IDLE MEMORY OPTIMIZED)
 # ============================================================================
 
 class RadialMenuWidget(QWidget):
     """
-    High-performance, anti-aliased native radial overlay window.
+    High-performance, anti-aliased native Arcane Magic Circle radial overlay.
     Features:
-    - Cached QPainterPath pie sector geometries (prevents per-frame path regeneration).
-    - Sleep-mode timers (anim_timer stops when window is hidden).
-    - Mouse flick gestures with bounded velocity trail buffer.
-    - Safe Mode visual banner when running in fallback diagnostics mode.
+    - Layered concentric rings with Elder Futhark runes, Roman numerals, satellite sigils,
+      and sacred octagram/astrolabe mandala cached in QPainterPaths.
+    - Animated multi-layered alchemical inner-hub sigil that smoothly shifts speed & pulse
+      across opening, open, hovering, and pending-folder states without angle snapping.
+    - Offscreen QPixmap ambient bloom cache + auto-throttling 60fps -> 30fps on slow frames.
+    - Zero-idle footprint: anim_timer halts immediately on hide and trims working set memory.
     """
     def __init__(self, config: Dict[str, Any], is_safe_mode: bool, bridge: SignalBridge):
         super().__init__()
@@ -726,18 +847,19 @@ class RadialMenuWidget(QWidget):
         # Submenu navigation stack: list of (parent_title, items_list)
         self.menu_stack: List[Tuple[str, List[Dict[str, Any]]]] = []
 
-        # Dimensions (clamp slot_count 4..16; ensure 510px canvas for dual-ring so outer ring never clips)
+        # Dimensions (clamp slot_count 4..16)
         self.slot_count = max(4, min(16, int(self.settings.get("slot_count", len(self.root_items) or 8))))
         if not self.is_safe_mode:
             self.root_items = self.root_items[:self.slot_count]
         self.current_items: List[Dict[str, Any]] = list(self.root_items)
         self.current_title: str = "Safe Mode" if self.is_safe_mode else self.settings.get("app_name", "Radial Access")
 
-        self.outer_radius = self.settings.get("outer_radius", 170)
-        self.inner_radius = self.settings.get("inner_radius", 62)
-        self.deadzone_radius = self.settings.get("center_deadzone", 38)
-        base_max_r = max(self.outer_radius, 210) if (self.slot_count > 12 or len(self.current_items) > 12) else self.outer_radius
-        self.dialog_size = (base_max_r + 45) * 2
+        self.outer_radius = self.settings.get("outer_radius", 142)
+        self.inner_radius = self.settings.get("inner_radius", 48)
+        self.deadzone_radius = self.settings.get("center_deadzone", 32)
+        is_dual_init = self.slot_count > 12 or len(self.current_items) > 12
+        wheel_r = self._compute_wheel_radius(is_dual_init)
+        self.dialog_size = int((wheel_r + 50.0) * 2)
         self.center_pt = QPointF(self.dialog_size / 2.0, self.dialog_size / 2.0)
 
         # Hover & Flick Gesture state (bounded to max 8 samples)
@@ -748,10 +870,35 @@ class RadialMenuWidget(QWidget):
         self._flick_cooldown_until = 0.0
         self._tooltip_shown_for_hover = False
         self._subfolder_dwell_triggered_for = -1
+        self._pending_folder_index = -1
 
-        # Memory Optimization: Cached Sector Paths dictionary
-        # Key: (count, inner_radius, outer_radius, is_hovered) -> QPainterPath
-        self._path_cache: Dict[Tuple[int, int, int, int, bool], QPainterPath] = {}
+        # Arcane Ring & Inner Hub continuous rotation accumulators (zero snap on speed shifts)
+        self._outer_angle = 0.0
+        self._middle_angle = 0.0
+        self._inner_angle = 0.0
+        self._astrolabe_angle = 0.0
+        self._hub_outer_angle = 0.0
+        self._hub_hex_angle = 0.0
+        self._hub_tri_angle = 0.0
+        self._hub_core_angle = 0.0
+        self._hub_pulse_phase = 0.0
+
+        # Open/Close lifecycle transitions
+        self._opening = False
+        self._open_start_time = 0.0
+        self._open_progress = 1.0
+        self._closing = False
+        self._close_start_time = 0.0
+        self._close_progress = 1.0
+        self._last_tick_time = 0.0
+        self._slow_frame_streak = 0
+        self._throttled_30fps = False
+
+        # Pre-computed Arcane Geometry & Offscreen Bloom Cache
+        self._arcane_cache: Optional[Dict[str, Any]] = None
+        self._arcane_cache_key: Optional[Tuple[int, int, int, bool]] = None
+        self._aura_pixmap: Optional[QPixmap] = None
+        self._aura_pixmap_key: Optional[Tuple[int, str, str]] = None
 
         # Configure Frameless Window
         self.setWindowFlags(
@@ -760,28 +907,298 @@ class RadialMenuWidget(QWidget):
             Qt.WindowType.Tool
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setMouseTracking(True)
+        self.setMouseTracking(False)
         self.resize(int(self.dialog_size), int(self.dialog_size))
 
-        # Lightweight Dwell Timer (Only active when widget is VISIBLE, zero ripple frame bloat)
+        # Animation Timer (ONLY active while visible; immediately stopped on hide)
         self.anim_timer = QTimer(self)
-        self.anim_timer.setInterval(50)
+        self.anim_timer.setInterval(self._target_timer_interval_ms())
         self.anim_timer.timeout.connect(self.on_anim_tick)
 
-        # Idle Memory Watchdog Timer (Triggers gc.collect and trims memory when hidden)
+        # Single-Shot Idle Memory Trim Timer (fires once after close; zero periodic background wakeups)
         self.idle_memory_timer = QTimer(self)
-        self.idle_memory_timer.setInterval(60000)  # Every 60 seconds
+        self.idle_memory_timer.setSingleShot(True)
+        self.idle_memory_timer.setInterval(1500)
         self.idle_memory_timer.timeout.connect(self.on_idle_memory_check)
-        self.idle_memory_timer.start()
+
+    def _target_timer_interval_ms(self) -> int:
+        if self.is_safe_mode:
+            return 50
+        fps = int(self.settings.get("fps_limit", 60))
+        if fps <= 15:
+            return 66
+        if fps <= 30 or self._throttled_30fps:
+            return 33
+        return 16
+
+    def _compute_wheel_radius(self, is_dual: bool) -> float:
+        base_out = float(self.outer_radius)
+        if is_dual:
+            return max(218.0, base_out * 1.48)
+        return max(192.0, base_out * 1.38)
+
+    def _compute_hub_radius(self, is_dual: bool) -> float:
+        if is_dual:
+            return 42.0
+        return max(46.0, min(58.0, float(self.inner_radius) * 0.98))
 
     def _update_canvas_for_count(self, item_count: int):
-        """Ensures window canvas is large enough for single or dual-ring layouts without clipping."""
-        needed_r = max(self.outer_radius, 210) if (item_count > 12 or self.slot_count > 12) else self.outer_radius
-        target_size = (needed_r + 45) * 2
-        if int(target_size) != int(self.dialog_size):
+        """Ensures window canvas fits single or dual-ring arcane magic circle without clipping."""
+        is_dual = item_count > 12 or self.slot_count > 12
+        wheel_r = self._compute_wheel_radius(is_dual)
+        target_size = int((wheel_r + 50.0) * 2)
+        if target_size != int(self.dialog_size):
             self.dialog_size = target_size
             self.center_pt = QPointF(self.dialog_size / 2.0, self.dialog_size / 2.0)
             self.resize(int(self.dialog_size), int(self.dialog_size))
+            self._arcane_cache = None
+            self._aura_pixmap = None
+
+    def _get_arcane_geometry(self, wheel_r: float, hub_r: float, is_dual: bool) -> Dict[str, Any]:
+        key = (int(round(wheel_r)), int(round(hub_r)), int(self.dialog_size), is_dual)
+        if self._arcane_cache is not None and self._arcane_cache_key == key:
+            return self._arcane_cache
+
+        outer_r = wheel_r
+        outer_inner_r = wheel_r * 0.948
+        roman_r = wheel_r * 0.974
+        outer_rune_r = wheel_r * 0.883
+
+        middle_outer_r = wheel_r * 0.800
+        middle_inner_r = wheel_r * 0.728
+        middle_rune_r = wheel_r * 0.764
+        satellite_r = wheel_r * 0.800
+
+        node_orbit_single_r = wheel_r * 0.650
+        node_orbit_dual_inner_r = wheel_r * 0.475
+        node_orbit_dual_outer_r = wheel_r * 0.785
+
+        inner_astrolabe_r = wheel_r * 0.484
+        inner_geom_r = wheel_r * 0.432
+        inner_core_r = wheel_r * 0.344
+        hub_collar_r = hub_r + 6.5
+
+        # 72 degree ticks cached into 2 QPainterPaths (origin 0,0)
+        major_ticks_path = QPainterPath()
+        minor_ticks_path = QPainterPath()
+        for i in range(72):
+            ang = math.radians(i * 5.0 - 90.0)
+            major = (i % 6 == 0)
+            medium = (not major) and (i % 3 == 0)
+            r_start = outer_r
+            r_end = (outer_inner_r - 5.0) if major else ((outer_inner_r - 1.5) if medium else (outer_r - 3.5))
+            cos_a, sin_a = math.cos(ang), math.sin(ang)
+            target_path = major_ticks_path if major else minor_ticks_path
+            target_path.moveTo(r_start * cos_a, r_start * sin_a)
+            target_path.lineTo(r_end * cos_a, r_end * sin_a)
+
+        # 24 Elder Futhark outer rune placements + separator dots
+        outer_rune_scale = max(0.56, wheel_r * 0.0031)
+        outer_runes = []
+        step_outer = 360.0 / len(ELDER_FUTHARK_DEFS)
+        for idx, gdef in enumerate(ELDER_FUTHARK_DEFS):
+            deg = idx * step_outer
+            rad = math.radians(deg - 90.0)
+            dot_rad = math.radians(deg + step_outer / 2.0 - 90.0)
+            outer_runes.append({
+                "def": gdef,
+                "angle": deg,
+                "x": outer_rune_r * math.cos(rad),
+                "y": outer_rune_r * math.sin(rad),
+                "scale": outer_rune_scale,
+                "dot_x": outer_rune_r * math.cos(dot_rad),
+                "dot_y": outer_rune_r * math.sin(dot_rad),
+            })
+
+        # 12 Roman numerals around outer double ring
+        roman_marks = []
+        for idx, lbl in enumerate(ARCANE_ROMAN_MARKS):
+            deg = idx * 30.0
+            rad = math.radians(deg - 90.0)
+            roman_marks.append({
+                "label": lbl,
+                "angle": deg,
+                "x": roman_r * math.cos(rad),
+                "y": roman_r * math.sin(rad),
+            })
+
+        # 18 Middle ring alchemical/rune placements + 6 Satellite Sigil circles
+        combined_glyphs = ALCHEMICAL_DEFS + ELDER_FUTHARK_DEFS
+        middle_rune_scale = max(0.48, wheel_r * 0.00265)
+        middle_runes = []
+        for idx in range(18):
+            deg = idx * 20.0 + 10.0
+            rad = math.radians(deg - 90.0)
+            gdef = combined_glyphs[(idx * 3) % len(combined_glyphs)]
+            middle_runes.append({
+                "def": gdef,
+                "angle": deg,
+                "x": middle_rune_r * math.cos(rad),
+                "y": middle_rune_r * math.sin(rad),
+                "scale": middle_rune_scale,
+            })
+
+        sat_r = max(7.5, wheel_r * 0.044)
+        satellites = []
+        for idx in range(6):
+            deg = idx * 60.0 + 30.0
+            rad = math.radians(deg - 90.0)
+            gdef = ALCHEMICAL_DEFS[idx % len(ALCHEMICAL_DEFS)]
+            satellites.append({
+                "def": gdef,
+                "angle": deg,
+                "x": satellite_r * math.cos(rad),
+                "y": satellite_r * math.sin(rad),
+                "r": sat_r,
+            })
+
+        # Center Sacred Octagram Mandala (origin 0,0)
+        sq_a_path = QPainterPath()
+        sq_b_path = QPainterPath()
+        pts_a = [(inner_geom_r * math.cos(math.radians(i * 90.0 - 90.0)), inner_geom_r * math.sin(math.radians(i * 90.0 - 90.0))) for i in range(4)]
+        pts_b = [(inner_geom_r * math.cos(math.radians(i * 90.0 - 45.0)), inner_geom_r * math.sin(math.radians(i * 90.0 - 45.0))) for i in range(4)]
+        sq_a_path.moveTo(*pts_a[0])
+        for p in pts_a[1:]:
+            sq_a_path.lineTo(*p)
+        sq_a_path.closeSubpath()
+
+        sq_b_path.moveTo(*pts_b[0])
+        for p in pts_b[1:]:
+            sq_b_path.lineTo(*p)
+        sq_b_path.closeSubpath()
+
+        petals_path = QPainterPath()
+        connectors_path = QPainterPath()
+        diamond_pts: List[QPointF] = []
+        for i in range(8):
+            ang_deg = i * 45.0
+            rad = math.radians(ang_deg - 90.0)
+            nx = inner_geom_r * math.cos(rad)
+            ny = inner_geom_r * math.sin(rad)
+            diamond_pts.append(QPointF(nx, ny))
+
+            next_rad = math.radians(ang_deg + 45.0 - 90.0)
+            p2x = inner_geom_r * math.cos(next_rad)
+            p2y = inner_geom_r * math.sin(next_rad)
+
+            mid_rad = math.radians(ang_deg + 22.5 - 90.0)
+            cx_ctrl = (inner_core_r * 0.96) * math.cos(mid_rad)
+            cy_ctrl = (inner_core_r * 0.96) * math.sin(mid_rad)
+            petals_path.moveTo(nx, ny)
+            petals_path.quadTo(cx_ctrl, cy_ctrl, p2x, p2y)
+
+            in_x = hub_collar_r * math.cos(rad)
+            in_y = hub_collar_r * math.sin(rad)
+            connectors_path.moveTo(in_x, in_y)
+            connectors_path.lineTo(nx, ny)
+
+        # Astrolabe arcs & cardinal spear finials (origin 0,0)
+        astrolabe_arcs_path = QPainterPath()
+        astro_rect = QRectF(-inner_astrolabe_r, -inner_astrolabe_r, inner_astrolabe_r * 2, inner_astrolabe_r * 2)
+        for q in range(4):
+            start_deg = q * 90.0 + 18.0
+            astrolabe_arcs_path.arcMoveTo(astro_rect, -start_deg + 90.0)
+            astrolabe_arcs_path.arcTo(astro_rect, -start_deg + 90.0, -54.0)
+
+        finial_unit = QPainterPath()
+        finial_unit.moveTo(0.0, -5.8)
+        finial_unit.lineTo(2.4, 0.0)
+        finial_unit.lineTo(0.0, 3.6)
+        finial_unit.lineTo(-2.4, 0.0)
+        finial_unit.closeSubpath()
+
+        astrolabe_finials = []
+        for idx in range(4):
+            deg = idx * 90.0
+            rad = math.radians(deg - 90.0)
+            astrolabe_finials.append({
+                "x": inner_astrolabe_r * math.cos(rad),
+                "y": inner_astrolabe_r * math.sin(rad),
+                "angle": deg,
+            })
+
+        roman_font = QFont("Cinzel", 7)
+        if not QFontMetrics(roman_font).inFont('X'):
+            roman_font = QFont("Georgia", 7, QFont.Weight.DemiBold)
+        roman_font.setBold(True)
+
+        geom = {
+            "outer_r": outer_r,
+            "outer_inner_r": outer_inner_r,
+            "roman_r": roman_r,
+            "outer_rune_r": outer_rune_r,
+            "middle_outer_r": middle_outer_r,
+            "middle_inner_r": middle_inner_r,
+            "middle_rune_r": middle_rune_r,
+            "satellite_r": satellite_r,
+            "node_orbit_single_r": node_orbit_single_r,
+            "node_orbit_dual_inner_r": node_orbit_dual_inner_r,
+            "node_orbit_dual_outer_r": node_orbit_dual_outer_r,
+            "inner_astrolabe_r": inner_astrolabe_r,
+            "inner_geom_r": inner_geom_r,
+            "inner_core_r": inner_core_r,
+            "hub_r": hub_r,
+            "hub_collar_r": hub_collar_r,
+            "major_ticks_path": major_ticks_path,
+            "minor_ticks_path": minor_ticks_path,
+            "outer_runes": outer_runes,
+            "roman_marks": roman_marks,
+            "roman_font": roman_font,
+            "middle_runes": middle_runes,
+            "satellites": satellites,
+            "sq_a_path": sq_a_path,
+            "sq_b_path": sq_b_path,
+            "petals_path": petals_path,
+            "connectors_path": connectors_path,
+            "diamond_pts": diamond_pts,
+            "astrolabe_arcs_path": astrolabe_arcs_path,
+            "finial_unit": finial_unit,
+            "astrolabe_finials": astrolabe_finials,
+        }
+        self._arcane_cache = geom
+        self._arcane_cache_key = key
+        return geom
+
+    def _get_aura_pixmap(self, wheel_r: float, accent_hex: str, bg_hex: str) -> QPixmap:
+        key = (int(self.dialog_size), accent_hex, bg_hex)
+        if self._aura_pixmap is not None and self._aura_pixmap_key == key:
+            return self._aura_pixmap
+
+        size = int(self.dialog_size)
+        pix = QPixmap(size, size)
+        pix.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pix)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        center = QPointF(size / 2.0, size / 2.0)
+
+        accent_c = QColor(accent_hex)
+        bg_c = QColor(bg_hex)
+
+        # Soft outer theme-colored ambient bloom
+        bloom_r = wheel_r + 36.0
+        bloom = QRadialGradient(center, bloom_r)
+        bloom.setColorAt(0.0, QColor(accent_c.red(), accent_c.green(), accent_c.blue(), 82))
+        bloom.setColorAt(0.55, QColor(accent_c.red(), accent_c.green(), accent_c.blue(), 26))
+        bloom.setColorAt(1.0, QColor(0, 0, 0, 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(bloom)
+        p.drawEllipse(center, bloom_r, bloom_r)
+
+        # Near-black arcane disc backdrop tinted subtly by the active theme
+        disc_center = _mix_qcolor(bg_c, accent_c, 0.14)
+        disc_r = wheel_r + 10.0
+        disc = QRadialGradient(center, disc_r)
+        disc.setColorAt(0.0, QColor(disc_center.red(), disc_center.green(), disc_center.blue(), 242))
+        disc.setColorAt(0.62, QColor(bg_c.red(), bg_c.green(), bg_c.blue(), 228))
+        disc.setColorAt(0.92, QColor(max(4, bg_c.red() // 2), max(4, bg_c.green() // 2), max(6, bg_c.blue() // 2), 195))
+        disc.setColorAt(1.0, QColor(5, 5, 9, 0))
+        p.setBrush(disc)
+        p.drawEllipse(center, disc_r, disc_r)
+        p.end()
+
+        self._aura_pixmap = pix
+        self._aura_pixmap_key = key
+        return pix
 
     def reload_config(self, new_config: Dict[str, Any], is_safe_mode: bool = False):
         """Applies refreshed configuration and clears cached geometries."""
@@ -794,22 +1211,24 @@ class RadialMenuWidget(QWidget):
         else:
             self.root_items = list(new_config.get("items", []))[:self.slot_count]
 
-        self.outer_radius = self.settings.get("outer_radius", 170)
-        self.inner_radius = self.settings.get("inner_radius", 62)
-        self.deadzone_radius = self.settings.get("center_deadzone", 38)
+        self.outer_radius = self.settings.get("outer_radius", 142)
+        self.inner_radius = self.settings.get("inner_radius", 48)
+        self.deadzone_radius = self.settings.get("center_deadzone", 32)
         self._update_canvas_for_count(len(self.root_items))
 
         self.menu_stack.clear()
         self.current_items = list(self.root_items)
         self.current_title = "Safe Mode" if self.is_safe_mode else self.settings.get("app_name", "Radial Access")
 
-        # Invalidate geometry path cache
-        self._path_cache.clear()
+        self._arcane_cache = None
+        self._aura_pixmap = None
+        self._throttled_30fps = False
+        self.anim_timer.setInterval(self._target_timer_interval_ms())
         self.update()
 
     def show_at_cursor(self):
-        """Centers radial wheel directly on cursor coordinates (or toggles closed if already open)."""
-        if self.isVisible():
+        """Centers radial wheel directly on cursor coordinates (or closes if already open)."""
+        if self.isVisible() and not self._closing:
             self.hide_menu()
             return
 
@@ -838,64 +1257,156 @@ class RadialMenuWidget(QWidget):
         tx = int(cursor_pos.x() - self.dialog_size / 2)
         ty = int(cursor_pos.y() - self.dialog_size / 2)
 
-        # Clamp inside target screen boundaries
         tx = max(screen_geo.left(), min(tx, screen_geo.right() - int(self.dialog_size)))
         ty = max(screen_geo.top(), min(ty, screen_geo.bottom() - int(self.dialog_size)))
 
         self.move(tx, ty)
         self.hovered_index = -1
+        self._pending_folder_index = -1
         self.mouse_trail.clear()
         self._suppress_next_release = False
         self._flick_cooldown_until = 0.0
         self._tooltip_shown_for_hover = False
+        self._closing = False
+        self._close_progress = 1.0
+
+        now = time.time()
+        self._last_tick_time = now
+        if self.is_safe_mode:
+            self._opening = False
+            self._open_progress = 1.0
+        else:
+            self._opening = True
+            self._open_start_time = now
+            self._open_progress = 0.0
+
+        if self.idle_memory_timer.isActive():
+            self.idle_memory_timer.stop()
+
+        self.setMouseTracking(True)
         self.show()
         self.raise_()
-
         self.activateWindow()
 
-        # Start dwell timer ONLY while visible (CPU & battery conservation)
+        # Start animation timer ONLY while visible
+        self.anim_timer.setInterval(self._target_timer_interval_ms())
         if not self.anim_timer.isActive():
             self.anim_timer.start()
 
-    def hide_menu(self):
-        """Hides menu, stops animation timers, and performs memory trim if enabled."""
+    def _finalize_hide(self):
+        """Completes close lifecycle: hides window, halts timer, disables mouse tracking, trims memory once."""
+        self.setMouseTracking(False)
         self.hide()
-        # Immediately halt dwell timer to save CPU
         if self.anim_timer.isActive():
             self.anim_timer.stop()
 
+        self._opening = False
+        self._closing = False
+        self._open_progress = 1.0
+        self._close_progress = 1.0
         self.menu_stack.clear()
         self.current_items = list(self.root_items)
         self.current_title = "Safe Mode" if self.is_safe_mode else self.settings.get("app_name", "Radial Access")
         self.hovered_index = -1
+        self._pending_folder_index = -1
         self.mouse_trail.clear()
         self._suppress_next_release = False
         self._flick_cooldown_until = 0.0
         self._tooltip_shown_for_hover = False
 
-        # Quick memory trim when returning to background
         if self.settings.get("auto_trim_memory", True):
-            QTimer.singleShot(1500, trim_process_memory)
+            self.idle_memory_timer.start()
+
+    def hide_menu(self, animate: bool = True):
+        """Triggers quick 150ms reverse close animation (or instant hide) -> _finalize_hide."""
+        if not self.isVisible():
+            return
+        if not animate or self.is_safe_mode or ARCANE_CIRCLE_CONFIG["close_duration_sec"] <= 0:
+            self._finalize_hide()
+            return
+        if self._closing:
+            return
+        self._opening = False
+        self._closing = True
+        self._close_start_time = time.time()
+        self._close_progress = 1.0
+        if not self.anim_timer.isActive():
+            self.anim_timer.start()
 
     def on_idle_memory_check(self):
         """Runs periodic garbage collection when application is idle in the background."""
         if not self.isVisible() and self.settings.get("auto_trim_memory", True):
             trim_process_memory()
 
+    def _current_hub_state(self) -> str:
+        if self._closing:
+            return "closing"
+        if self._pending_folder_index >= 0:
+            return "pending_folder"
+        if 0 <= self.hovered_index < len(self.current_items):
+            return "hovering"
+        if self._opening:
+            return "opening"
+        return "open"
+
     def on_anim_tick(self):
         if not self.isVisible():
             self.anim_timer.stop()
             return
 
-        # Repaint ONCE when hover tooltip dwell delay elapses (avoids continuous 60fps repaints)
         now = time.time()
+        raw_dt = now - self._last_tick_time if self._last_tick_time > 0 else 0.016
+        self._last_tick_time = now
+        dt = min(0.1, max(0.0, raw_dt))
+
+        # Auto-cap to 30fps if frame time repeatedly exceeds 22ms budget
+        if (raw_dt * 1000.0) > ARCANE_CIRCLE_CONFIG["frame_budget_ms"] and raw_dt < 0.2:
+            self._slow_frame_streak += 1
+            if self._slow_frame_streak >= 3 and not self._throttled_30fps:
+                self._throttled_30fps = True
+                self.anim_timer.setInterval(self._target_timer_interval_ms())
+        elif (raw_dt * 1000.0) <= 17.5:
+            self._slow_frame_streak = 0
+
+        # Open / Close transitions
+        if self._opening:
+            dur = ARCANE_CIRCLE_CONFIG["open_duration_sec"]
+            self._open_progress = min(1.0, (now - self._open_start_time) / max(0.01, dur))
+            if self._open_progress >= 1.0:
+                self._opening = False
+
+        if self._closing:
+            dur = ARCANE_CIRCLE_CONFIG["close_duration_sec"]
+            t = min(1.0, (now - self._close_start_time) / max(0.01, dur))
+            self._close_progress = max(0.0, 1.0 - t)
+            self.update()
+            if t >= 1.0:
+                self._finalize_hide()
+            return
+
+        # Continuous ring rotation & state-reactive inner hub speed/pulse (zero snap!)
+        if not self.is_safe_mode:
+            self._outer_angle = (self._outer_angle + ARCANE_CIRCLE_CONFIG["outer_ring_deg_per_sec"] * dt) % 360.0
+            self._middle_angle = (self._middle_angle + ARCANE_CIRCLE_CONFIG["middle_ring_deg_per_sec"] * dt) % 360.0
+            self._inner_angle = (self._inner_angle + ARCANE_CIRCLE_CONFIG["inner_geom_deg_per_sec"] * dt) % 360.0
+            self._astrolabe_angle = (self._astrolabe_angle + ARCANE_CIRCLE_CONFIG["inner_astrolabe_deg_per_sec"] * dt) % 360.0
+
+            hub_state = self._current_hub_state()
+            spin_mult, pulse_mult = ARCANE_HUB_SPEEDS.get(hub_state, (1.0, 1.0))
+            self._hub_outer_angle = (self._hub_outer_angle + ARCANE_CIRCLE_CONFIG["hub_outer_deg_per_sec"] * spin_mult * dt) % 360.0
+            self._hub_hex_angle = (self._hub_hex_angle + ARCANE_CIRCLE_CONFIG["hub_hex_deg_per_sec"] * spin_mult * dt) % 360.0
+            self._hub_tri_angle = (self._hub_tri_angle + ARCANE_CIRCLE_CONFIG["hub_tri_deg_per_sec"] * spin_mult * 1.12 * dt) % 360.0
+            self._hub_core_angle = (self._hub_core_angle + ARCANE_CIRCLE_CONFIG["hub_core_deg_per_sec"] * spin_mult * dt) % 360.0
+            self._hub_pulse_phase = (self._hub_pulse_phase + (2.0 * math.pi / 2.8) * pulse_mult * dt) % (2.0 * math.pi)
+
+        # Hover tooltip dwell flag
         if (0 <= self.hovered_index < len(self.current_items) or self.hovered_index == -3) and not self._tooltip_shown_for_hover:
             delay = self.settings.get("hover_tooltip_delay", 0.35)
             if (now - self.hover_start_time) >= delay:
                 self._tooltip_shown_for_hover = True
-                self.update()
 
-        # Debounced hover-to-open subfolder: wait for dwell delay before opening & triggering feedback
+        # Debounced hover-to-open subfolder: wait for dwell delay before entering subfolder
+        self._pending_folder_index = -1
         if (
             self.settings.get("hover_to_open_subfolder", True)
             and 0 <= self.hovered_index < len(self.current_items)
@@ -909,51 +1420,17 @@ class RadialMenuWidget(QWidget):
                 if (now - self.hover_start_time) >= sub_delay:
                     self._subfolder_dwell_triggered_for = self.hovered_index
                     self.trigger_slot(self.hovered_index)
+                    return
+                else:
+                    self._pending_folder_index = self.hovered_index
 
-    def get_sector_path(self, index: int, count: int, is_hovered: bool) -> QPainterPath:
-        """Returns cached QPainterPath wedge geometry or creates and caches it."""
-        is_dual = count > 12
-        cache_key = (count, int(self.inner_radius), int(self.outer_radius), index, is_hovered, is_dual)
-        if cache_key in self._path_cache:
-            return self._path_cache[cache_key]
-
-        if is_dual:
-            ring = 0 if index < 8 else 1
-            s = index % 8
-            slice_span = 360.0 / 8.0
-            start_angle_deg = (s * slice_span) - (slice_span / 2.0) - 90.0
-            sweep_angle_deg = slice_span
-            cur_inner = 46.0 if ring == 0 else 132.0
-            cur_outer = (126.0 if ring == 0 else 210.0) + (5.0 if is_hovered else 0.0)
-        else:
-            slice_span = 360.0 / count
-            start_angle_deg = (index * slice_span) - (slice_span / 2.0) - 90.0
-            sweep_angle_deg = slice_span
-            cur_outer = self.outer_radius + (8.0 if is_hovered else 0.0)
-            cur_inner = self.inner_radius
-
-        cx, cy = self.center_pt.x(), self.center_pt.y()
-        outer_rect = QRectF(cx - cur_outer, cy - cur_outer, cur_outer * 2, cur_outer * 2)
-        inner_rect = QRectF(cx - cur_inner, cy - cur_inner, cur_inner * 2, cur_inner * 2)
-
-        path = QPainterPath()
-        path.arcMoveTo(outer_rect, -start_angle_deg)
-        path.arcTo(outer_rect, -start_angle_deg, -sweep_angle_deg)
-        path.arcTo(inner_rect, -(start_angle_deg + sweep_angle_deg), sweep_angle_deg)
-        path.closeSubpath()
-
-        # Keep cache bounded to max 256 paths
-        if len(self._path_cache) > 256:
-            self._path_cache.clear()
-
-        self._path_cache[cache_key] = path
-        return path
+        self.update()
 
     def get_slot_at_pos(self, pt: QPointF, allow_overshoot: bool = False) -> int:
         """
-        Calculates slot index from coordinates: -2 for center hub, -1 for outside.
-        Implements dual-ring selection (8 inner + 8 outer) with 45 deg sectors when count > 12,
-        radial hysteresis at 130px, angular hysteresis, and infinite outer capture on flicks.
+        Calculates slot index from coordinates: -3 for inner hub core (Settings),
+        -2 for outer center hub (Back/Close), -1 for outside.
+        Preserves infinite outer capture on flicks and 45 deg dual-ring selection.
         """
         dx = pt.x() - self.center_pt.x()
         dy = pt.y() - self.center_pt.y()
@@ -964,18 +1441,19 @@ class RadialMenuWidget(QWidget):
             return -1
 
         is_dual = count > 12
-        hub_limit = 28.0 if is_dual else min(self.deadzone_radius, self.inner_radius)
+        wheel_r = self._compute_wheel_radius(is_dual)
+        hub_r = self._compute_hub_radius(is_dual)
+        hub_limit = 28.0 if is_dual else min(max(36.0, float(self.deadzone_radius)), hub_r)
         if dist < hub_limit:
-            if not self.menu_stack and dist <= 16.0:
-                return -3  # Smaller inner Settings circle
-            return -2  # Outer center hub (Back / Close)
+            if not self.menu_stack and dist <= 18.0:
+                return -3  # Alchemical inner core Settings trigger
+            return -2      # Outer center hub (Back / Close)
 
         if not allow_overshoot:
-            outer_limit = 225.0 if is_dual else (self.outer_radius + 25.0)
+            outer_limit = wheel_r + 28.0
             if dist > outer_limit:
-                return -1  # Outside wheel
+                return -1
 
-        # Angle clockwise from top (0 = up, dy positive downward in Qt)
         a = math.atan2(dx, -dy) % (2.0 * math.pi)
 
         if not is_dual:
@@ -989,25 +1467,22 @@ class RadialMenuWidget(QWidget):
                     return self.hovered_index
             return idx if 0 <= idx < count else -1
 
-        # Two-Ring Selection (13 to 16 slots):
-        # 8 sectors at 45 deg, radial distance picks inner vs outer with +-4px hysteresis
         sectors = 8
         step = (2.0 * math.pi) / sectors
         shifted = (a + step / 2.0) % (2.0 * math.pi)
         s = int(shifted // step) % sectors
 
+        ring_mid = wheel_r * 0.63
         if 0 <= self.hovered_index < count:
             prev_ring = 1 if self.hovered_index >= 8 else 0
             if prev_ring == 0:
-                ring = 1 if dist >= 134.0 else 0
+                ring = 1 if dist >= (ring_mid + 5.0) else 0
             else:
-                ring = 0 if dist < 126.0 else 1
+                ring = 0 if dist < (ring_mid - 5.0) else 1
         else:
-            ring = 0 if dist < 130.0 else 1
+            ring = 0 if dist < ring_mid else 1
 
         candidate = s + ring * sectors
-
-        # Angular hysteresis (~3.6 deg)
         if 0 <= self.hovered_index < count and candidate != self.hovered_index:
             prev_ring = 1 if self.hovered_index >= 8 else 0
             if prev_ring == ring:
@@ -1016,19 +1491,17 @@ class RadialMenuWidget(QWidget):
                 if boundary_dist < hyst_margin or boundary_dist > step - hyst_margin:
                     return self.hovered_index
 
-        # Fall back to inner if outer slot is empty or beyond count
         return candidate if candidate < count else s
 
     def mouseMoveEvent(self, event):
+        if self._closing:
+            return
         pos = event.position()
         now = time.time()
         self.mouse_trail.append((pos.x(), pos.y(), now))
-
-        # Bound trail buffer to max 8 samples (prevents memory buildup)
         if len(self.mouse_trail) > 8:
             self.mouse_trail.pop(0)
 
-        # Flick Gesture Detection Engine (with infinite outer depth capture & subfolder cooldown)
         if (
             self.settings.get("flick_gestures_enabled", True)
             and now >= self._flick_cooldown_until
@@ -1040,9 +1513,7 @@ class RadialMenuWidget(QWidget):
                 vx = (pos.x() - first_x) / dt
                 vy = (pos.y() - first_y) / dt
                 speed = math.sqrt(vx * vx + vy * vy)
-                dist_from_center = math.sqrt(
-                    (pos.x() - self.center_pt.x())**2 + (pos.y() - self.center_pt.y())**2
-                )
+                dist_from_center = math.hypot(pos.x() - self.center_pt.x(), pos.y() - self.center_pt.y())
                 min_dist = self.settings.get("flick_min_distance", 50)
                 threshold = self.settings.get("flick_threshold_speed", 450.0)
 
@@ -1059,31 +1530,32 @@ class RadialMenuWidget(QWidget):
             self.hover_start_time = now
             self._tooltip_shown_for_hover = False
             self._subfolder_dwell_triggered_for = -1
+            self._pending_folder_index = -1
             self.update()
 
     def mousePressEvent(self, event):
+        if self._closing:
+            return
         if event.button() == Qt.MouseButton.LeftButton:
             slot = self.get_slot_at_pos(event.position())
             if slot == -3:
-                # Smaller center Settings circle click -> open User Settings immediately
                 self._suppress_next_release = True
-                self.hide_menu()
+                self.hide_menu(animate=False)
                 self.bridge.open_settings.emit()
             elif slot == -2:
-                # Center Hub Click: suppress release so releasing inside hub/back doesn't fire a slot
                 self._suppress_next_release = True
                 if self.menu_stack:
                     parent_title, parent_items = self.menu_stack.pop()
                     self.current_title = parent_title
                     self.current_items = parent_items
                     self.hovered_index = -1
+                    self._pending_folder_index = -1
                     self._tooltip_shown_for_hover = False
                     self._flick_cooldown_until = time.time() + 0.25
                     self.update()
                 else:
                     self.hide_menu()
             elif 0 <= slot < len(self.current_items):
-                # Trigger immediately on click; suppress matching mouseReleaseEvent so subfolders don't double-fire
                 self._suppress_next_release = True
                 self.trigger_slot(slot)
             else:
@@ -1092,15 +1564,15 @@ class RadialMenuWidget(QWidget):
         elif event.button() == Qt.MouseButton.RightButton:
             slot = self.get_slot_at_pos(event.position())
             self._suppress_next_release = True
-            if slot == -2:
-                # Right clicking center hub opens Settings window instantly!
-                self.hide_menu()
+            if slot in (-2, -3):
+                self.hide_menu(animate=False)
                 self.bridge.open_settings.emit()
             elif self.menu_stack:
                 parent_title, parent_items = self.menu_stack.pop()
                 self.current_title = parent_title
                 self.current_items = parent_items
                 self.hovered_index = -1
+                self._pending_folder_index = -1
                 self._tooltip_shown_for_hover = False
                 self._flick_cooldown_until = time.time() + 0.25
                 self.update()
@@ -1109,6 +1581,8 @@ class RadialMenuWidget(QWidget):
 
     def mouseReleaseEvent(self, event):
         """Fires hovered slot on button release in Hold-to-Flick / Marking Menu mode."""
+        if self._closing:
+            return
         if self._suppress_next_release:
             self._suppress_next_release = False
             return
@@ -1143,6 +1617,7 @@ class RadialMenuWidget(QWidget):
                 self.current_title = parent_title
                 self.current_items = parent_items
                 self.hovered_index = -1
+                self._pending_folder_index = -1
                 self.update()
             else:
                 self.hide_menu()
@@ -1151,16 +1626,15 @@ class RadialMenuWidget(QWidget):
             self.current_title = parent_title
             self.current_items = parent_items
             self.hovered_index = -1
+            self._pending_folder_index = -1
             self.update()
         elif key == Qt.Key.Key_Comma and (mods & Qt.KeyboardModifier.ControlModifier):
-            # Ctrl+, opens Settings directly
-            self.hide_menu()
+            self.hide_menu(animate=False)
             self.bridge.open_settings.emit()
         elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             if 0 <= self.hovered_index < len(self.current_items):
                 self.trigger_slot(self.hovered_index)
         elif key == Qt.Key.Key_Tab and len(self.current_items) > 12 and 0 <= self.hovered_index < len(self.current_items):
-            # Toggle inner/outer ring in dual-ring mode
             s = self.hovered_index % 8
             if self.hovered_index < 8 and (s + 8) < len(self.current_items):
                 self.hovered_index = s + 8
@@ -1168,7 +1642,6 @@ class RadialMenuWidget(QWidget):
                 self.hovered_index = s
             self.update()
         else:
-            # Match custom item shortcutKey (e.g. Q, W, E, 1-9)
             text_key = event.text().strip().upper()
             if text_key and not (mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier)):
                 for idx, item in enumerate(self.current_items):
@@ -1176,7 +1649,6 @@ class RadialMenuWidget(QWidget):
                     if sk and sk == text_key:
                         self.trigger_slot(idx)
                         return
-                # Fallback 1..9 index
                 if text_key.isdigit():
                     num = int(text_key)
                     if 1 <= num <= len(self.current_items):
@@ -1191,12 +1663,12 @@ class RadialMenuWidget(QWidget):
         item = self.current_items[index]
         children = item.get("children")
 
-        # Nested Submenu Drill-Down
         if item.get("type") in ("sub_menu", "folder") and children and len(children) > 0:
             self.menu_stack.append((self.current_title, self.current_items))
             self.current_title = item.get("label", "Folder")
             self.current_items = list(children)
             self.hovered_index = -1
+            self._pending_folder_index = -1
             self._tooltip_shown_for_hover = False
             self._subfolder_dwell_triggered_for = -1
             self.mouse_trail.clear()
@@ -1209,6 +1681,223 @@ class RadialMenuWidget(QWidget):
 
         if self.settings.get("close_on_action", True):
             self.hide_menu()
+
+    def _draw_vector_glyph(
+        self,
+        painter: QPainter,
+        glyph_def: Dict[str, Any],
+        x: float,
+        y: float,
+        angle_deg: float,
+        scale: float,
+        color: QColor,
+        stroke_width: float = 1.6,
+    ):
+        path, dots = get_cached_glyph_path(glyph_def)
+        painter.save()
+        painter.translate(x, y)
+        painter.rotate(angle_deg)
+        painter.scale(scale, scale)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(color, stroke_width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.drawPath(path)
+        if dots:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(color))
+            for dx, dy in dots:
+                painter.drawEllipse(QPointF(dx, dy), 1.05, 1.05)
+        painter.restore()
+
+    def _draw_inner_hub_sigil(
+        self,
+        painter: QPainter,
+        cx: float,
+        cy: float,
+        hub_r: float,
+        accent: QColor,
+        accent_bright: QColor,
+        bg_color: QColor,
+        hovered_slot_angle: Optional[float],
+        dim_core_for_label: bool,
+    ):
+        """
+        Multi-layered animated alchemical inner-hub sigil replacing the static center icon.
+        Layers counter-rotate and pulse smoothly with state-reactive velocity multipliers.
+        """
+        hub_state = self._current_hub_state()
+        is_hovering = hub_state in ("hovering", "pending_folder")
+        is_pending = hub_state == "pending_folder"
+        is_settings_hover = (self.hovered_index == -3)
+
+        highlight_c = _mix_qcolor(accent_bright, QColor("#ffffff"), 0.58)
+        silver_etched = _mix_qcolor(QColor(226, 232, 240), accent_bright, 0.24)
+        core_bg = _mix_qcolor(bg_color, QColor("#040407"), 0.45)
+
+        scale_unit = (hub_r - 1.5) / 50.0
+        pulse_wave = 0.5 + 0.5 * math.sin(self._hub_pulse_phase)
+        pulse_scale = 0.96 + 0.08 * pulse_wave
+
+        painter.save()
+        painter.translate(cx, cy)
+        painter.scale(scale_unit, scale_unit)
+
+        # Layer 0: Breathing Core Aura & Energy Halo
+        painter.save()
+        painter.scale(pulse_scale, pulse_scale)
+        aura_grad = QRadialGradient(0.0, 0.0, 48.0)
+        c_alpha = 145 if is_pending else (115 if is_hovering else (110 if is_settings_hover else 72))
+        aura_grad.setColorAt(0.0, QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), c_alpha))
+        aura_grad.setColorAt(0.55, QColor(accent.red(), accent.green(), accent.blue(), 62 if is_hovering else 32))
+        aura_grad.setColorAt(1.0, QColor(accent.red(), accent.green(), accent.blue(), 0))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(aura_grad)
+        painter.drawEllipse(QPointF(0.0, 0.0), 47.0, 47.0)
+
+        halo_color = QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 180 if is_hovering else 86)
+        halo_pen = QPen(halo_color, 1.15 if is_hovering else 0.75, Qt.PenStyle.DashLine)
+        painter.setPen(halo_pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(QPointF(0.0, 0.0), 48.2, 48.2)
+        painter.restore()
+
+        primary_c = QColor(accent_bright) if (is_hovering or is_settings_hover) else QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 192)
+        secondary_c = QColor(highlight_c) if (is_pending or is_settings_hover) else (QColor(accent_bright) if is_hovering else QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 165))
+
+        # Layer 1: Outer Alchemical Astrolabe Degree Ring (CW)
+        painter.save()
+        painter.rotate(self._hub_outer_angle)
+        painter.setOpacity(0.86 if dim_core_for_label else 1.0)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(primary_c.red(), primary_c.green(), primary_c.blue(), 200 if is_hovering else 128), 0.95))
+        painter.drawEllipse(QPointF(0.0, 0.0), 46.8, 46.8)
+        painter.setPen(QPen(QColor(secondary_c.red(), secondary_c.green(), secondary_c.blue(), 145 if is_hovering else 92), 0.7))
+        painter.drawEllipse(QPointF(0.0, 0.0), 41.4, 41.4)
+
+        for i in range(24):
+            rad = math.radians(i * 15.0 - 90.0)
+            major = (i % 6 == 0)
+            medium = (not major) and (i % 2 == 0)
+            r_in = 41.6 if major else (43.4 if medium else 44.8)
+            tc = accent_bright if major else primary_c
+            painter.setPen(QPen(QColor(tc.red(), tc.green(), tc.blue(), 225 if major else 115), 1.1 if major else 0.65))
+            painter.drawLine(QPointF(46.8 * math.cos(rad), 46.8 * math.sin(rad)), QPointF(r_in * math.cos(rad), r_in * math.sin(rad)))
+
+        for deg in (45.0, 135.0, 225.0, 315.0):
+            painter.save()
+            painter.rotate(deg)
+            painter.translate(0.0, -44.1)
+            pip = QPolygonF([QPointF(0.0, -1.9), QPointF(1.5, 0.0), QPointF(0.0, 1.9), QPointF(-1.5, 0.0)])
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(accent_bright if is_hovering else QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 178)))
+            painter.drawPolygon(pip)
+            painter.restore()
+        painter.restore()
+
+        # Layer 2: Counter-Rotating Hexagram Seal (Ignis △ + Aqua ▽, CCW)
+        painter.save()
+        painter.rotate(self._hub_hex_angle)
+        painter.setOpacity(0.42 if dim_core_for_label else 0.94)
+        tri_up = QPolygonF([QPointF(0.0, -35.2), QPointF(30.5, 17.6), QPointF(-30.5, 17.6)])
+        tri_dn = QPolygonF([QPointF(0.0, 35.2), QPointF(30.5, -17.6), QPointF(-30.5, -17.6)])
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(primary_c.red(), primary_c.green(), primary_c.blue(), 218 if is_hovering else 135), 0.95, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.drawPolygon(tri_up)
+        painter.setPen(QPen(QColor(secondary_c.red(), secondary_c.green(), secondary_c.blue(), 228 if is_hovering else 150), 0.95, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.drawPolygon(tri_dn)
+        painter.setPen(QPen(QColor(secondary_c.red(), secondary_c.green(), secondary_c.blue(), 185 if is_hovering else 105), 0.7, Qt.PenStyle.DotLine))
+        painter.drawEllipse(QPointF(0.0, 0.0), 28.2, 28.2)
+        for deg in (0.0, 60.0, 120.0, 180.0, 240.0, 300.0):
+            rad = math.radians(deg - 90.0)
+            vx, vy = 35.2 * math.cos(rad), 35.2 * math.sin(rad)
+            painter.setBrush(QBrush(QColor(core_bg.red(), core_bg.green(), core_bg.blue(), 245)))
+            painter.setPen(QPen(primary_c if int(deg) % 120 == 0 else accent_bright, 0.9))
+            painter.drawEllipse(QPointF(vx, vy), 1.55, 1.55)
+        painter.restore()
+
+        # Directional Target Reticle aligned to currently hovered slot angle
+        if is_hovering and hovered_slot_angle is not None:
+            painter.save()
+            painter.rotate(hovered_slot_angle)
+            ret_pen = QPen(highlight_c, 1.65, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            painter.setPen(ret_pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            ret_rect = QRectF(-47.6, -47.6, 95.2, 95.2)
+            painter.drawArc(ret_rect, int((90.0 - 8.0) * 16), int(16.0 * 16))
+            spear = QPolygonF([QPointF(0.0, -51.5), QPointF(2.5, -46.2), QPointF(-2.5, -46.2)])
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(highlight_c))
+            painter.drawPolygon(spear)
+            painter.restore()
+
+        # Readability scrim when hovered item label or submenu text is foregrounded
+        if dim_core_for_label:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(QColor(core_bg.red(), core_bg.green(), core_bg.blue(), 192)))
+            painter.drawEllipse(QPointF(0.0, 0.0), 27.5, 27.5)
+
+        # Layers 3 & 4: Inner Tri-Prima Orbital Ring & Central Philosopher's Core
+        core_opacity = 0.16 if dim_core_for_label else 1.0
+        painter.save()
+        painter.setOpacity(core_opacity)
+
+        # Layer 3: Tri-Prima Escapement Ring (CW)
+        painter.save()
+        painter.rotate(self._hub_tri_angle)
+        inner_orb_bg = _mix_qcolor(core_bg, accent, 0.08)
+        painter.setBrush(QBrush(QColor(inner_orb_bg.red(), inner_orb_bg.green(), inner_orb_bg.blue(), 224)))
+        painter.setPen(QPen(secondary_c, 1.05))
+        painter.drawEllipse(QPointF(0.0, 0.0), 20.6, 20.6)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(primary_c.red(), primary_c.green(), primary_c.blue(), 120), 0.7))
+        painter.drawEllipse(QPointF(0.0, 0.0), 16.2, 16.2)
+
+        for deg in (0, 45, 90, 135, 180, 225, 270, 315):
+            rad = math.radians(deg - 90.0)
+            tc = accent_bright if (deg % 90 == 0) else primary_c
+            painter.setPen(QPen(QColor(tc.red(), tc.green(), tc.blue(), 200), 1.15 if (deg % 90 == 0) else 0.8))
+            painter.drawLine(QPointF(16.4 * math.cos(rad), 16.4 * math.sin(rad)), QPointF(19.4 * math.cos(rad), 19.4 * math.sin(rad)))
+
+        for idx, deg in enumerate((0.0, 120.0, 240.0)):
+            rad = math.radians(deg - 90.0)
+            nx, ny = 20.6 * math.cos(rad), 20.6 * math.sin(rad)
+            painter.setBrush(QBrush(QColor(core_bg.red(), core_bg.green(), core_bg.blue(), 245)))
+            painter.setPen(QPen(highlight_c if idx == 0 else accent_bright, 0.95))
+            painter.drawEllipse(QPointF(nx, ny), 2.1, 2.1)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(highlight_c))
+            painter.drawEllipse(QPointF(nx, ny), 0.75, 0.75)
+        painter.restore()
+
+        # Layer 4: Central Philosopher's Stone Core (CCW)
+        painter.save()
+        painter.rotate(self._hub_core_angle)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(primary_c.red(), primary_c.green(), primary_c.blue(), 215), 0.95))
+        diamond_sq = QPolygonF([QPointF(0.0, -10.4), QPointF(10.4, 0.0), QPointF(0.0, 10.4), QPointF(-10.4, 0.0)])
+        painter.drawPolygon(diamond_sq)
+
+        inner_tri = QPolygonF([QPointF(0.0, -9.8), QPointF(8.5, 5.0), QPointF(-8.5, 5.0)])
+        painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 210), 0.85))
+        painter.drawPolygon(inner_tri)
+
+        painter.setBrush(QBrush(QColor(accent.red(), accent.green(), accent.blue(), 78)))
+        painter.setPen(QPen(accent_bright, 1.05))
+        painter.drawEllipse(QPointF(0.0, 0.0), 5.2, 5.2)
+
+        cross_pen = QPen(QColor(highlight_c.red(), highlight_c.green(), highlight_c.blue(), 225), 0.95, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        painter.setPen(cross_pen)
+        painter.drawLine(QPointF(-11.5, 0.0), QPointF(-5.5, 0.0))
+        painter.drawLine(QPointF(5.5, 0.0), QPointF(11.5, 0.0))
+        painter.drawLine(QPointF(0.0, -11.5), QPointF(0.0, -5.5))
+        painter.drawLine(QPointF(0.0, 5.5), QPointF(0.0, 11.5))
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(highlight_c))
+        painter.drawEllipse(QPointF(0.0, 0.0), 1.85, 1.85)
+        painter.restore()
+
+        painter.restore()
+        painter.restore()
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -1225,178 +1914,411 @@ class RadialMenuWidget(QWidget):
             return
 
         is_dual = count > 12
+        wheel_r = self._compute_wheel_radius(is_dual)
+        hub_r = self._compute_hub_radius(is_dual)
+        geom = self._get_arcane_geometry(wheel_r, hub_r, is_dual)
 
-        # 1. Crystal Clear Frosted Glass Halo Backdrop + White-to-Purple Rim
-        max_r = 210.0 if is_dual else (self.outer_radius + 28.0)
-        wheel_r = 210.0 if is_dual else self.outer_radius
-        halo_brush = QRadialGradient(self.center_pt, max_r)
-        halo_brush.setColorAt(0.0, QColor(24, 16, 42, 185))
-        halo_brush.setColorAt(0.75, QColor(12, 10, 22, 150))
-        halo_brush.setColorAt(1.0, QColor(0, 0, 0, 0))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(halo_brush)
-        painter.drawEllipse(self.center_pt, max_r, max_r)
+        accent_hex = theme.get("accent_color", ARCANE_CIRCLE_CONFIG["accent_color"])
+        bright_hex = theme.get("accent_secondary", ARCANE_CIRCLE_CONFIG["accent_bright"])
+        bg_hex = theme.get("background", "#050508")
+        accent = QColor(accent_hex)
+        accent_bright = QColor(bright_hex)
+        bg_color = QColor(bg_hex)
+        slice_default_c = QColor(theme.get("slice_default", "#0c0a14"))
+        slice_hover_c = QColor(theme.get("slice_hover", "#1b132b"))
+        text_primary_c = QColor(theme.get("text_primary", "#f5f3ff"))
+        text_secondary_c = QColor(theme.get("text_secondary", "#cbd5e1"))
 
-        # Crisp specular outer wheel rim (white-to-purple crystal border)
-        rim_grad = QLinearGradient(cx - wheel_r, cy - wheel_r, cx + wheel_r, cy + wheel_r)
-        rim_grad.setColorAt(0.0, QColor(255, 255, 255, 95))
-        rim_grad.setColorAt(0.55, QColor(216, 180, 254, 72))
-        rim_grad.setColorAt(1.0, QColor(168, 85, 247, 55))
-        painter.setPen(QPen(QBrush(rim_grad), 1.4))
+        # Authentic engraved metallic silver harmonized subtly with the active theme + radiant highlight
+        highlight_c = _mix_qcolor(accent_bright, QColor("#ffffff"), 0.58)
+        silver_etched = _mix_qcolor(QColor(226, 232, 240), accent_bright, 0.24)
+        ring_tint = _mix_qcolor(QColor(226, 232, 240), accent_bright, 0.62)
+
+        # Open / Close GPU-style scale & opacity ease
+        if self._closing:
+            t = self._close_progress
+            eased = t * t
+            anim_scale = 0.6 + 0.4 * eased
+            anim_alpha = eased
+        elif self._opening:
+            t = self._open_progress
+            eased = 1.0 - (1.0 - t) ** 3
+            anim_scale = 0.6 + 0.4 * eased
+            anim_alpha = eased
+        else:
+            anim_scale = 1.0
+            anim_alpha = 1.0
+
+        painter.save()
+        painter.setOpacity(anim_alpha)
+        if abs(anim_scale - 1.0) > 0.001:
+            painter.translate(cx, cy)
+            painter.scale(anim_scale, anim_scale)
+            painter.translate(-cx, -cy)
+
+        # 1. Blit pre-rendered Near-Black & Theme-Colored Ambient Bloom Pixmap
+        aura_pix = self._get_aura_pixmap(wheel_r, accent_hex, bg_hex)
+        painter.drawPixmap(0, 0, aura_pix)
+
+        hovered_slot_angle: Optional[float] = None
+        if 0 <= self.hovered_index < count:
+            if is_dual:
+                hovered_slot_angle = (self.hovered_index % 8) * 45.0
+            else:
+                hovered_slot_angle = self.hovered_index * (360.0 / count)
+
+        # =====================================================================
+        # LAYER 1: CENTER SACRED MANDALA + ASTROLABE + FLOWING COLLAR
+        # =====================================================================
+        painter.save()
+        painter.translate(cx, cy)
+
+        # Hub collar dashed ring
+        collar_pen = QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 155), 1.15)
+        collar_pen.setDashPattern([6.0, 4.0, 2.0, 3.5])
+        collar_pen.setDashOffset(-self._hub_pulse_phase * 4.0)
+        painter.setPen(collar_pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawEllipse(self.center_pt, wheel_r, wheel_r)
+        painter.drawEllipse(QPointF(0.0, 0.0), geom["hub_collar_r"], geom["hub_collar_r"])
 
-        # Concentric ring boundary line in dual-ring mode (boundary between inner and outer ring)
-        if is_dual:
-            div_pen = QPen(QColor(233, 213, 255, 68), 1.5, Qt.PenStyle.DashLine)
-            painter.setPen(div_pen)
+        # Inner Sacred Octagram & Lotus Petals (CW)
+        painter.save()
+        painter.rotate(self._inner_angle)
+        painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 78), 1.0))
+        painter.drawEllipse(QPointF(0.0, 0.0), geom["inner_geom_r"], geom["inner_geom_r"])
+        painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 86), 0.9, Qt.PenStyle.DotLine))
+        painter.drawEllipse(QPointF(0.0, 0.0), geom["inner_core_r"], geom["inner_core_r"])
+
+        painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 82), 1.0))
+        painter.drawPath(geom["sq_a_path"])
+        painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 105), 0.95))
+        painter.drawPath(geom["sq_b_path"])
+        painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 70), 0.85))
+        painter.drawPath(geom["petals_path"])
+        painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 46), 0.75))
+        painter.drawPath(geom["connectors_path"])
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 200)))
+        for pt in geom["diamond_pts"]:
+            painter.drawEllipse(pt, 1.7, 1.7)
+        painter.restore()
+
+        # Counter-Rotating Astrolabe Brackets & Cardinal Spear Finials (CCW)
+        painter.save()
+        painter.rotate(self._astrolabe_angle)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 138), 1.15, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.drawPath(geom["astrolabe_arcs_path"])
+        finial_fill = _mix_qcolor(bg_color, accent, 0.16)
+        for fin in geom["astrolabe_finials"]:
+            painter.save()
+            painter.translate(fin["x"], fin["y"])
+            painter.rotate(fin["angle"])
+            painter.setBrush(QBrush(QColor(finial_fill.red(), finial_fill.green(), finial_fill.blue(), 242)))
+            painter.setPen(QPen(accent_bright, 1.05))
+            painter.drawPath(geom["finial_unit"])
+            painter.restore()
+        painter.restore()
+
+        # =====================================================================
+        # LAYER 2: MIDDLE RING (Alchemical/Runic Glyphs + 6 Satellite Circles, CCW)
+        # =====================================================================
+        painter.save()
+        painter.rotate(self._middle_angle)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 96), 1.0))
+        painter.drawEllipse(QPointF(0.0, 0.0), geom["middle_outer_r"], geom["middle_outer_r"])
+        painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 84), 0.9))
+        painter.drawEllipse(QPointF(0.0, 0.0), geom["middle_inner_r"], geom["middle_inner_r"])
+        painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 58), 0.7, Qt.PenStyle.DotLine))
+        painter.drawEllipse(QPointF(0.0, 0.0), (geom["middle_outer_r"] + geom["middle_inner_r"]) / 2.0, (geom["middle_outer_r"] + geom["middle_inner_r"]) / 2.0)
+
+        for mr in geom["middle_runes"]:
+            alpha = 148
+            glyph_c = QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), alpha)
+            if hovered_slot_angle is not None:
+                world_ang = (mr["angle"] + self._middle_angle) % 360.0
+                if _shortest_angle_diff(world_ang, hovered_slot_angle) <= 34.0:
+                    flicker = 0.5 + 0.5 * math.sin(self._hub_pulse_phase * 2.8 + mr["angle"])
+                    alpha = int(165 + 90 * flicker)
+                    lit_c = _mix_qcolor(ring_tint, highlight_c, 0.65)
+                    glyph_c = QColor(lit_c.red(), lit_c.green(), lit_c.blue(), alpha)
+            self._draw_vector_glyph(
+                painter,
+                mr["def"],
+                mr["x"],
+                mr["y"],
+                mr["angle"],
+                mr["scale"],
+                glyph_c,
+                1.6,
+            )
+
+        sat_fill = _mix_qcolor(slice_default_c, bg_color, 0.5)
+        for sat in geom["satellites"]:
+            sr = sat["r"]
+            painter.save()
+            painter.translate(sat["x"], sat["y"])
+            painter.setBrush(QBrush(QColor(sat_fill.red(), sat_fill.green(), sat_fill.blue(), 242)))
+            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 155), 1.05))
+            painter.drawEllipse(QPointF(0.0, 0.0), sr, sr)
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawEllipse(self.center_pt, 129.0, 129.0)
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 115), 0.7))
+            painter.drawEllipse(QPointF(0.0, 0.0), sr - 2.3, sr - 2.3)
+            self._draw_vector_glyph(
+                painter,
+                sat["def"],
+                0.0,
+                0.0,
+                sat["angle"],
+                sr * 0.056,
+                QColor(highlight_c.red(), highlight_c.green(), highlight_c.blue(), 208),
+                1.5,
+            )
+            painter.restore()
+        painter.restore()
 
-        # 2. Draw Cached Sector Slices
+        # =====================================================================
+        # LAYER 3: OUTER RING (Double Hairline, Ticks, Roman Marks & Elder Futhark, CW)
+        # =====================================================================
+        painter.save()
+        painter.rotate(self._outer_angle)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 148), 1.2))
+        painter.drawEllipse(QPointF(0.0, 0.0), geom["outer_r"], geom["outer_r"])
+        painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 108), 0.95))
+        painter.drawEllipse(QPointF(0.0, 0.0), geom["outer_inner_r"], geom["outer_inner_r"])
+        painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 72), 0.8))
+        painter.drawEllipse(QPointF(0.0, 0.0), geom["outer_rune_r"] - 11.0, geom["outer_rune_r"] - 11.0)
+
+        painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 168), 1.15))
+        painter.drawPath(geom["major_ticks_path"])
+        painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 78), 0.75))
+        painter.drawPath(geom["minor_ticks_path"])
+
+        painter.setFont(geom["roman_font"])
+        painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 190)))
+        for rm in geom["roman_marks"]:
+            painter.save()
+            painter.translate(rm["x"], rm["y"])
+            painter.rotate(rm["angle"])
+            painter.drawText(QRectF(-16.0, -7.0, 32.0, 14.0), Qt.AlignmentFlag.AlignCenter, rm["label"])
+            painter.restore()
+
+        for rune in geom["outer_runes"]:
+            alpha = 166
+            rune_c = QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), alpha)
+            if hovered_slot_angle is not None:
+                world_ang = (rune["angle"] + self._outer_angle) % 360.0
+                if _shortest_angle_diff(world_ang, hovered_slot_angle) <= 32.0:
+                    flicker = 0.5 + 0.5 * math.sin(self._hub_pulse_phase * 2.6 + rune["angle"])
+                    alpha = int(168 + 87 * flicker)
+                    lit_c = _mix_qcolor(silver_etched, accent_bright, 0.72)
+                    rune_c = QColor(lit_c.red(), lit_c.green(), lit_c.blue(), alpha)
+            self._draw_vector_glyph(
+                painter,
+                rune["def"],
+                rune["x"],
+                rune["y"],
+                rune["angle"],
+                rune["scale"],
+                rune_c,
+                1.65,
+            )
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 138)))
+            painter.drawEllipse(QPointF(rune["dot_x"], rune["dot_y"]), 1.05, 1.05)
+        painter.restore()
+
+        painter.restore()  # End (cx, cy) transform for background rings
+
+        # =====================================================================
+        # LAYER 4: DATA-DRIVEN ARCANE SIGIL SLOT NODES & HOVER BEAM
+        # =====================================================================
+        node_r = 16.5 if is_dual else (17.5 if count > 10 else 20.5)
         for i in range(count):
             item = items[i]
             is_hovered = (i == self.hovered_index)
-            path = self.get_sector_path(i, count, is_hovered)
+            is_pending = (i == self._pending_folder_index)
 
-            item_color_hex = item.get("color", theme.get("accent_color", "#0284c7"))
-            accent = QColor(item_color_hex)
-
-            if is_hovered:
-                hover_grad = QLinearGradient(cx - wheel_r, cy - wheel_r, cx + wheel_r, cy + wheel_r)
-                hover_bg = QColor(theme.get("slice_hover", "#1e293b"))
-                hover_bg.setAlpha(215)
-                hover_grad.setColorAt(0.0, QColor(255, 255, 255, 58))
-                hover_grad.setColorAt(0.55, QColor(168, 85, 247, 52))
-                hover_grad.setColorAt(1.0, hover_bg)
-                painter.setBrush(QBrush(hover_grad))
-                border_grad = QLinearGradient(cx - wheel_r, cy - wheel_r, cx + wheel_r, cy + wheel_r)
-                border_grad.setColorAt(0.0, QColor(255, 255, 255, 240))
-                border_grad.setColorAt(1.0, QColor(192, 132, 252, 220))
-                pen = QPen(QBrush(border_grad), 2.1)
-            else:
-                normal_bg = QColor(theme.get("slice_default", "#131b2e"))
-                normal_bg.setAlpha(min(185, self.settings.get("theme", {}).get("background_alpha", 235)))
-                painter.setBrush(QBrush(normal_bg))
-                pen = QPen(QColor(255, 255, 255, 58), 1.1)
-
-            painter.setPen(pen)
-            painter.drawPath(path)
-
-            # Draw Slot Content (Icon + Label + Shortcut Key)
             if is_dual:
                 ring = 0 if i < 8 else 1
                 s = i % 8
-                slice_span = 360.0 / 8.0
-                angle_deg = (s * slice_span) - 90.0
-                mid_rad = math.radians(angle_deg)
-                r_inner = 46.0 if ring == 0 else 132.0
-                r_outer = 126.0 if ring == 0 else 210.0
-                r_icon = (r_inner + r_outer) / 2.0 - 6.0
-                r_label = (r_inner + r_outer) / 2.0 + 10.0
+                angle_deg = s * 45.0
+                orbit_r = geom["node_orbit_dual_inner_r"] if ring == 0 else geom["node_orbit_dual_outer_r"]
             else:
-                slice_span = 360.0 / count
-                angle_deg = (i * slice_span) - 90.0
-                mid_rad = math.radians(angle_deg)
-                r_icon = (self.inner_radius + self.outer_radius) / 2.0 - 6.0
-                r_label = (self.inner_radius + self.outer_radius) / 2.0 + 12.0
+                angle_deg = i * (360.0 / count)
+                orbit_r = geom["node_orbit_single_r"]
 
-            ix = cx + r_icon * math.cos(mid_rad)
-            iy = cy + r_icon * math.sin(mid_rad)
-            lx = cx + r_label * math.cos(mid_rad)
-            ly = cy + r_label * math.sin(mid_rad)
+            rad = math.radians(angle_deg - 90.0)
+            nx = cx + orbit_r * math.cos(rad)
+            ny = cy + orbit_r * math.sin(rad)
 
-            # Icon
-            painter.setFont(QFont("Segoe UI Emoji", 13 if is_dual else (14 if count <= 8 else 12)))
-            painter.setPen(QPen(accent))
-            icon_txt = item.get("icon", "✦")
-            painter.drawText(
-                QRectF(ix - 18, iy - 14, 36, 28),
-                Qt.AlignmentFlag.AlignCenter,
-                icon_txt
+            item_color_hex = item.get("color", bright_hex)
+            item_color = QColor(item_color_hex)
+
+            # Resonance arc beam from hub perimeter to hovered node
+            if is_hovered:
+                beam_start_r = hub_r + 2.0
+                beam_end_r = max(beam_start_r + 4.0, orbit_r - (node_r * 1.15) - 2.0)
+                bx1 = cx + beam_start_r * math.cos(rad)
+                by1 = cy + beam_start_r * math.sin(rad)
+                bx2 = cx + beam_end_r * math.cos(rad)
+                by2 = cy + beam_end_r * math.sin(rad)
+
+                painter.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 145), 4.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                painter.drawLine(QPointF(bx1, by1), QPointF(bx2, by2))
+                painter.setPen(QPen(highlight_c, 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                painter.drawLine(QPointF(bx1, by1), QPointF(bx2, by2))
+
+                mx, my = (bx1 + bx2) / 2.0, (by1 + by2) / 2.0
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(highlight_c))
+                painter.drawEllipse(QPointF(mx, my), 2.1, 2.1)
+
+                # Pre-styled soft radial node aura behind hovered sigil
+                glow_r = node_r * 1.95
+                node_glow = QRadialGradient(QPointF(nx, ny), glow_r)
+                node_glow.setColorAt(0.0, QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 155))
+                node_glow.setColorAt(0.5, QColor(accent.red(), accent.green(), accent.blue(), 75))
+                node_glow.setColorAt(1.0, QColor(accent.red(), accent.green(), accent.blue(), 0))
+                painter.setBrush(node_glow)
+                painter.drawEllipse(QPointF(nx, ny), glow_r, glow_r)
+
+            cur_scale = 1.15 if is_hovered else 1.0
+            painter.save()
+            painter.translate(nx, ny)
+            painter.scale(cur_scale, cur_scale)
+
+            # Outer subtle glyph ring around sigil node
+            outer_sigil_pen = QPen(
+                highlight_c if is_hovered else QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 92),
+                1.2 if is_hovered else 0.75,
+                Qt.PenStyle.DashLine,
             )
+            painter.setPen(outer_sigil_pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(QPointF(0.0, 0.0), node_r + 3.2, node_r + 3.2)
 
-            # Label
-            painter.setFont(QFont("Segoe UI", 8 if (is_dual or count > 8) else 9, QFont.Weight.Medium))
-            painter.setPen(QPen(QColor(theme.get("text_primary", "#ffffff")) if is_hovered else QColor(theme.get("text_secondary", "#94a3b8"))))
+            # Node body circle colored dynamically by theme slice tokens
+            node_fill = QColor(slice_hover_c.red(), slice_hover_c.green(), slice_hover_c.blue(), 242) if is_hovered else QColor(slice_default_c.red(), slice_default_c.green(), slice_default_c.blue(), 236)
+            node_border = highlight_c if is_pending else (accent_bright if is_hovered else QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 156))
+            painter.setBrush(QBrush(node_fill))
+            painter.setPen(QPen(node_border, 1.55 if is_hovered else 1.05))
+            painter.drawEllipse(QPointF(0.0, 0.0), node_r, node_r)
+
+            # Inner accent hairline circle
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 190 if is_hovered else 92), 0.75))
+            painter.drawEllipse(QPointF(0.0, 0.0), node_r - 3.2, node_r - 3.2)
+
+            # Slot icon centered inside sigil circle
+            painter.setFont(QFont("Segoe UI Emoji", 11 if is_dual else (12 if count <= 10 else 11)))
+            painter.setPen(QPen(QColor("#ffffff") if is_hovered else item_color))
+            painter.drawText(QRectF(-14.0, -14.0, 28.0, 28.0), Qt.AlignmentFlag.AlignCenter, item.get("icon", "✦"))
+
+            # Crisp label anchored neatly below the node
             label_txt = item.get("label", "")
-            if len(label_txt) > (9 if is_dual else 10):
-                label_txt = label_txt[:8] + "…"
-            painter.drawText(
-                QRectF(lx - 34, ly - 8, 68, 16),
-                Qt.AlignmentFlag.AlignCenter,
-                label_txt
-            )
+            max_chars = 9 if is_dual else 11
+            if len(label_txt) > max_chars:
+                label_txt = label_txt[:max_chars - 1] + "…"
+            lbl_font = QFont("Segoe UI", 8 if is_dual else 9, QFont.Weight.DemiBold if is_hovered else QFont.Weight.Medium)
+            painter.setFont(lbl_font)
+            lbl_y = node_r + 4.5
+            painter.setPen(QPen(QColor(0, 0, 0, 220)))
+            painter.drawText(QRectF(-39.0, lbl_y + 1.0, 78.0, 15.0), Qt.AlignmentFlag.AlignCenter, label_txt)
+            painter.setPen(QPen(QColor("#ffffff") if is_hovered else text_primary_c))
+            painter.drawText(QRectF(-39.0, lbl_y, 78.0, 15.0), Qt.AlignmentFlag.AlignCenter, label_txt)
 
-            # Direction compass hints (N, NE, E...)
-            if self.settings.get("show_direction_hints", True):
-                dir_names = ["N ↑", "NE ↗", "E →", "SE ↘", "S ↓", "SW ↙", "W ←", "NW ↖"]
-                if is_dual:
-                    ring = 0 if i < 8 else 1
-                    s = i % 8
-                    hint_text = dir_names[s] if ring == 0 else f"{dir_names[s].split()[0]}⁺"
-                    r_hint = 46.0 + 9.0 if ring == 0 else 132.0 + 9.0
-                    hx = cx + r_hint * math.cos(mid_rad)
-                    hy = cy + r_hint * math.sin(mid_rad)
-                    painter.setFont(QFont("Segoe UI", 6, QFont.Weight.Bold))
-                    hint_color = QColor(accent if is_hovered else QColor(148, 163, 184, 110))
-                    painter.setPen(QPen(hint_color))
-                    painter.drawText(QRectF(hx - 16, hy - 6, 32, 12), Qt.AlignmentFlag.AlignCenter, hint_text)
-                elif count == 8:
-                    r_hint = self.inner_radius + 11.0
-                    hx = cx + r_hint * math.cos(mid_rad)
-                    hy = cy + r_hint * math.sin(mid_rad)
-                    painter.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
-                    hint_color = QColor(accent if is_hovered else QColor(148, 163, 184, 120))
-                    painter.setPen(QPen(hint_color))
-                    painter.drawText(QRectF(hx - 16, hy - 7, 32, 14), Qt.AlignmentFlag.AlignCenter, dir_names[i])
+            # Direction hint or shortcut badge above node
+            if self.settings.get("show_direction_hints", True) and not is_dual:
+                dir_names = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+                sk = str(item.get("shortcutKey", "")).strip()
+                badge_txt = dir_names[i] if count == 8 else sk
+                if badge_txt:
+                    painter.setFont(QFont("Consolas", 7, QFont.Weight.Bold))
+                    painter.setPen(QPen(highlight_c if is_hovered else QColor(text_secondary_c.red(), text_secondary_c.green(), text_secondary_c.blue(), 145)))
+                    painter.drawText(QRectF(-18.0, -(node_r + 16.0), 36.0, 12.0), Qt.AlignmentFlag.AlignCenter, badge_txt)
 
-        # 3. Hub & Outer Dimensions (zero-lag instant highlight, no ripple frame overhead)
-        hub_r = 42.0 if is_dual else self.inner_radius
-        wheel_outer_r = 210.0 if is_dual else self.outer_radius
+            painter.restore()
 
-        # 4. Center Hub + Smaller Concentric Settings Circle
-        hub_bg = QColor(theme.get("background", "#0b0f19"))
-        hub_bg.setAlpha(250)
-        painter.setBrush(QBrush(hub_bg))
-        hub_pen = QPen(QColor(theme.get("accent_color", "#0284c7")), 1.5)
-        painter.setPen(hub_pen)
+        # =====================================================================
+        # LAYER 5: CENTER HUB WITH ANIMATED MULTI-LAYERED ALCHEMICAL SIGIL
+        # =====================================================================
+        hub_bg_c = _mix_qcolor(bg_color, QColor("#050508"), 0.35)
+        hub_fill = QColor(hub_bg_c.red(), hub_bg_c.green(), hub_bg_c.blue(), 244)
+        painter.setBrush(QBrush(hub_fill))
+        is_hub_active = (0 <= self.hovered_index < count) or (self.hovered_index == -3)
+        hub_border = accent_bright if is_hub_active else QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 142)
+        painter.setPen(QPen(hub_border, 1.5 if is_hub_active else 1.2))
         painter.drawEllipse(self.center_pt, hub_r, hub_r)
 
-        if self.menu_stack:
-            painter.setFont(QFont("Segoe UI", 13, QFont.Weight.Bold))
-            painter.setPen(QPen(QColor(theme.get("accent_color", "#0284c7"))))
-            painter.drawText(QRectF(cx - 20, cy - 16, 40, 18), Qt.AlignmentFlag.AlignCenter, "←")
+        dim_core = (0 <= self.hovered_index < count) or bool(self.menu_stack)
+        self._draw_inner_hub_sigil(
+            painter,
+            cx,
+            cy,
+            hub_r,
+            accent,
+            accent_bright,
+            bg_color,
+            hovered_slot_angle,
+            dim_core,
+        )
+
+        # Center Hub Foreground Content (Hovered Item / Submenu Back / Idle Title + Slot Count)
+        if 0 <= self.hovered_index < count:
+            hov_item = items[self.hovered_index]
+            painter.setFont(QFont("Segoe UI Emoji", 12))
+            painter.setPen(QPen(accent_bright))
+            painter.drawText(QRectF(cx - 16.0, cy - 22.0, 32.0, 20.0), Qt.AlignmentFlag.AlignCenter, hov_item.get("icon", "✦"))
+
+            hov_lbl = hov_item.get("label", "")
+            if len(hov_lbl) > 12:
+                hov_lbl = hov_lbl[:11] + "…"
+            painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+            painter.setPen(QPen(QColor("#ffffff")))
+            painter.drawText(QRectF(cx - 40.0, cy - 2.0, 80.0, 15.0), Qt.AlignmentFlag.AlignCenter, hov_lbl)
+
+            sub_hint = "Hold to open…" if (self._pending_folder_index == self.hovered_index) else "Release / Click"
+            painter.setFont(QFont("Consolas", 7))
+            painter.setPen(QPen(QColor(highlight_c.red(), highlight_c.green(), highlight_c.blue(), 218)))
+            painter.drawText(QRectF(cx - 42.0, cy + 13.0, 84.0, 12.0), Qt.AlignmentFlag.AlignCenter, sub_hint)
+        elif self.menu_stack:
+            painter.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
+            painter.setPen(QPen(accent_bright))
+            painter.drawText(QRectF(cx - 20.0, cy - 22.0, 40.0, 18.0), Qt.AlignmentFlag.AlignCenter, "←")
+            sub_title = self.current_title[:11]
             painter.setFont(QFont("Segoe UI", 8, QFont.Weight.DemiBold))
-            painter.drawText(QRectF(cx - 35, cy + 2, 70, 16), Qt.AlignmentFlag.AlignCenter, "BACK")
+            painter.setPen(QPen(QColor("#ffffff")))
+            painter.drawText(QRectF(cx - 38.0, cy - 3.0, 76.0, 14.0), Qt.AlignmentFlag.AlignCenter, sub_title)
+            painter.setFont(QFont("Consolas", 7))
+            painter.setPen(QPen(QColor(text_secondary_c.red(), text_secondary_c.green(), text_secondary_c.blue(), 210)))
+            painter.drawText(QRectF(cx - 38.0, cy + 12.0, 76.0, 12.0), Qt.AlignmentFlag.AlignCenter, f"{count} · [BACK]")
         else:
-            # Top tiny label inside outer hub
+            # Top Title (fits "RADIAL ACCESS" cleanly inside hub_r)
             painter.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
-            painter.setPen(QPen(QColor(theme.get("text_secondary", "#94a3b8"))))
-            brand = "SAFE" if self.is_safe_mode else self.current_title[:9].upper()
-            painter.drawText(QRectF(cx - 36, cy - hub_r + 5, 72, 13), Qt.AlignmentFlag.AlignCenter, brand)
+            brand = "SAFE MODE" if self.is_safe_mode else self.current_title.upper()
+            if len(brand) > 13:
+                brand = brand[:12] + "…"
+            painter.setPen(QPen(QColor(0, 0, 0, 220)))
+            painter.drawText(QRectF(cx - 42.0, cy - hub_r + 6.0, 84.0, 12.0), Qt.AlignmentFlag.AlignCenter, brand)
+            painter.setPen(QPen(QColor(text_primary_c.red(), text_primary_c.green(), text_primary_c.blue(), 238)))
+            painter.drawText(QRectF(cx - 42.0, cy - hub_r + 5.0, 84.0, 12.0), Qt.AlignmentFlag.AlignCenter, brand)
 
-            # Smaller concentric Settings circle in the dead center (radius 15px)
-            is_settings_hover = (self.hovered_index == -3)
-            settings_r = 16.0 if is_settings_hover else 14.5
-            inner_fill = QColor(theme.get("slice_hover", "#1e293b")) if is_settings_hover else QColor(255, 255, 255, 18)
-            inner_border = QColor("#ffffff") if is_settings_hover else QColor(theme.get("accent_color", "#0284c7"))
-            painter.setBrush(QBrush(inner_fill))
-            painter.setPen(QPen(inner_border, 1.4 if is_settings_hover else 1.1))
-            painter.drawEllipse(self.center_pt, settings_r, settings_r)
+            # Bottom Slot Count
+            painter.setFont(QFont("Consolas", 7))
+            painter.setPen(QPen(QColor(0, 0, 0, 220)))
+            painter.drawText(QRectF(cx - 34.0, cy + hub_r - 16.0, 68.0, 12.0), Qt.AlignmentFlag.AlignCenter, f"{count} SLOTS")
+            painter.setPen(QPen(QColor(highlight_c.red(), highlight_c.green(), highlight_c.blue(), 220)))
+            painter.drawText(QRectF(cx - 34.0, cy + hub_r - 17.0, 68.0, 12.0), Qt.AlignmentFlag.AlignCenter, f"{count} SLOTS")
 
-            painter.setFont(QFont("Segoe UI", 11))
-            painter.setPen(QPen(QColor("#ffffff" if is_settings_hover else theme.get("text_primary", "#f8fafc"))))
-            painter.drawText(QRectF(cx - 14, cy - 14, 28, 28), Qt.AlignmentFlag.AlignCenter, "⚙")
+        painter.restore()  # End open/close scale+opacity
 
-            # Bottom tiny hint inside outer hub
-            painter.setFont(QFont("Segoe UI", 7))
-            painter.setPen(QPen(QColor(theme.get("text_secondary", "#94a3b8"))))
-            painter.drawText(QRectF(cx - 32, cy + hub_r - 17, 64, 12), Qt.AlignmentFlag.AlignCenter, f"{count} SLOTS")
-
-        # 5. Safe Mode Badge Banner
+        # 6. Safe Mode Badge Banner
         if self.is_safe_mode:
-            banner_rect = QRectF(cx - 65, max(4.0, cy - wheel_outer_r - 24), 130, 20)
+            banner_rect = QRectF(cx - 65, max(4.0, cy - wheel_r - 24), 130, 20)
             painter.setBrush(QBrush(QColor(245, 158, 11, 240)))
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawRoundedRect(banner_rect, 4.0, 4.0)
@@ -1404,44 +2326,28 @@ class RadialMenuWidget(QWidget):
             painter.setPen(QPen(QColor(15, 23, 42)))
             painter.drawText(banner_rect, Qt.AlignmentFlag.AlignCenter, "⚠️ SAFE MODE ACTIVE")
 
-        # 6. Secondary Hover Tooltip (> 350ms dwell)
-        if self.hovered_index == -3:
+        # 7. Secondary Hover Tooltip (> 350ms dwell)
+        if not self._closing and (self.hovered_index == -3 or (0 <= self.hovered_index < count)):
             now = time.time()
             delay = self.settings.get("hover_tooltip_delay", 0.35)
             if (now - self.hover_start_time) >= delay:
-                desc = "Open User Settings & Customizer"
-                fm = QFontMetrics(QFont("Segoe UI", 9))
-                txt_w = min(self.dialog_size - 16.0, fm.horizontalAdvance(desc) + 24)
-                txt_h = 28
-                tip_x = max(8.0, min(cx - (txt_w / 2.0), self.dialog_size - txt_w - 8.0))
-                tip_y = min(cy + wheel_outer_r + 12, self.dialog_size - txt_h - 6.0)
-                tip_rect = QRectF(tip_x, tip_y, txt_w, txt_h)
-                painter.setBrush(QBrush(QColor(15, 23, 42, 245)))
-                painter.setPen(QPen(QColor(theme.get("border_color", "#334155")), 1.0))
-                painter.drawRoundedRect(tip_rect, 6.0, 6.0)
-                painter.setFont(QFont("Segoe UI", 9))
-                painter.setPen(QPen(QColor(theme.get("text_primary", "#f8fafc"))))
-                painter.drawText(tip_rect, Qt.AlignmentFlag.AlignCenter, desc)
-        elif 0 <= self.hovered_index < count:
-            now = time.time()
-            delay = self.settings.get("hover_tooltip_delay", 0.35)
-            if (now - self.hover_start_time) >= delay:
-                item = items[self.hovered_index]
-                desc = item.get("description", item.get("label", ""))
+                desc = (
+                    "Open User Settings & Customizer"
+                    if self.hovered_index == -3
+                    else items[self.hovered_index].get("description", items[self.hovered_index].get("label", ""))
+                )
                 if desc:
                     fm = QFontMetrics(QFont("Segoe UI", 9))
                     txt_w = min(self.dialog_size - 16.0, fm.horizontalAdvance(desc) + 24)
                     txt_h = 28
                     tip_x = max(8.0, min(cx - (txt_w / 2.0), self.dialog_size - txt_w - 8.0))
-                    tip_y = min(cy + wheel_outer_r + 12, self.dialog_size - txt_h - 6.0)
-
+                    tip_y = min(cy + wheel_r + 12, self.dialog_size - txt_h - 6.0)
                     tip_rect = QRectF(tip_x, tip_y, txt_w, txt_h)
-                    painter.setBrush(QBrush(QColor(15, 23, 42, 245)))
-                    painter.setPen(QPen(QColor(theme.get("border_color", "#334155")), 1.0))
-                    painter.drawRoundedRect(tip_rect, 6.0, 6.0)
-
+                    painter.setBrush(QBrush(QColor(bg_color.red(), bg_color.green(), bg_color.blue(), 245)))
+                    painter.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 165), 1.0))
+                    painter.drawRoundedRect(tip_rect, 7.0, 7.0)
                     painter.setFont(QFont("Segoe UI", 9))
-                    painter.setPen(QPen(QColor(theme.get("text_primary", "#f8fafc"))))
+                    painter.setPen(QPen(text_primary_c))
                     painter.drawText(tip_rect, Qt.AlignmentFlag.AlignCenter, desc)
 
         painter.end()
@@ -2382,7 +3288,7 @@ class SettingsDialog(QDialog):
         h_theme.addWidget(lbl_thm)
         self.combo_theme = QComboBox()
         self.combo_theme.addItems(list(THEME_PRESETS.keys()))
-        current_theme_name = self.config.get("settings", {}).get("theme", {}).get("name", "Obsidian Sky")
+        current_theme_name = self.config.get("settings", {}).get("theme", {}).get("name", "Arcane Void")
         if current_theme_name in THEME_PRESETS:
             self.combo_theme.setCurrentText(current_theme_name)
         h_theme.addWidget(self.combo_theme, 1)
@@ -2395,7 +3301,7 @@ class SettingsDialog(QDialog):
         h_outer.addWidget(lbl_out)
         self.spin_outer_r = QSpinBox()
         self.spin_outer_r.setRange(120, 240)
-        self.spin_outer_r.setValue(int(self.config.get("settings", {}).get("outer_radius", 170)))
+        self.spin_outer_r.setValue(int(self.config.get("settings", {}).get("outer_radius", 142)))
         h_outer.addWidget(self.spin_outer_r, 1)
         v.addLayout(h_outer)
 
@@ -2406,7 +3312,7 @@ class SettingsDialog(QDialog):
         h_inner.addWidget(lbl_in)
         self.spin_inner_r = QSpinBox()
         self.spin_inner_r.setRange(45, 95)
-        self.spin_inner_r.setValue(int(self.config.get("settings", {}).get("inner_radius", 62)))
+        self.spin_inner_r.setValue(int(self.config.get("settings", {}).get("inner_radius", 48)))
         h_inner.addWidget(self.spin_inner_r, 1)
         v.addLayout(h_inner)
 
@@ -2417,7 +3323,7 @@ class SettingsDialog(QDialog):
         h_dead.addWidget(lbl_dd)
         self.spin_deadzone = QSpinBox()
         self.spin_deadzone.setRange(20, 60)
-        self.spin_deadzone.setValue(int(self.config.get("settings", {}).get("center_deadzone", 38)))
+        self.spin_deadzone.setValue(int(self.config.get("settings", {}).get("center_deadzone", 32)))
         h_dead.addWidget(self.spin_deadzone, 1)
         v.addLayout(h_dead)
 
@@ -3409,19 +4315,23 @@ def main():
     # Tray Icon Initialization
     tray_icon = QSystemTrayIcon()
 
-    # Draw sharp Tray Compass Icon
-    pixmap = QPixmap(32, 32)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    painter.setBrush(QBrush(QColor("#0284c7") if not is_safe else QColor("#f59e0b")))
-    painter.setPen(QPen(QColor("#ffffff"), 1.5))
-    painter.drawEllipse(2, 2, 28, 28)
-    painter.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
-    painter.drawText(QRectF(0, 0, 32, 32), Qt.AlignmentFlag.AlignCenter, "✦")
-    painter.end()
+    # Draw sharp Tray Compass Icon matched to active theme accent
+    def render_tray_icon(cfg_dict: Dict[str, Any], safe_flag: bool) -> QIcon:
+        accent_hex = cfg_dict.get("settings", {}).get("theme", {}).get("accent_color", "#7b4fb0")
+        pix = QPixmap(32, 32)
+        pix.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pix)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setBrush(QBrush(QColor("#f59e0b") if safe_flag else QColor(accent_hex)))
+        p.setPen(QPen(QColor("#ffffff"), 1.5))
+        p.drawEllipse(2, 2, 28, 28)
+        p.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
+        p.setPen(QPen(QColor("#ffffff")))
+        p.drawText(QRectF(0, 0, 32, 32), Qt.AlignmentFlag.AlignCenter, "✦")
+        p.end()
+        return QIcon(pix)
 
-    tray_icon.setIcon(QIcon(pixmap))
+    tray_icon.setIcon(render_tray_icon(config, is_safe))
     tray_tooltip = f"Radial Access ({hotkey_str})" if not is_safe else f"Radial Access [SAFE MODE] ({hotkey_str})"
     tray_icon.setToolTip(tray_tooltip)
 
@@ -3449,6 +4359,7 @@ def main():
 
         action_summon.setText(f"Summon Radial Wheel ({hotkey_str})")
         tray_icon.setToolTip(f"Radial Access ({hotkey_str})")
+        tray_icon.setIcon(render_tray_icon(updated_cfg, is_safe))
 
     def open_settings_window_live():
         if settings_dialog_ref[0] is not None and settings_dialog_ref[0].isVisible():
