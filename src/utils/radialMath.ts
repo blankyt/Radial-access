@@ -66,10 +66,11 @@ export function hitTest(
   totalSlots: number,
   currentHover: number | null = null,
   layoutMode: 'auto' | 'single' | 'dual' = 'auto',
-  infiniteDepth: boolean = true
+  infiniteDepth: boolean = true,
+  deadZone: number = DEAD_ZONE
 ): number | null {
   const dist = Math.hypot(dx, dy);
-  if (dist < DEAD_ZONE) {
+  if (dist < deadZone) {
     return null; // hub area
   }
 

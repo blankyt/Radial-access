@@ -70,21 +70,21 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "slot_count": 8,
         "layout": "auto",
         "settings_hotkey": "<ctrl>+<alt>+s",
-        "outer_radius": 142,
-        "inner_radius": 48,
-        "center_deadzone": 32,
+        "outer_radius": 170,
+        "inner_radius": 62,
+        "center_deadzone": 38,
         "fps_limit": 60,
         "theme": {
-            "name": "Obsidian Mono",
-            "background": "#070709",
-            "background_alpha": 240,
-            "slice_default": "#0e0e13",
-            "slice_hover": "#1e1e26",
-            "accent_color": "#e4e4e7",
-            "accent_secondary": "#a1a1aa",
-            "text_primary": "#fafafa",
-            "text_secondary": "#a1a1aa",
-            "border_color": "#2b2b34"
+            "name": "Obsidian Sky",
+            "background": "#0b0f19",
+            "background_alpha": 235,
+            "slice_default": "#131b2e",
+            "slice_hover": "#1e293b",
+            "accent_color": "#0284c7",
+            "accent_secondary": "#6366f1",
+            "text_primary": "#f8fafc",
+            "text_secondary": "#94a3b8",
+            "border_color": "#334155"
         },
         "flick_gestures_enabled": True,
         "hold_to_flick_mode": True,
@@ -733,9 +733,9 @@ class RadialMenuWidget(QWidget):
         self.current_items: List[Dict[str, Any]] = list(self.root_items)
         self.current_title: str = "Safe Mode" if self.is_safe_mode else self.settings.get("app_name", "Radial Access")
 
-        self.outer_radius = self.settings.get("outer_radius", 142)
-        self.inner_radius = self.settings.get("inner_radius", 48)
-        self.deadzone_radius = self.settings.get("center_deadzone", 32)
+        self.outer_radius = self.settings.get("outer_radius", 170)
+        self.inner_radius = self.settings.get("inner_radius", 62)
+        self.deadzone_radius = self.settings.get("center_deadzone", 38)
         base_max_r = max(self.outer_radius, 210) if (self.slot_count > 12 or len(self.current_items) > 12) else self.outer_radius
         self.dialog_size = (base_max_r + 45) * 2
         self.center_pt = QPointF(self.dialog_size / 2.0, self.dialog_size / 2.0)
@@ -794,9 +794,9 @@ class RadialMenuWidget(QWidget):
         else:
             self.root_items = list(new_config.get("items", []))[:self.slot_count]
 
-        self.outer_radius = self.settings.get("outer_radius", 142)
-        self.inner_radius = self.settings.get("inner_radius", 48)
-        self.deadzone_radius = self.settings.get("center_deadzone", 32)
+        self.outer_radius = self.settings.get("outer_radius", 170)
+        self.inner_radius = self.settings.get("inner_radius", 62)
+        self.deadzone_radius = self.settings.get("center_deadzone", 38)
         self._update_canvas_for_count(len(self.root_items))
 
         self.menu_stack.clear()
@@ -921,17 +921,15 @@ class RadialMenuWidget(QWidget):
             ring = 0 if index < 8 else 1
             s = index % 8
             slice_span = 360.0 / 8.0
-            gap_deg = min(1.5, max(0.6, slice_span * 0.038))
-            start_angle_deg = (s * slice_span) - (slice_span / 2.0) - 90.0 + gap_deg
-            sweep_angle_deg = slice_span - (2.0 * gap_deg)
+            start_angle_deg = (s * slice_span) - (slice_span / 2.0) - 90.0
+            sweep_angle_deg = slice_span
             cur_inner = 46.0 if ring == 0 else 132.0
-            cur_outer = (126.0 if ring == 0 else 210.0) + (4.0 if is_hovered else 0.0)
+            cur_outer = (126.0 if ring == 0 else 210.0) + (5.0 if is_hovered else 0.0)
         else:
             slice_span = 360.0 / count
-            gap_deg = min(1.6, max(0.6, slice_span * 0.04))
-            start_angle_deg = (index * slice_span) - (slice_span / 2.0) - 90.0 + gap_deg
-            sweep_angle_deg = slice_span - (2.0 * gap_deg)
-            cur_outer = self.outer_radius + (5.0 if is_hovered else 0.0)
+            start_angle_deg = (index * slice_span) - (slice_span / 2.0) - 90.0
+            sweep_angle_deg = slice_span
+            cur_outer = self.outer_radius + (8.0 if is_hovered else 0.0)
             cur_inner = self.inner_radius
 
         cx, cy = self.center_pt.x(), self.center_pt.y()
@@ -1228,19 +1226,29 @@ class RadialMenuWidget(QWidget):
 
         is_dual = count > 12
 
-        # 1. Subtle Radial Halo Backdrop
+        # 1. Crystal Clear Frosted Glass Halo Backdrop + White-to-Purple Rim
         max_r = 210.0 if is_dual else (self.outer_radius + 28.0)
+        wheel_r = 210.0 if is_dual else self.outer_radius
         halo_brush = QRadialGradient(self.center_pt, max_r)
-        halo_brush.setColorAt(0.0, QColor(0, 0, 0, 160))
-        halo_brush.setColorAt(0.85, QColor(0, 0, 0, 100))
+        halo_brush.setColorAt(0.0, QColor(24, 16, 42, 185))
+        halo_brush.setColorAt(0.75, QColor(12, 10, 22, 150))
         halo_brush.setColorAt(1.0, QColor(0, 0, 0, 0))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(halo_brush)
         painter.drawEllipse(self.center_pt, max_r, max_r)
 
+        # Crisp specular outer wheel rim (white-to-purple crystal border)
+        rim_grad = QLinearGradient(cx - wheel_r, cy - wheel_r, cx + wheel_r, cy + wheel_r)
+        rim_grad.setColorAt(0.0, QColor(255, 255, 255, 95))
+        rim_grad.setColorAt(0.55, QColor(216, 180, 254, 72))
+        rim_grad.setColorAt(1.0, QColor(168, 85, 247, 55))
+        painter.setPen(QPen(QBrush(rim_grad), 1.4))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(self.center_pt, wheel_r, wheel_r)
+
         # Concentric ring boundary line in dual-ring mode (boundary between inner and outer ring)
         if is_dual:
-            div_pen = QPen(QColor(255, 255, 255, 38), 1.5, Qt.PenStyle.DashLine)
+            div_pen = QPen(QColor(233, 213, 255, 68), 1.5, Qt.PenStyle.DashLine)
             painter.setPen(div_pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawEllipse(self.center_pt, 129.0, 129.0)
@@ -1255,22 +1263,27 @@ class RadialMenuWidget(QWidget):
             accent = QColor(item_color_hex)
 
             if is_hovered:
-                hover_bg = QColor(theme.get("slice_hover", "#1e1e26"))
-                hover_bg.setAlpha(248)
-                painter.setBrush(QBrush(hover_bg))
-                pen = QPen(accent, 1.8)
+                hover_grad = QLinearGradient(cx - wheel_r, cy - wheel_r, cx + wheel_r, cy + wheel_r)
+                hover_bg = QColor(theme.get("slice_hover", "#1e293b"))
+                hover_bg.setAlpha(215)
+                hover_grad.setColorAt(0.0, QColor(255, 255, 255, 58))
+                hover_grad.setColorAt(0.55, QColor(168, 85, 247, 52))
+                hover_grad.setColorAt(1.0, hover_bg)
+                painter.setBrush(QBrush(hover_grad))
+                border_grad = QLinearGradient(cx - wheel_r, cy - wheel_r, cx + wheel_r, cy + wheel_r)
+                border_grad.setColorAt(0.0, QColor(255, 255, 255, 240))
+                border_grad.setColorAt(1.0, QColor(192, 132, 252, 220))
+                pen = QPen(QBrush(border_grad), 2.1)
             else:
-                normal_bg = QColor(theme.get("slice_default", "#0e0e13"))
-                normal_bg.setAlpha(min(242, int(self.settings.get("theme", {}).get("background_alpha", 235))))
+                normal_bg = QColor(theme.get("slice_default", "#131b2e"))
+                normal_bg.setAlpha(min(185, self.settings.get("theme", {}).get("background_alpha", 235)))
                 painter.setBrush(QBrush(normal_bg))
-                border_q = QColor(theme.get("border_color", "#2b2b34"))
-                border_q.setAlpha(155)
-                pen = QPen(border_q, 1.0)
+                pen = QPen(QColor(255, 255, 255, 58), 1.1)
 
             painter.setPen(pen)
             painter.drawPath(path)
 
-            # Draw Slot Content (Icon vertically above Label + Shortcut Key badge)
+            # Draw Slot Content (Icon + Label + Shortcut Key)
             if is_dual:
                 ring = 0 if i < 8 else 1
                 s = i % 8
@@ -1279,50 +1292,41 @@ class RadialMenuWidget(QWidget):
                 mid_rad = math.radians(angle_deg)
                 r_inner = 46.0 if ring == 0 else 132.0
                 r_outer = 126.0 if ring == 0 else 210.0
-                r_content = (r_inner + r_outer) / 2.0 + 1.0
-                v_gap = 9.0
+                r_icon = (r_inner + r_outer) / 2.0 - 6.0
+                r_label = (r_inner + r_outer) / 2.0 + 10.0
             else:
                 slice_span = 360.0 / count
                 angle_deg = (i * slice_span) - 90.0
                 mid_rad = math.radians(angle_deg)
-                r_inner = float(self.inner_radius)
-                r_outer = float(self.outer_radius)
-                r_content = (r_inner + r_outer) / 2.0 + 3.0
-                v_gap = 10.0
+                r_icon = (self.inner_radius + self.outer_radius) / 2.0 - 6.0
+                r_label = (self.inner_radius + self.outer_radius) / 2.0 + 12.0
 
-            wx = cx + r_content * math.cos(mid_rad)
-            wy = cy + r_content * math.sin(mid_rad)
+            ix = cx + r_icon * math.cos(mid_rad)
+            iy = cy + r_icon * math.sin(mid_rad)
+            lx = cx + r_label * math.cos(mid_rad)
+            ly = cy + r_label * math.sin(mid_rad)
 
-            # Icon (centered cleanly above label in screen space)
-            painter.setFont(QFont("Segoe UI Emoji", 12 if is_dual else (13 if count <= 8 else 11)))
-            painter.setPen(QPen(QColor("#ffffff") if is_hovered else accent))
+            # Icon
+            painter.setFont(QFont("Segoe UI Emoji", 13 if is_dual else (14 if count <= 8 else 12)))
+            painter.setPen(QPen(accent))
             icon_txt = item.get("icon", "✦")
             painter.drawText(
-                QRectF(wx - 16, wy - v_gap - 11, 32, 22),
+                QRectF(ix - 18, iy - 14, 36, 28),
                 Qt.AlignmentFlag.AlignCenter,
                 icon_txt
             )
 
-            # Label (centered cleanly below icon)
-            painter.setFont(QFont("Segoe UI", 8 if (is_dual or count > 8) else 9, QFont.Weight.DemiBold if is_hovered else QFont.Weight.Medium))
-            painter.setPen(QPen(QColor(theme.get("text_primary", "#ffffff")) if is_hovered else QColor(theme.get("text_secondary", "#a1a1aa"))))
+            # Label
+            painter.setFont(QFont("Segoe UI", 8 if (is_dual or count > 8) else 9, QFont.Weight.Medium))
+            painter.setPen(QPen(QColor(theme.get("text_primary", "#ffffff")) if is_hovered else QColor(theme.get("text_secondary", "#94a3b8"))))
             label_txt = item.get("label", "")
-            if len(label_txt) > (9 if is_dual else 11):
+            if len(label_txt) > (9 if is_dual else 10):
                 label_txt = label_txt[:8] + "…"
             painter.drawText(
-                QRectF(wx - 36, wy + v_gap - 8, 72, 16),
+                QRectF(lx - 34, ly - 8, 68, 16),
                 Qt.AlignmentFlag.AlignCenter,
                 label_txt
             )
-
-            # Shortcut Key Badge near outer corner (matches Web preview)
-            sk_txt = str(item.get("shortcutKey") or (i + 1 if i < 9 else chr(65 + i - 9))).upper()
-            badge_rad = math.radians(angle_deg + slice_span * 0.28)
-            bx = cx + (r_outer - 11.0) * math.cos(badge_rad)
-            by = cy + (r_outer - 11.0) * math.sin(badge_rad)
-            painter.setFont(QFont("Consolas", 7 if is_dual else 8, QFont.Weight.Bold))
-            painter.setPen(QPen(accent if is_hovered else QColor(148, 163, 184, 150)))
-            painter.drawText(QRectF(bx - 10, by - 7, 20, 14), Qt.AlignmentFlag.AlignCenter, sk_txt)
 
             # Direction compass hints (N, NE, E...)
             if self.settings.get("show_direction_hints", True):
@@ -1339,13 +1343,13 @@ class RadialMenuWidget(QWidget):
                     painter.setPen(QPen(hint_color))
                     painter.drawText(QRectF(hx - 16, hy - 6, 32, 12), Qt.AlignmentFlag.AlignCenter, hint_text)
                 elif count == 8:
-                    r_hint = self.inner_radius + 10.0
+                    r_hint = self.inner_radius + 11.0
                     hx = cx + r_hint * math.cos(mid_rad)
                     hy = cy + r_hint * math.sin(mid_rad)
-                    painter.setFont(QFont("Segoe UI", 6, QFont.Weight.Bold))
-                    hint_color = QColor(accent if is_hovered else QColor(148, 163, 184, 115))
+                    painter.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
+                    hint_color = QColor(accent if is_hovered else QColor(148, 163, 184, 120))
                     painter.setPen(QPen(hint_color))
-                    painter.drawText(QRectF(hx - 16, hy - 6, 32, 12), Qt.AlignmentFlag.AlignCenter, dir_names[i])
+                    painter.drawText(QRectF(hx - 16, hy - 7, 32, 14), Qt.AlignmentFlag.AlignCenter, dir_names[i])
 
         # 3. Hub & Outer Dimensions (zero-lag instant highlight, no ripple frame overhead)
         hub_r = 42.0 if is_dual else self.inner_radius
@@ -1739,26 +1743,26 @@ class SettingsDialog(QDialog):
         self.resize(960, 720)
         self.setMinimumSize(780, 580)
 
-        # Clean Monochrome Obsidian Palette matching the Web Preview
+        # Crystal Clear Glassmorphism Palette (White-to-Purple Gradients & High-Contrast Borders)
         self.setStyleSheet("""
             QDialog {
-                background-color: #070709;
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #11101a, stop:0.45 #0b0914, stop:1 #06060a);
                 color: #fafafa;
                 font-family: 'Segoe UI', sans-serif;
             }
             QFrame#HeaderBar, QFrame#FooterBar {
-                background-color: #0a0a0d;
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 rgba(255,255,255,0.08), stop:0.5 rgba(168,85,247,0.08), stop:1 rgba(10,10,16,0.92));
                 border: none;
             }
             QFrame#HeaderBar {
-                border-bottom: 1px solid #222229;
+                border-bottom: 1px solid rgba(255, 255, 255, 0.22);
             }
             QFrame#FooterBar {
-                border-top: 1px solid #222229;
+                border-top: 1px solid rgba(255, 255, 255, 0.22);
             }
             QFrame#TabBarWrap {
-                background-color: #070709;
-                border-bottom: 1px solid #222229;
+                background-color: rgba(255, 255, 255, 0.03);
+                border-bottom: 1px solid rgba(255, 255, 255, 0.20);
             }
             QPushButton#TabBtn {
                 background-color: transparent;
@@ -1772,13 +1776,13 @@ class SettingsDialog(QDialog):
             }
             QPushButton#TabBtn:hover {
                 color: #ffffff;
-                background-color: rgba(255, 255, 255, 0.04);
+                background-color: rgba(255, 255, 255, 0.06);
             }
             QPushButton#TabBtn:checked {
                 color: #ffffff;
-                border-bottom: 2px solid #ffffff;
+                border-bottom: 2px solid #e9d5ff;
                 font-weight: 700;
-                background-color: transparent;
+                background: qlineargradient(x1:0, y1:1, x2:0, y2:0, stop:0 rgba(168, 85, 247, 0.18), stop:1 transparent);
             }
             QPushButton#SafeTabBtn {
                 background-color: transparent;
@@ -1792,57 +1796,57 @@ class SettingsDialog(QDialog):
             }
             QPushButton#SafeTabBtn:hover {
                 color: #fde68a;
-                background-color: rgba(255, 255, 255, 0.04);
+                background-color: rgba(255, 255, 255, 0.06);
             }
             QPushButton#SafeTabBtn:checked {
                 color: #fbbf24;
                 border-bottom: 2px solid #f59e0b;
                 font-weight: 700;
-                background-color: transparent;
+                background: qlineargradient(x1:0, y1:1, x2:0, y2:0, stop:0 rgba(245, 158, 11, 0.16), stop:1 transparent);
             }
             QScrollArea {
-                background-color: #070709;
+                background-color: transparent;
                 border: none;
             }
             QWidget#ScrollPage {
-                background-color: #070709;
+                background-color: transparent;
             }
             QFrame#Card {
-                background-color: #0e0e12;
-                border: 1px solid #25252d;
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(255,255,255,0.08), stop:0.55 rgba(168,85,247,0.06), stop:1 rgba(12,12,18,0.85));
+                border: 1px solid rgba(255, 255, 255, 0.24);
                 border-radius: 14px;
             }
             QFrame#PreviewCard {
-                background-color: #09090c;
-                border: 1px solid #27272f;
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(255,255,255,0.10), stop:0.55 rgba(168,85,247,0.09), stop:1 rgba(10,10,16,0.88));
+                border: 1px solid rgba(255, 255, 255, 0.30);
                 border-radius: 12px;
             }
             QFrame#SlotCard {
-                background-color: #0d0d11;
-                border: 1px solid #27272f;
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(255,255,255,0.07), stop:0.55 rgba(168,85,247,0.05), stop:1 rgba(12,12,18,0.82));
+                border: 1px solid rgba(255, 255, 255, 0.22);
                 border-radius: 14px;
             }
             QFrame#SlotCard:hover {
-                background-color: #131319;
-                border: 1px solid #484856;
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(255,255,255,0.12), stop:0.55 rgba(168,85,247,0.11), stop:1 rgba(16,14,24,0.88));
+                border: 1px solid rgba(255, 255, 255, 0.44);
             }
             QFrame#SlotCardSelected {
-                background-color: #17171f;
-                border: 1px solid #d4d4d8;
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(255,255,255,0.16), stop:0.55 rgba(168,85,247,0.18), stop:1 rgba(18,13,30,0.92));
+                border: 1px solid rgba(255, 255, 255, 0.65);
                 border-radius: 14px;
             }
             QFrame#SlotCardHidden {
-                background-color: #0a0a0d;
-                border: 1px solid #1c1c23;
+                background-color: rgba(10, 10, 14, 0.65);
+                border: 1px solid rgba(255, 255, 255, 0.12);
                 border-radius: 14px;
             }
             QFrame#EditorDrawer {
-                background-color: #121217;
-                border: 1px solid #383844;
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(255,255,255,0.14), stop:0.55 rgba(168,85,247,0.16), stop:1 rgba(16,12,26,0.92));
+                border: 1px solid rgba(255, 255, 255, 0.50);
                 border-radius: 14px;
             }
             QLabel {
-                color: #d4d4d8;
+                color: #e4e4e7;
                 font-size: 12px;
             }
             QLabel#CardTitle {
@@ -1851,18 +1855,18 @@ class SettingsDialog(QDialog):
                 font-weight: 700;
             }
             QLabel#CardDesc {
-                color: #a1a1aa;
+                color: #c4b5fd;
                 font-size: 11px;
             }
             QLabel#FieldLabel {
-                color: #d4d4d8;
+                color: #e4e4e7;
                 font-size: 12px;
                 font-weight: 600;
                 min-width: 175px;
             }
             QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {
-                background-color: #09090c;
-                border: 1px solid #2b2b34;
+                background-color: rgba(10, 9, 18, 0.85);
+                border: 1px solid rgba(255, 255, 255, 0.24);
                 border-radius: 9px;
                 padding: 7px 11px;
                 color: #fafafa;
@@ -1870,31 +1874,31 @@ class SettingsDialog(QDialog):
                 min-height: 18px;
             }
             QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {
-                border: 1px solid #a1a1aa;
-                background-color: #050507;
+                border: 1px solid #e9d5ff;
+                background-color: #07060d;
             }
             QComboBox::drop-down {
                 border: none;
                 width: 24px;
             }
             QComboBox QAbstractItemView {
-                background-color: #0e0e12;
+                background-color: #100e18;
                 color: #fafafa;
-                border: 1px solid #2b2b34;
-                selection-background-color: #27272f;
+                border: 1px solid rgba(255, 255, 255, 0.28);
+                selection-background-color: rgba(168, 85, 247, 0.35);
             }
             QSlider::groove:horizontal {
                 height: 5px;
-                background: #23232a;
+                background: rgba(255, 255, 255, 0.14);
                 border-radius: 3px;
             }
             QSlider::sub-page:horizontal {
-                background: #ffffff;
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #ffffff, stop:1 #c084fc);
                 border-radius: 3px;
             }
             QSlider::handle:horizontal {
                 background: #ffffff;
-                border: 2px solid #09090b;
+                border: 2px solid #a855f7;
                 width: 16px;
                 height: 16px;
                 margin: -6px 0;
@@ -1910,52 +1914,52 @@ class SettingsDialog(QDialog):
                 width: 16px;
                 height: 16px;
                 border-radius: 4px;
-                border: 1px solid #3f3f46;
-                background-color: #09090c;
+                border: 1px solid rgba(255, 255, 255, 0.32);
+                background-color: rgba(10, 9, 18, 0.85);
             }
             QCheckBox::indicator:checked {
-                background-color: #ffffff;
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #ffffff, stop:1 #d8b4fe);
                 border: 1px solid #ffffff;
             }
             QPushButton {
-                background-color: #ffffff;
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #ffffff, stop:0.55 #f3e8ff, stop:1 #d8b4fe);
                 color: #09090b;
-                border: 1px solid #e4e4e7;
+                border: 1px solid rgba(255, 255, 255, 0.85);
                 border-radius: 9px;
                 padding: 8px 16px;
                 font-weight: 700;
                 font-size: 12px;
             }
             QPushButton:hover {
-                background-color: #e4e4e7;
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #ffffff, stop:0.5 #faf5ff, stop:1 #e9d5ff);
             }
             QPushButton.secondary {
-                background-color: #16161c;
-                border: 1px solid #2d2d37;
-                color: #e4e4e7;
+                background-color: rgba(255, 255, 255, 0.07);
+                border: 1px solid rgba(255, 255, 255, 0.28);
+                color: #f4f4f5;
                 font-weight: 600;
                 padding: 7px 13px;
             }
             QPushButton.secondary:hover {
-                background-color: #202029;
-                border-color: #52525b;
+                background-color: rgba(255, 255, 255, 0.14);
+                border-color: rgba(255, 255, 255, 0.55);
                 color: #ffffff;
             }
             QPushButton.preset {
-                background-color: #0d0d11;
-                border: 1px solid #25252d;
-                color: #a1a1aa;
+                background-color: rgba(255, 255, 255, 0.04);
+                border: 1px solid rgba(255, 255, 255, 0.20);
+                color: #d4d4d8;
                 padding: 5px 11px;
                 font-size: 11px;
                 font-weight: 600;
                 border-radius: 8px;
             }
             QPushButton.preset:hover {
-                border-color: #52525b;
+                border-color: rgba(255, 255, 255, 0.45);
                 color: #ffffff;
             }
             QPushButton.preset_active {
-                background-color: #ffffff;
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #ffffff, stop:0.55 #f3e8ff, stop:1 #d8b4fe);
                 border: 1px solid #ffffff;
                 color: #09090b;
                 padding: 5px 11px;

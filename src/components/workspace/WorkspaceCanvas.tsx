@@ -286,8 +286,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
       }}
     >
       {/* Hero Playground */}
-      <section className="rounded-2xl p-7 sm:p-9 bg-white/[0.04] backdrop-blur-2xl border border-white/20 shadow-[0_24px_80px_-16px_rgba(0,0,0,0.85)] relative overflow-hidden">
-        <div className="absolute -top-24 right-0 w-96 h-96 bg-white/[0.04] rounded-full blur-3xl pointer-events-none" />
+      <section className="relative z-10 rounded-2xl p-7 sm:p-9 glass-surface overflow-hidden">
+        <div className="absolute -top-24 right-0 w-96 h-96 bg-sky-300/[0.08] rounded-full blur-3xl pointer-events-none" />
 
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-8">
           <div className="space-y-4 max-w-2xl">
@@ -308,33 +308,33 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
 
             {/* 3-Step Interaction Row */}
             <div className="pt-2 grid grid-cols-1 sm:grid-cols-3 gap-3.5 text-xs">
-              <div className="p-3.5 rounded-xl bg-black/40 border border-white/15 flex items-start gap-3">
-                <span className="w-6 h-6 rounded-lg bg-white/[0.08] text-white border border-white/20 flex items-center justify-center font-mono font-semibold text-[11px] shrink-0">
+              <div className="p-3.5 rounded-xl glass-card flex items-start gap-3">
+                <span className="w-6 h-6 rounded-lg bg-white/[0.14] text-white border border-white/30 flex items-center justify-center font-mono font-semibold text-[11px] shrink-0">
                   1
                 </span>
                 <div>
                   <strong className="text-white block font-semibold">Summon at Cursor</strong>
-                  <span className="text-zinc-400 text-[11px]">Zero travel distance</span>
+                  <span className="text-zinc-300/85 text-[11px]">Zero travel distance</span>
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-black/40 border border-white/15 flex items-start gap-3">
-                <span className="w-6 h-6 rounded-lg bg-white/[0.08] text-white border border-white/20 flex items-center justify-center font-mono font-semibold text-[11px] shrink-0">
+              <div className="p-3.5 rounded-xl glass-card flex items-start gap-3">
+                <span className="w-6 h-6 rounded-lg bg-white/[0.14] text-white border border-white/30 flex items-center justify-center font-mono font-semibold text-[11px] shrink-0">
                   2
                 </span>
                 <div>
                   <strong className="text-white block font-semibold">Directional Flick</strong>
-                  <span className="text-zinc-400 text-[11px]">Equidistant wedge targets</span>
+                  <span className="text-zinc-300/85 text-[11px]">Equidistant wedge targets</span>
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-black/40 border border-white/15 flex items-start gap-3">
-                <span className="w-6 h-6 rounded-lg bg-white/[0.08] text-white border border-white/20 flex items-center justify-center font-mono font-semibold text-[11px] shrink-0">
+              <div className="p-3.5 rounded-xl glass-card flex items-start gap-3">
+                <span className="w-6 h-6 rounded-lg bg-white/[0.14] text-white border border-white/30 flex items-center justify-center font-mono font-semibold text-[11px] shrink-0">
                   3
                 </span>
                 <div>
                   <strong className="text-white block font-semibold">Release to Fire</strong>
-                  <span className="text-zinc-400 text-[11px] font-mono tabular-nums">Executed in ~0.22s</span>
+                  <span className="text-zinc-300/85 text-[11px] font-mono tabular-nums">Executed in ~0.22s</span>
                 </div>
               </div>
             </div>
@@ -389,7 +389,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
       </section>
 
       {/* Centered Navigation & Workspace Toolbar */}
-      <div className="flex flex-col lg:flex-row items-center justify-between gap-5 p-5 rounded-2xl bg-white/[0.04] backdrop-blur-2xl border border-white/20">
+      <div className="relative z-10 flex flex-col lg:flex-row items-center justify-between gap-5 p-5 rounded-2xl glass-surface">
         {/* Left: Radial Identity */}
         <div className="flex items-center gap-3.5">
           <div className="relative">
@@ -517,9 +517,9 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
 
       {/* TAB 1: SLOTS BUILDER & MANAGEMENT */}
       {activeTab === 'slots_builder' && (
-        <div className="flex flex-col gap-8">
+        <div className="relative z-10 flex flex-col gap-8">
           {/* Add Slot Panel */}
-          <div className="p-6 rounded-2xl bg-white/[0.04] backdrop-blur-2xl border border-white/20 flex flex-col gap-5">
+          <div className="p-6 rounded-2xl glass-surface flex flex-col gap-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <Plus className="w-4 h-4 text-zinc-200" />
@@ -719,10 +719,10 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 return (
                   <div
                     key={item.id}
-                    className={`p-4 rounded-2xl border backdrop-blur-xl transition-colors flex flex-col justify-between ${
+                    className={`p-4 rounded-2xl transition-all flex flex-col justify-between ${
                       isSelected
-                        ? 'border-white/55 bg-white/[0.09]'
-                        : 'border-white/15 bg-white/[0.03] hover:border-white/30'
+                        ? 'glass-card-selected'
+                        : 'glass-card hover:border-white/35'
                     }`}
                   >
                     <div>
@@ -808,7 +808,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
 
           {/* Suboptions Manager Drawer */}
           {selectedFolderForSuboptions && (
-            <div className="p-6 rounded-2xl bg-white/[0.05] backdrop-blur-2xl border border-white/25 space-y-4">
+            <div className="p-6 rounded-2xl glass-surface space-y-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
                   <Folder className="w-4 h-4 text-white" />
@@ -889,8 +889,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
 
       {/* TAB 2: BRANDING & LOGO CUSTOMIZER */}
       {activeTab === 'branding' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
-          <div className="p-6 rounded-2xl bg-white/[0.04] backdrop-blur-2xl border border-white/20 flex flex-col gap-5">
+        <div className="relative z-10 grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
+          <div className="p-6 rounded-2xl glass-surface flex flex-col gap-5">
             <div>
               <h3 className="text-sm font-semibold text-white mb-1">Radial Menu Identity &amp; Logo</h3>
               <p className="text-xs text-zinc-400">
@@ -1002,12 +1002,12 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             </div>
           </div>
 
-          <div className="p-8 rounded-2xl bg-white/[0.04] backdrop-blur-2xl border border-white/20 flex flex-col items-center justify-center text-center">
-            <span className="text-xs font-medium text-zinc-400 mb-6">
+          <div className="p-8 rounded-2xl glass-surface flex flex-col items-center justify-center text-center">
+            <span className="text-xs font-medium text-zinc-300 mb-6">
               Center Hub Live Preview
             </span>
 
-            <div className="w-44 h-44 rounded-full border border-white/35 bg-black/75 backdrop-blur-2xl shadow-2xl flex flex-col items-center justify-center p-4">
+            <div className="w-44 h-44 rounded-full glass-surface flex flex-col items-center justify-center p-4">
               <div className="w-12 h-12 rounded-full overflow-hidden flex items-center justify-center mb-2 border border-white/25 bg-white/[0.05]">
                 {settings.customRadialLogoUrl ? (
                   <img
@@ -1040,10 +1040,10 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
       {/* TAB 3: TEXT SANDBOX */}
       {activeTab === 'sandbox' && (
         <div
-          className={`flex-1 min-h-[420px] rounded-2xl border backdrop-blur-2xl transition-colors flex flex-col overflow-hidden relative ${
+          className={`relative z-10 flex-1 min-h-[420px] rounded-2xl transition-colors flex flex-col overflow-hidden ${
             isDraggingOver
-              ? 'border-white/60 bg-white/[0.08]'
-              : 'border-white/20 bg-white/[0.04]'
+              ? 'glass-card-selected'
+              : 'glass-surface'
           }`}
           onContextMenu={(e) => {
             e.preventDefault();

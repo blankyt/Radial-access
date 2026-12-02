@@ -1,23 +1,46 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
+import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { RadialItem, RadialSettings } from '../../types/radial';
-import {
-  DEAD_ZONE,
-  OUTER_MAX,
-  hitTest,
-  ringRadius,
-  polarToCartesian,
-} from '../../utils/radialMath';
+import { hitTest, polarToCartesian } from '../../utils/radialMath';
+import { getCachedArcaneGeometry, ARCANE_GLYPH_PACK } from '../../utils/arcaneGeometry';
 import { soundManager } from '../../utils/audio';
 import { THEME_CONFIG } from '../../utils/themeConfig';
-import { RadialSector } from './RadialSector';
+import { ArcaneSigilNode } from './RadialSector';
+import { ArcaneInnerHubSigil, ArcaneInnerHubState } from './ArcaneInnerHubSigil';
 import { DynamicIcon } from '../common/DynamicIcon';
-import { X, ArrowLeft, ChevronRight, MousePointerClick, Settings } from 'lucide-react';
+import { X, ArrowLeft, ChevronRight, MousePointerClick } from 'lucide-react';
+
+/**
+ * Tunable constants for the Arcane Magic Circle radial menu.
+ */
+export const ARCANE_CIRCLE_CONFIG = {
+  /** Default overall diameter (px) when scaling responsively */
+  defaultSizePx: 416,
+  /** Purple accent (#7b4fb0) for hovered/selected state, arc beam, and hub glow */
+  accentColor: '#7b4fb0',
+  accentBright: '#c09cf2',
+  /** Static radial-gradient glow intensity multiplier (0..1) */
+  glowIntensity: 0.82,
+  /** Ring angular velocities in degrees/sec (+ = clockwise, - = counter-clockwise) */
+  outerRingSpeedDegPerSec: 6.2,
+  middleRingSpeedDegPerSec: -10.4,
+  innerGeometrySpeedDegPerSec: 9.8,
+  innerAstrolabeSpeedDegPerSec: -14.5,
+  /** Lifecycle transition durations (ms) */
+  openDurationMs: 250,
+  closeDurationMs: 150,
+  /** Frame-time budget (ms): throttles rAF updates to 30fps when frame time exceeds budget */
+  frameBudgetMs: 22,
+  /** Fallback capped cadence interval when frame budget is exceeded (30fps) */
+  cappedFrameIntervalMs: 1000 / 30,
+} as const;
 
 interface RadialMenuOverlayProps {
   isOpen: boolean;
   position: { x: number; y: number };
   items: RadialItem[];
   settings: RadialSettings;
+  /** Optional single size variable (diameter in px) overriding responsive calculation */
+  size?: number;
   onClose: () => void;
   onSelectItem: (item: RadialItem) => void;
   onAddSlotRequest?: () => void;
@@ -38,16 +61,25 @@ interface SecondaryTooltipData {
   angle: number;
 }
 
+type LifecyclePhase = 'closed' | 'opening' | 'open' | 'closing';
+
+function shortestAngleDiff(a: number, b: number): number {
+  const diff = Math.abs((((a - b) % 360) + 540) % 360 - 180);
+  return diff;
+}
+
 export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
   isOpen,
   position,
   items,
   settings,
+  size: sizeOverride,
   onClose,
   onSelectItem,
   onAddSlotRequest,
   onOpenSettings,
 }) => {
+  const [lifecyclePhase, setLifecyclePhase] = useState<LifecyclePhase>('closed');
   const [menuStack, setMenuStack] = useState<MenuStackEntry[]>([
     { title: settings.customRadialName || 'Radial Access', icon: 'Compass', items },
   ]);
@@ -55,14 +87,53 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
   const [pendingFolderIndex, setPendingFolderIndex] = useState<number | null>(null);
   const [secondaryTooltip, setSecondaryTooltip] = useState<SecondaryTooltipData | null>(null);
   const [rippleKey, setRippleKey] = useState<number>(0);
+  const [osReducedMotion, setOsReducedMotion] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false
+  );
 
+  // Refs for lifecycle, timers, animation frame & direct GPU DOM mutation (zero React per-frame state)
+  const lifecyclePhaseRef = useRef<LifecyclePhase>('closed');
+  const isClosingRef = useRef<boolean>(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const wheelWrapperRef = useRef<HTMLDivElement>(null);
   const pointerLineRef = useRef<SVGLineElement>(null);
+  const outerRingGroupRef = useRef<SVGGElement>(null);
+  const middleRingGroupRef = useRef<SVGGElement>(null);
+  const innerGeomGroupRef = useRef<SVGGElement>(null);
+  const innerAstrolabeGroupRef = useRef<SVGGElement>(null);
+  const outerRuneRefs = useRef<(SVGGElement | null)[]>([]);
+  const middleRuneRefs = useRef<(SVGGElement | null)[]>([]);
+
+  const rafIdRef = useRef<number | null>(null);
+  const ringAnglesRef = useRef({ outer: 0, middle: 0, inner: 0, astrolabe: 0 });
+  const hoveredIndexRef = useRef<number | null>(null);
   const prevHoveredIndexRef = useRef<number | null>(null);
-  const hoverTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const subfolderHoverTimerRef = useRef<NodeJS.Timeout | null>(null);
+
+  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const subfolderHoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lifecycleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clickGuardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const submenuCooldownUntilRef = useRef<number>(0);
   const ignoreNextClickRef = useRef<boolean>(false);
+
+  const isReducedMotion = Boolean(settings.reducedMotion) || osReducedMotion;
+  const isMounted = lifecyclePhase !== 'closed';
+
+  // Keep refs synced
+  hoveredIndexRef.current = hoveredIndex;
+  lifecyclePhaseRef.current = lifecyclePhase;
+
+  // Listen to OS prefers-reduced-motion ONLY while menu is mounted
+  useEffect(() => {
+    if (!isMounted || typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setOsReducedMotion(mq.matches);
+    const handler = (e: MediaQueryListEvent) => setOsReducedMotion(e.matches);
+    mq.addEventListener('change', handler);
+    return () => mq.removeEventListener('change', handler);
+  }, [isMounted]);
 
   // Sync root items when props change
   useEffect(() => {
@@ -78,8 +149,8 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
   const currentLevel = menuStack[menuStack.length - 1] || { title: 'Menu', items };
   const rawActiveItems = currentLevel.items;
 
-  // Add the "+ Add Slot" wedge if setting is active and we are at root, or if requested
-  const activeItems = React.useMemo(() => {
+  // Data-driven slot list including optional "+ Add Slot"
+  const activeItems = useMemo(() => {
     const list = [...rawActiveItems];
     if (settings.showAddSlotButton && onAddSlotRequest && list.length < 16) {
       list.push({
@@ -97,60 +168,345 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
 
   const isSubMenu = menuStack.length > 1;
   const theme = THEME_CONFIG[settings.theme] || THEME_CONFIG.obsidian;
+  const activeAccent =
+    settings.theme === 'obsidian' || settings.theme === 'monolith' || settings.theme === 'violet'
+      ? ARCANE_CIRCLE_CONFIG.accentColor
+      : theme.accent || ARCANE_CIRCLE_CONFIG.accentColor;
 
-  // Center radial wheel EXACTLY at cursor position
-  const safeMargin = 40;
-  const clampedX = Math.min(Math.max(position.x, safeMargin), window.innerWidth - safeMargin);
-  const clampedY = Math.min(Math.max(position.y, safeMargin), window.innerHeight - safeMargin);
-
-  // Dynamic layout decision:
-  // 4 to 8: Single ring
-  // 9 to 12: Single ring with scaled larger radius (>=48px targets)
-  // 13 to 16: Two concentric rings (8 inner + up to 8 outer, fixed 45° angular slices)
+  // Responsive & single-size scaling
   const isDualRing =
     settings.layoutMode === 'dual' ||
     (settings.layoutMode === 'auto' && activeItems.length >= 13) ||
     activeItems.length > 12;
 
-  // Concentric radial thresholds (in px)
-  const innerRingMinR = 46;
-  const innerRingMaxR = 126; // boundary at INNER_MAX = 130
-  const outerRingMinR = 132;
-  const outerRingMaxR = OUTER_MAX; // 210 px
+  const viewportMin =
+    typeof window !== 'undefined' ? Math.min(window.innerWidth, window.innerHeight) : 900;
+  const baseCircleSize =
+    sizeOverride ??
+    Math.round(
+      Math.max(
+        330,
+        Math.min(
+          isDualRing
+            ? (settings.outerRadius || 142) * 3.32
+            : (settings.outerRadius || 142) * 2.92,
+          viewportMin - 36,
+          isDualRing ? 520 : 460
+        )
+      )
+    );
 
-  // Single ring dimensions (preserve generous leaf thickness even at 9-12 slots)
-  const baseOuter = settings.outerRadius || 142;
-  const singleOuterRadius =
-    activeItems.length > 8
-      ? Math.max(baseOuter, ringRadius(activeItems.length, 54))
-      : baseOuter;
-  const singleInnerRadius = Math.min(settings.innerRadius || 48, singleOuterRadius - 68);
+  // Pre-computed cached static geometry (zero re-computation on reopen)
+  const geom = useMemo(() => getCachedArcaneGeometry(baseCircleSize), [baseCircleSize]);
+  const svgSize = geom.size;
+  const svgCenter = geom.center;
 
-  const dynamicRadius = isDualRing ? outerRingMaxR : singleOuterRadius;
-  const dynamicInnerRadius = isDualRing ? innerRingMinR : singleInnerRadius;
-  const svgSize = (dynamicRadius + 28) * 2;
-  const svgCenter = svgSize / 2;
+  // Clamp center position so the full magic circle never clips offscreen
+  const margin = Math.min(svgSize / 2 + 12, Math.max(40, viewportMin / 2 - 8));
+  const clampedX =
+    typeof window !== 'undefined'
+      ? Math.min(Math.max(position.x, margin), Math.max(margin, window.innerWidth - margin))
+      : position.x;
+  const clampedY =
+    typeof window !== 'undefined'
+      ? Math.min(Math.max(position.y, margin), Math.max(margin, window.innerHeight - margin))
+      : position.y;
 
-  // Reset state on open / sub-menu change (ripple triggers ONLY after explicit click or confirmed dwell)
-  useEffect(() => {
-    if (isOpen) {
-      setHoveredIndex(null);
-      setPendingFolderIndex(null);
-      setSecondaryTooltip(null);
-      setRippleKey((k) => k + 1);
-      if (pointerLineRef.current) {
-        pointerLineRef.current.setAttribute('x2', String(svgCenter));
-        pointerLineRef.current.setAttribute('y2', String(svgCenter));
+  // Single dispose path: guarantees zero running animations, zero timers, zero will-change, zero leaked state
+  const dispose = useCallback(() => {
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    if (hoverTimerRef.current) {
+      clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    if (subfolderHoverTimerRef.current) {
+      clearTimeout(subfolderHoverTimerRef.current);
+      subfolderHoverTimerRef.current = null;
+    }
+    if (lifecycleTimerRef.current) {
+      clearTimeout(lifecycleTimerRef.current);
+      lifecycleTimerRef.current = null;
+    }
+    if (clickGuardTimerRef.current) {
+      clearTimeout(clickGuardTimerRef.current);
+      clickGuardTimerRef.current = null;
+    }
+
+    // Remove will-change hints & transient glyph attributes cleanly
+    if (wheelWrapperRef.current) {
+      wheelWrapperRef.current.style.willChange = 'auto';
+    }
+    if (outerRingGroupRef.current) {
+      outerRingGroupRef.current.style.willChange = 'auto';
+    }
+    if (middleRingGroupRef.current) {
+      middleRingGroupRef.current.style.willChange = 'auto';
+    }
+    if (innerGeomGroupRef.current) {
+      innerGeomGroupRef.current.style.willChange = 'auto';
+    }
+    if (innerAstrolabeGroupRef.current) {
+      innerAstrolabeGroupRef.current.style.willChange = 'auto';
+    }
+    outerRuneRefs.current.forEach((el) => el?.removeAttribute('opacity'));
+    middleRuneRefs.current.forEach((el) => el?.removeAttribute('opacity'));
+
+    prevHoveredIndexRef.current = null;
+    hoveredIndexRef.current = null;
+  }, []);
+
+  // Explicit open() lifecycle method
+  const open = useCallback(() => {
+    dispose();
+    isClosingRef.current = false;
+    setHoveredIndex(null);
+    setPendingFolderIndex(null);
+    setSecondaryTooltip(null);
+    setRippleKey((k) => k + 1);
+
+    if (isReducedMotion) {
+      setLifecyclePhase('open');
+      return;
+    }
+
+    setLifecyclePhase('opening');
+    lifecycleTimerRef.current = setTimeout(() => {
+      lifecycleTimerRef.current = null;
+      setLifecyclePhase((curr) => (curr === 'opening' ? 'open' : curr));
+    }, ARCANE_CIRCLE_CONFIG.openDurationMs);
+  }, [dispose, isReducedMotion]);
+
+  // Explicit close() lifecycle method -> reverse animation (~150ms) -> single dispose() -> unmount DOM
+  const close = useCallback(
+    (notifyParent: boolean = true) => {
+      if (isClosingRef.current || lifecyclePhaseRef.current === 'closed') {
+        return;
       }
+      isClosingRef.current = true;
+
       if (hoverTimerRef.current) {
         clearTimeout(hoverTimerRef.current);
+        hoverTimerRef.current = null;
       }
       if (subfolderHoverTimerRef.current) {
         clearTimeout(subfolderHoverTimerRef.current);
         subfolderHoverTimerRef.current = null;
       }
+      if (lifecycleTimerRef.current) {
+        clearTimeout(lifecycleTimerRef.current);
+        lifecycleTimerRef.current = null;
+      }
+
+      // Stop continuous rAF & strip will-change immediately on close trigger
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+      if (wheelWrapperRef.current) wheelWrapperRef.current.style.willChange = 'auto';
+      if (outerRingGroupRef.current) outerRingGroupRef.current.style.willChange = 'auto';
+      if (middleRingGroupRef.current) middleRingGroupRef.current.style.willChange = 'auto';
+      if (innerGeomGroupRef.current) innerGeomGroupRef.current.style.willChange = 'auto';
+      if (innerAstrolabeGroupRef.current) innerAstrolabeGroupRef.current.style.willChange = 'auto';
+
+      setSecondaryTooltip(null);
+      setPendingFolderIndex(null);
+      setHoveredIndex(null);
+
+      if (notifyParent) {
+        onClose();
+      }
+
+      if (isReducedMotion || ARCANE_CIRCLE_CONFIG.closeDurationMs <= 0) {
+        dispose();
+        isClosingRef.current = false;
+        setLifecyclePhase('closed');
+        return;
+      }
+
+      setLifecyclePhase('closing');
+      lifecycleTimerRef.current = setTimeout(() => {
+        dispose();
+        isClosingRef.current = false;
+        setLifecyclePhase('closed');
+      }, ARCANE_CIRCLE_CONFIG.closeDurationMs);
+    },
+    [dispose, isReducedMotion, onClose]
+  );
+
+  // Sync open/close prop transitions into clean open() / close() lifecycle
+  useEffect(() => {
+    if (isOpen) {
+      if (lifecyclePhaseRef.current === 'closed' || lifecyclePhaseRef.current === 'closing') {
+        open();
+      }
+    } else {
+      if (lifecyclePhaseRef.current === 'opening' || lifecyclePhaseRef.current === 'open') {
+        close(false);
+      }
     }
-  }, [isOpen, clampedX, clampedY, menuStack.length, svgCenter]);
+  }, [isOpen, open, close]);
+
+  // Guaranteed unmount cleanup
+  useEffect(() => {
+    return () => {
+      dispose();
+    };
+  }, [dispose]);
+
+  // Reset hover/pointer vector when submenu stack changes while open
+  useEffect(() => {
+    if (!isMounted || lifecyclePhase === 'closing') return;
+    setHoveredIndex(null);
+    setPendingFolderIndex(null);
+    setSecondaryTooltip(null);
+    setRippleKey((k) => k + 1);
+    if (pointerLineRef.current) {
+      pointerLineRef.current.setAttribute('x2', String(svgCenter));
+      pointerLineRef.current.setAttribute('y2', String(svgCenter));
+    }
+  }, [menuStack.length, svgCenter, isMounted, lifecyclePhase]);
+
+  // Single GPU-composited requestAnimationFrame loop (active ONLY while opening/open and !reducedMotion)
+  useEffect(() => {
+    const shouldAnimate =
+      isMounted &&
+      (lifecyclePhase === 'opening' || lifecyclePhase === 'open') &&
+      !isReducedMotion;
+
+    if (!shouldAnimate) {
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+      if (outerRingGroupRef.current) outerRingGroupRef.current.style.willChange = 'auto';
+      if (middleRingGroupRef.current) middleRingGroupRef.current.style.willChange = 'auto';
+      if (innerGeomGroupRef.current) innerGeomGroupRef.current.style.willChange = 'auto';
+      if (innerAstrolabeGroupRef.current) innerAstrolabeGroupRef.current.style.willChange = 'auto';
+      return;
+    }
+
+    // Apply will-change ONLY while open and actively animating
+    if (wheelWrapperRef.current) wheelWrapperRef.current.style.willChange = 'transform, opacity';
+    if (outerRingGroupRef.current) outerRingGroupRef.current.style.willChange = 'transform';
+    if (middleRingGroupRef.current) middleRingGroupRef.current.style.willChange = 'transform';
+    if (innerGeomGroupRef.current) innerGeomGroupRef.current.style.willChange = 'transform';
+    if (innerAstrolabeGroupRef.current) innerAstrolabeGroupRef.current.style.willChange = 'transform';
+
+    let lastTimestamp = performance.now();
+    let lastDrawTimestamp = lastTimestamp;
+    let slowFrameStreak = 0;
+    let fastFrameStreak = 0;
+    let isCapped30Fps = false;
+    let hadHoveredGlyphs = false;
+
+    const slotCountForAngle = Math.max(1, isDualRing ? 8 : activeItems.length);
+    const sectorSpanDeg = 360 / slotCountForAngle;
+
+    const tick = (now: number) => {
+      const rawDt = now - lastTimestamp;
+      lastTimestamp = now;
+
+      // Ignore tab-switch spikes > 200ms when measuring frame budget
+      if (rawDt > ARCANE_CIRCLE_CONFIG.frameBudgetMs && rawDt < 200) {
+        slowFrameStreak++;
+        fastFrameStreak = 0;
+        if (slowFrameStreak >= 3) {
+          isCapped30Fps = true;
+        }
+      } else if (rawDt <= 17) {
+        fastFrameStreak++;
+        slowFrameStreak = 0;
+        if (isCapped30Fps && fastFrameStreak >= 12) {
+          isCapped30Fps = false;
+        }
+      }
+
+      if (isCapped30Fps && now - lastDrawTimestamp < ARCANE_CIRCLE_CONFIG.cappedFrameIntervalMs) {
+        rafIdRef.current = requestAnimationFrame(tick);
+        return;
+      }
+
+      const elapsedSec = Math.min(0.1, (now - lastDrawTimestamp) / 1000);
+      lastDrawTimestamp = now;
+
+      const angles = ringAnglesRef.current;
+      angles.outer = (angles.outer + ARCANE_CIRCLE_CONFIG.outerRingSpeedDegPerSec * elapsedSec) % 360;
+      angles.middle = (angles.middle + ARCANE_CIRCLE_CONFIG.middleRingSpeedDegPerSec * elapsedSec) % 360;
+      angles.inner = (angles.inner + ARCANE_CIRCLE_CONFIG.innerGeometrySpeedDegPerSec * elapsedSec) % 360;
+      angles.astrolabe = (angles.astrolabe + ARCANE_CIRCLE_CONFIG.innerAstrolabeSpeedDegPerSec * elapsedSec) % 360;
+
+      // Rotate whole ring layers via GPU transforms
+      if (outerRingGroupRef.current) {
+        outerRingGroupRef.current.style.transform = `rotate3d(0, 0, 1, ${angles.outer.toFixed(2)}deg)`;
+      }
+      if (middleRingGroupRef.current) {
+        middleRingGroupRef.current.style.transform = `rotate3d(0, 0, 1, ${angles.middle.toFixed(2)}deg)`;
+      }
+      if (innerGeomGroupRef.current) {
+        innerGeomGroupRef.current.style.transform = `rotate3d(0, 0, 1, ${angles.inner.toFixed(2)}deg)`;
+      }
+      if (innerAstrolabeGroupRef.current) {
+        innerAstrolabeGroupRef.current.style.transform = `rotate3d(0, 0, 1, ${angles.astrolabe.toFixed(2)}deg)`;
+      }
+
+      // Subtle neighboring glyph resonance flicker ONLY around hovered slot
+      const activeIdx = hoveredIndexRef.current;
+      if (activeIdx !== null) {
+        hadHoveredGlyphs = true;
+        const targetAngle = ((activeIdx % slotCountForAngle) * sectorSpanDeg + 360) % 360;
+
+        for (let i = 0; i < geom.outerRunes.length; i++) {
+          const el = outerRuneRefs.current[i];
+          if (!el) continue;
+          const worldAngle = (geom.outerRunes[i].angle + angles.outer + 360) % 360;
+          if (shortestAngleDiff(worldAngle, targetAngle) <= 32) {
+            const wave = 0.5 + 0.5 * Math.sin(now * 0.017 + i * 1.9);
+            el.setAttribute('opacity', (0.55 + 0.42 * wave).toFixed(2));
+          } else {
+            el.removeAttribute('opacity');
+          }
+        }
+
+        for (let i = 0; i < geom.middleRunes.length; i++) {
+          const el = middleRuneRefs.current[i];
+          if (!el) continue;
+          const worldAngle = (geom.middleRunes[i].angle + angles.middle + 360) % 360;
+          if (shortestAngleDiff(worldAngle, targetAngle) <= 34) {
+            const wave = 0.5 + 0.5 * Math.sin(now * 0.02 + i * 2.3);
+            el.setAttribute('opacity', (0.58 + 0.4 * wave).toFixed(2));
+          } else {
+            el.removeAttribute('opacity');
+          }
+        }
+      } else if (hadHoveredGlyphs) {
+        hadHoveredGlyphs = false;
+        for (let i = 0; i < outerRuneRefs.current.length; i++) {
+          outerRuneRefs.current[i]?.removeAttribute('opacity');
+        }
+        for (let i = 0; i < middleRuneRefs.current.length; i++) {
+          middleRuneRefs.current[i]?.removeAttribute('opacity');
+        }
+      }
+
+      rafIdRef.current = requestAnimationFrame(tick);
+    };
+
+    rafIdRef.current = requestAnimationFrame(tick);
+
+    return () => {
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+      if (outerRingGroupRef.current) outerRingGroupRef.current.style.willChange = 'auto';
+      if (middleRingGroupRef.current) middleRingGroupRef.current.style.willChange = 'auto';
+      if (innerGeomGroupRef.current) innerGeomGroupRef.current.style.willChange = 'auto';
+      if (innerAstrolabeGroupRef.current) innerAstrolabeGroupRef.current.style.willChange = 'auto';
+    };
+  }, [isMounted, lifecyclePhase, isReducedMotion, isDualRing, activeItems.length, geom]);
 
   // Audio tick on sector hover change
   useEffect(() => {
@@ -168,29 +524,28 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
     }
     setSecondaryTooltip(null);
 
+    if (!isMounted || lifecyclePhase === 'closing') return;
+
     if (hoveredIndex !== null && activeItems[hoveredIndex]) {
       const targetItem = activeItems[hoveredIndex];
       const targetIdx = hoveredIndex;
 
-      // Start 500ms delay timer
       hoverTimerRef.current = setTimeout(() => {
         let centerAngle = 0;
-        let tooltipRadius = dynamicRadius + 32;
+        let tooltipRadius = geom.outerR + 28;
 
         if (isDualRing) {
           const ring = targetIdx >= 8 ? 1 : 0;
           const s = targetIdx % 8;
           centerAngle = s * 45;
-          tooltipRadius = ring === 0 ? innerRingMaxR + 18 : outerRingMaxR + 28;
+          tooltipRadius = ring === 0 ? geom.nodeOrbitDualInnerR + 48 : geom.outerR + 30;
         } else {
-          const sectorSpan = 360 / activeItems.length;
+          const sectorSpan = 360 / Math.max(1, activeItems.length);
           centerAngle = targetIdx * sectorSpan;
-          tooltipRadius = dynamicRadius + 32;
+          tooltipRadius = geom.outerR + 28;
         }
 
-        // Position tooltip just outside outer arc of hovered slot
         const rawPoint = polarToCartesian(clampedX, clampedY, tooltipRadius, centerAngle);
-        // Clamp to screen bounds
         const tooltipX = Math.min(Math.max(rawPoint.x, 140), window.innerWidth - 140);
         const tooltipY = Math.min(Math.max(rawPoint.y, 60), window.innerHeight - 60);
 
@@ -206,11 +561,12 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
     return () => {
       if (hoverTimerRef.current) {
         clearTimeout(hoverTimerRef.current);
+        hoverTimerRef.current = null;
       }
     };
-  }, [hoveredIndex, activeItems, clampedX, clampedY, dynamicRadius, isDualRing, innerRingMaxR, outerRingMaxR]);
+  }, [hoveredIndex, activeItems, clampedX, clampedY, isDualRing, isMounted, lifecyclePhase, geom]);
 
-  // Handle item activation (guarded against pointerup+click double-fire into subfolders)
+  // Handle item activation
   const handleItemClick = useCallback(
     (item: RadialItem, fromSectorClick: boolean = false) => {
       if (Date.now() < submenuCooldownUntilRef.current) {
@@ -221,10 +577,10 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
         return;
       }
 
-      // Clear tooltip on click
       setSecondaryTooltip(null);
       if (hoverTimerRef.current) {
         clearTimeout(hoverTimerRef.current);
+        hoverTimerRef.current = null;
       }
       if (subfolderHoverTimerRef.current) {
         clearTimeout(subfolderHoverTimerRef.current);
@@ -235,13 +591,12 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
       if (item.type === 'add_slot') {
         soundManager.playActionChime(true);
         if (onAddSlotRequest) {
-          onClose();
+          close(true);
           onAddSlotRequest();
         }
         return;
       }
 
-      // If item is a folder or sub-menu with children, drill down to its suboptions
       if ((item.type === 'folder' || item.type === 'sub_menu') && item.children && item.children.length > 0) {
         submenuCooldownUntilRef.current = Date.now() + 260;
         ignoreNextClickRef.current = true;
@@ -257,7 +612,6 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
         ]);
         setHoveredIndex(null);
       } else if (item.type === 'folder' && (!item.children || item.children.length === 0)) {
-        // Empty folder
         submenuCooldownUntilRef.current = Date.now() + 260;
         ignoreNextClickRef.current = true;
         soundManager.playActionChime(true);
@@ -273,7 +627,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                 label: '+ Add to Folder',
                 shortLabel: '+ Add',
                 icon: 'Plus',
-                color: item.color || '#38bdf8',
+                color: item.color || '#94a3b8',
                 type: 'add_slot',
                 description: `Add custom file or tool to ${item.label}`,
               },
@@ -282,13 +636,12 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
         ]);
         setHoveredIndex(null);
       } else {
-        // Leaf action (File, Tool, Command, Text Action)
         soundManager.playActionChime(true);
         onSelectItem(item);
-        onClose();
+        close(true);
       }
     },
-    [onSelectItem, onClose, onAddSlotRequest]
+    [onSelectItem, close, onAddSlotRequest]
   );
 
   const handleBack = useCallback(() => {
@@ -296,6 +649,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
     setPendingFolderIndex(null);
     if (hoverTimerRef.current) {
       clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
     }
     if (subfolderHoverTimerRef.current) {
       clearTimeout(subfolderHoverTimerRef.current);
@@ -308,11 +662,11 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
       setHoveredIndex(null);
     } else {
       soundManager.playCloseSound();
-      onClose();
+      close(true);
     }
-  }, [isSubMenu, onClose]);
+  }, [isSubMenu, close]);
 
-  // Debounced Hover-to-Open Subfolder: waits until dwell delay elapses before entering & triggering ripple
+  // Debounced Hover-to-Open Subfolder
   useEffect(() => {
     if (subfolderHoverTimerRef.current) {
       clearTimeout(subfolderHoverTimerRef.current);
@@ -320,7 +674,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
     }
     setPendingFolderIndex(null);
 
-    if (!isOpen || settings.hoverToOpenSubfolder === false) {
+    if (!isMounted || lifecyclePhase === 'closing' || settings.hoverToOpenSubfolder === false) {
       return;
     }
 
@@ -353,7 +707,8 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
       }
     };
   }, [
-    isOpen,
+    isMounted,
+    lifecyclePhase,
     hoveredIndex,
     activeItems,
     settings.hoverToOpenSubfolder,
@@ -361,34 +716,47 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
     handleItemClick,
   ]);
 
-  // Track mouse coordinates via direct SVG line DOM mutation (zero React re-render per pixel)
+  // Track pointer ONLY on the mounted overlay (zero listeners attached when closed)
   const handleMouseMove = useCallback(
     (e: React.MouseEvent) => {
+      if (lifecyclePhaseRef.current === 'closing') return;
       const dx = e.clientX - clampedX;
       const dy = e.clientY - clampedY;
 
       if (pointerLineRef.current) {
         const dist = Math.hypot(dx, dy);
-        const maxLen = dynamicRadius * 0.92;
+        const maxLen = geom.nodeOrbitSingleR * 0.92;
         const scale = dist > maxLen && dist > 0 ? maxLen / dist : 0.72;
         pointerLineRef.current.setAttribute('x2', String(svgCenter + dx * scale));
         pointerLineRef.current.setAttribute('y2', String(svgCenter + dy * scale));
       }
 
-      // Hit-testing using radial distance thresholds with hysteresis
+      const deadzoneR = Math.min(geom.hubR, settings.centerDeadzone || geom.hubR);
       const newHover = hitTest(
         dx,
         dy,
         activeItems.length,
         hoveredIndex,
         isDualRing ? 'dual' : 'single',
-        settings.holdToFlickMode ?? true
+        settings.holdToFlickMode ?? true,
+        deadzoneR
       );
       if (newHover !== hoveredIndex) {
         setHoveredIndex(newHover);
       }
     },
-    [clampedX, clampedY, dynamicRadius, svgCenter, activeItems.length, hoveredIndex, isDualRing, settings.holdToFlickMode]
+    [
+      clampedX,
+      clampedY,
+      geom.nodeOrbitSingleR,
+      geom.hubR,
+      svgCenter,
+      activeItems.length,
+      hoveredIndex,
+      isDualRing,
+      settings.holdToFlickMode,
+      settings.centerDeadzone,
+    ]
   );
 
   const handleSectorSelect = useCallback(
@@ -399,12 +767,14 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
   );
 
   const handleSectorHover = useCallback((idx: number) => {
+    if (lifecyclePhaseRef.current === 'closing') return;
     setHoveredIndex((prev) => (prev === idx ? prev : idx));
   }, []);
 
-  // Hold-to-flick marking menu: releasing mouse button outside deadzone fires hovered item once
+  // Hold-to-flick marking menu: releasing mouse button outside deadzone executes hovered item
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement> | React.MouseEvent<HTMLDivElement>) => {
+      if (lifecyclePhaseRef.current === 'closing') return;
       if (Date.now() < submenuCooldownUntilRef.current) {
         return;
       }
@@ -412,7 +782,8 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
         e.preventDefault();
         e.stopPropagation();
         ignoreNextClickRef.current = true;
-        setTimeout(() => {
+        clickGuardTimerRef.current = setTimeout(() => {
+          clickGuardTimerRef.current = null;
           ignoreNextClickRef.current = false;
         }, 60);
         const selected = activeItems[hoveredIndex];
@@ -422,15 +793,15 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
     [settings.holdToFlickMode, hoveredIndex, activeItems, handleItemClick]
   );
 
-  // Keyboard navigation & accessibility
+  // Keyboard navigation attached ONLY while mounted
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isMounted || lifecyclePhase === 'closing') return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         soundManager.playCloseSound();
-        onClose();
+        close(true);
         return;
       }
       if (e.key === 'Backspace' && isSubMenu) {
@@ -439,7 +810,6 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
         return;
       }
 
-      // Enter / Space executes current hovered item
       if (e.key === 'Enter' || (e.key === ' ' && hoveredIndex !== null)) {
         e.preventDefault();
         if (hoveredIndex !== null && activeItems[hoveredIndex]) {
@@ -448,7 +818,6 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
         return;
       }
 
-      // Tab key: in dual ring, toggles between Inner ring (s) and Outer ring (s + 8)
       if (e.key === 'Tab' && isDualRing && hoveredIndex !== null) {
         e.preventDefault();
         const currentRing = hoveredIndex >= 8 ? 1 : 0;
@@ -464,57 +833,58 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
         return;
       }
 
-      // Arrow key navigation to select sector by compass direction
       const isCurrentOuter = hoveredIndex !== null && hoveredIndex >= 8;
       if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setHoveredIndex(isDualRing && isCurrentOuter && 8 < activeItems.length ? 8 : 0); // North (0°)
+        setHoveredIndex(isDualRing && isCurrentOuter && 8 < activeItems.length ? 8 : 0);
         return;
       }
       if (e.key === 'ArrowRight') {
         e.preventDefault();
         if (isDualRing) {
-          setHoveredIndex(isCurrentOuter && 10 < activeItems.length ? 10 : 2); // East (90°)
+          setHoveredIndex(isCurrentOuter && 10 < activeItems.length ? 10 : 2);
         } else {
           const eastIdx = Math.round(activeItems.length * 0.25) % activeItems.length;
-          setHoveredIndex(eastIdx); // East
+          setHoveredIndex(eastIdx);
         }
         return;
       }
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         if (isDualRing) {
-          setHoveredIndex(isCurrentOuter && 12 < activeItems.length ? 12 : 4); // South (180°)
+          setHoveredIndex(isCurrentOuter && 12 < activeItems.length ? 12 : 4);
         } else {
           const southIdx = Math.round(activeItems.length * 0.5) % activeItems.length;
-          setHoveredIndex(southIdx); // South
+          setHoveredIndex(southIdx);
         }
         return;
       }
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
         if (isDualRing) {
-          setHoveredIndex(isCurrentOuter && 14 < activeItems.length ? 14 : 6); // West (270°)
+          setHoveredIndex(isCurrentOuter && 14 < activeItems.length ? 14 : 6);
         } else {
           const westIdx = Math.round(activeItems.length * 0.75) % activeItems.length;
-          setHoveredIndex(westIdx); // West
+          setHoveredIndex(westIdx);
         }
         return;
       }
 
-      // Quick access to Settings (Ctrl+, or S)
       if (
         (e.key === ',' && (e.ctrlKey || e.metaKey)) ||
-        (e.key.toLowerCase() === 's' && !e.ctrlKey && !e.metaKey && !e.altKey && !activeItems.some(it => it.shortcutKey?.toUpperCase() === 'S'))
+        (e.key.toLowerCase() === 's' &&
+          !e.ctrlKey &&
+          !e.metaKey &&
+          !e.altKey &&
+          !activeItems.some((it) => it.shortcutKey?.toUpperCase() === 'S'))
       ) {
         e.preventDefault();
         soundManager.playCloseSound();
-        onClose();
+        close(true);
         onOpenSettings?.();
         return;
       }
 
-      // Match custom item shortcut key (e.g. Q, W, E, 1, 2, etc.)
       const pressedUpper = e.key.toUpperCase();
       const matchedItem = activeItems.find(
         (it) => it.shortcutKey && it.shortcutKey.toUpperCase() === pressedUpper
@@ -525,7 +895,6 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
         return;
       }
 
-      // Check number keys 1-9 or Numpad keys 1-9
       let numStr: string | null = null;
       if (/^[1-9]$/.test(e.key)) {
         numStr = e.key;
@@ -544,20 +913,60 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, activeItems, hoveredIndex, handleItemClick, handleBack, onClose, onOpenSettings, isSubMenu, isDualRing]);
+  }, [
+    isMounted,
+    lifecyclePhase,
+    activeItems,
+    hoveredIndex,
+    handleItemClick,
+    handleBack,
+    close,
+    onOpenSettings,
+    isSubMenu,
+    isDualRing,
+  ]);
 
-
-  if (!isOpen) return null;
+  // ZERO RESOURCE USE WHEN CLOSED: completely remove DOM, SVG, listeners, and animations
+  if (!isMounted) return null;
 
   const currentHoveredItem = hoveredIndex !== null ? activeItems[hoveredIndex] : null;
-  const reducedMotion = Boolean(settings.reducedMotion);
+  const isClosing = lifecyclePhase === 'closing';
+  const nodeR = isDualRing
+    ? 17
+    : activeItems.length > 10
+    ? Math.max(17, Math.round(svgSize * 0.046))
+    : Math.max(20, Math.round(svgSize * 0.054));
+  const hubDiameter = Math.round(geom.hubR * 2);
+
+  const hoveredAngleDeg =
+    hoveredIndex === null
+      ? null
+      : isDualRing
+      ? (hoveredIndex % 8) * 45
+      : hoveredIndex * (360 / Math.max(1, activeItems.length));
+
+  const innerHubState: ArcaneInnerHubState = isClosing
+    ? 'closing'
+    : pendingFolderIndex !== null
+    ? 'pending-folder'
+    : currentHoveredItem !== null
+    ? 'hovering'
+    : lifecyclePhase === 'opening'
+    ? 'opening'
+    : 'open';
 
   return (
     <div
       ref={containerRef}
-      className={`fixed inset-0 z-50 overflow-hidden select-none ${reducedMotion ? 'radial-reduced-motion' : ''}`}
+      className={`fixed inset-0 z-50 overflow-hidden select-none ${isReducedMotion ? 'radial-reduced-motion' : ''}`}
+      style={
+        {
+          '--arcane-open-ms': `${ARCANE_CIRCLE_CONFIG.openDurationMs}ms`,
+          '--arcane-close-ms': `${ARCANE_CIRCLE_CONFIG.closeDurationMs}ms`,
+        } as React.CSSProperties
+      }
       role="menu"
-      aria-label={currentLevel.title || 'Radial Menu'}
+      aria-label={currentLevel.title || 'Arcane Radial Menu'}
       onMouseMove={handleMouseMove}
       onPointerDown={() => {
         ignoreNextClickRef.current = false;
@@ -568,15 +977,20 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
         e.stopPropagation();
       }}
     >
-      {/* Hardware-accelerated backdrop overlay */}
+      {/* Near-black atmospheric backdrop */}
       <div
-        className="absolute inset-0 bg-black/45 radial-backdrop-enter"
-        onClick={onClose}
+        className={`absolute inset-0 bg-[#040407]/68 ${
+          isClosing ? 'arcane-backdrop-close' : 'arcane-backdrop-open'
+        }`}
+        onClick={() => close(true)}
       />
 
-      {/* Floating Radial Wheel centered EXACTLY at cursor position (GPU-composited transform + opacity) */}
+      {/* Floating Arcane Circle centered at cursor */}
       <div
-        className="absolute pointer-events-auto radial-wheel-enter"
+        ref={wheelWrapperRef}
+        className={`absolute pointer-events-auto ${
+          isClosing ? 'arcane-wheel-close' : 'arcane-wheel-open'
+        }`}
         style={{
           left: `${clampedX}px`,
           top: `${clampedY}px`,
@@ -585,25 +999,29 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
           height: `${svgSize}px`,
         }}
       >
-        {/* Static GPU-backed ambient wheel shadow layer (avoids expensive SVG filter re-rasterization) */}
+        {/* Static pre-rendered outer purple/silver ambient bloom layer (radial-gradient, zero per-frame blur filter) */}
         <div
           className="absolute left-1/2 top-1/2 rounded-full pointer-events-none"
           style={{
-            width: `${dynamicRadius * 2}px`,
-            height: `${dynamicRadius * 2}px`,
+            width: `${svgSize * 1.14}px`,
+            height: `${svgSize * 1.14}px`,
             transform: 'translate3d(-50%, -50%, 0)',
-            boxShadow: '0 24px 70px rgba(0, 0, 0, 0.78)',
+            background: `radial-gradient(circle, rgba(123, 79, 176, ${
+              0.24 * ARCANE_CIRCLE_CONFIG.glowIntensity
+            }) 0%, rgba(123, 79, 176, ${
+              0.08 * ARCANE_CIRCLE_CONFIG.glowIntensity
+            }) 52%, rgba(5, 5, 8, 0) 76%)`,
           }}
         />
 
-        {/* Reduced-frame 3-step ripple burst on open / subfolder drilldown */}
-        {!reducedMotion && rippleKey > 0 && (
+        {/* Reduced-frame ripple burst on open / subfolder navigation */}
+        {!isReducedMotion && !isClosing && rippleKey > 0 && (
           <div
             key={rippleKey}
-            className="absolute left-1/2 top-1/2 rounded-full border border-white/45 radial-ripple-burst"
+            className="absolute left-1/2 top-1/2 rounded-full border border-[#b78ef0]/55 radial-ripple-burst"
             style={{
-              width: `${dynamicRadius * 2}px`,
-              height: `${dynamicRadius * 2}px`,
+              width: `${geom.outerR * 2}px`,
+              height: `${geom.outerR * 2}px`,
             }}
           />
         )}
@@ -613,33 +1031,378 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
           key={`level-${menuStack.length}`}
           className="w-full h-full radial-submenu-enter"
         >
-          {/* SVG Canvas for Wheel Slices */}
           <svg
             width={svgSize}
             height={svgSize}
             viewBox={`0 0 ${svgSize} ${svgSize}`}
             className="overflow-visible"
           >
-            {/* Subtle background radar circles */}
+            <defs>
+              {/* Pre-rendered soft ambient disc fill */}
+              <radialGradient id="arcane-circle-bg-grad" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stopColor="rgba(16, 11, 26, 0.92)" />
+                <stop offset="58%" stopColor="rgba(7, 7, 11, 0.88)" />
+                <stop offset="90%" stopColor="rgba(5, 5, 8, 0.72)" />
+                <stop offset="100%" stopColor="rgba(5, 5, 8, 0)" />
+              </radialGradient>
+
+              {/* Pre-rendered hover node glow gradient (zero expensive blur filters) */}
+              <radialGradient id="arcane-node-glow-grad" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stopColor="#b78ef0" stopOpacity="0.65" />
+                <stop offset="45%" stopColor={activeAccent} stopOpacity="0.32" />
+                <stop offset="100%" stopColor={activeAccent} stopOpacity="0" />
+              </radialGradient>
+
+              {/* Reusable 24x24 SVG Rune & Alchemical Glyph Pack */}
+              {ARCANE_GLYPH_PACK.map((glyph) => (
+                <g key={glyph.id} id={glyph.id}>
+                  <path
+                    d={glyph.path}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={1.65}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  {glyph.dots?.map(([cx, cy], dIdx) => (
+                    <circle key={dIdx} cx={cx} cy={cy} r={1.05} fill="currentColor" stroke="none" />
+                  ))}
+                </g>
+              ))}
+            </defs>
+
+            {/* Near-black base aura disc */}
             <circle
               cx={svgCenter}
               cy={svgCenter}
-              r={dynamicRadius}
-              fill="rgba(10, 15, 26, 0.45)"
-              stroke="rgba(255, 255, 255, 0.08)"
-              strokeWidth="1"
-            />
-            <circle
-              cx={svgCenter}
-              cy={svgCenter}
-              r={dynamicInnerRadius}
-              fill="none"
-              stroke="rgba(255, 255, 255, 0.08)"
-              strokeWidth="1"
-              strokeDasharray="3 3"
+              r={geom.outerR + 8}
+              fill="url(#arcane-circle-bg-grad)"
+              className="pointer-events-none"
             />
 
-            {/* Direction pointer vector line updated directly via ref */}
+            {/* =================================================================
+                LAYER 1: ANIMATED CENTER SACRED MANDALA + ASTROLABE + FLOWING COLLAR
+                Replaces static center star with counter-rotating geometry layers
+            ================================================================== */}
+            <g
+              className={isClosing ? 'arcane-ring-close' : 'arcane-ring-open-0'}
+              style={{ transformOrigin: `${svgCenter}px ${svgCenter}px` }}
+            >
+              {/* Flowing energy collar ring directly framing the center hub */}
+              <circle
+                cx={svgCenter}
+                cy={svgCenter}
+                r={geom.hubCollarR}
+                fill="none"
+                stroke="#b78ef0"
+                strokeOpacity={0.55}
+                strokeWidth={1.15}
+                strokeDasharray="10 6 3 5"
+                className={!isReducedMotion && !isClosing ? 'arcane-collar-flow pointer-events-none' : 'pointer-events-none'}
+              />
+
+              {/* Clockwise Sacred Octagram & Vesica Lotus Petals */}
+              <g
+                ref={innerGeomGroupRef}
+                style={{ transformOrigin: `${svgCenter}px ${svgCenter}px` }}
+                className="pointer-events-none"
+              >
+                <circle
+                  cx={svgCenter}
+                  cy={svgCenter}
+                  r={geom.innerGeomR}
+                  fill="none"
+                  pathLength={100}
+                  stroke="rgba(226, 232, 240, 0.28)"
+                  strokeWidth={1}
+                  className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open'}
+                />
+                <circle
+                  cx={svgCenter}
+                  cy={svgCenter}
+                  r={geom.innerCoreR}
+                  fill="none"
+                  stroke="rgba(183, 142, 240, 0.26)"
+                  strokeWidth={0.9}
+                  strokeDasharray="3 4"
+                />
+                {/* Interlocking rotated squares forming 8-pointed sacred octagram */}
+                <path
+                  d={geom.mandalaSquareA}
+                  fill="none"
+                  pathLength={100}
+                  stroke="rgba(226, 232, 240, 0.30)"
+                  strokeWidth={1}
+                  className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open'}
+                />
+                <path
+                  d={geom.mandalaSquareB}
+                  fill="none"
+                  pathLength={100}
+                  stroke="rgba(183, 142, 240, 0.32)"
+                  strokeWidth={0.95}
+                  className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open'}
+                />
+                {/* 8 Curved Vesica Lotus Petal Arcs */}
+                {geom.mandalaPetalPaths.map((p, idx) => (
+                  <path
+                    key={idx}
+                    d={p}
+                    fill="none"
+                    pathLength={100}
+                    stroke="rgba(226, 232, 240, 0.24)"
+                    strokeWidth={0.85}
+                    className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open'}
+                  />
+                ))}
+                {/* Vertex anchor pips + thin radial chords */}
+                {geom.mandalaDiamondPts.map((pt, idx) => (
+                  <circle
+                    key={`p-${idx}`}
+                    cx={pt.x}
+                    cy={pt.y}
+                    r={1.7}
+                    fill="#c09cf2"
+                    opacity={0.72}
+                  />
+                ))}
+                {geom.innerConnectorLines.map((ln, idx) => (
+                  <line
+                    key={idx}
+                    x1={ln.x1}
+                    y1={ln.y1}
+                    x2={ln.x2}
+                    y2={ln.y2}
+                    stroke="rgba(226, 232, 240, 0.16)"
+                    strokeWidth={0.75}
+                  />
+                ))}
+              </g>
+
+              {/* Counter-rotating Astrolabe Brackets & Cardinal Spear Finials */}
+              <g
+                ref={innerAstrolabeGroupRef}
+                style={{ transformOrigin: `${svgCenter}px ${svgCenter}px` }}
+                className="pointer-events-none"
+              >
+                {geom.astrolabeArcs.map((arcD, idx) => (
+                  <path
+                    key={idx}
+                    d={arcD}
+                    fill="none"
+                    pathLength={100}
+                    stroke="rgba(192, 156, 242, 0.48)"
+                    strokeWidth={1.15}
+                    strokeLinecap="round"
+                    className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open'}
+                  />
+                ))}
+                {geom.astrolabeFinials.map((fin, idx) => (
+                  <g
+                    key={idx}
+                    transform={`translate(${fin.x}, ${fin.y}) rotate(${fin.angle})`}
+                  >
+                    <path
+                      d={fin.path}
+                      fill="rgba(16, 11, 26, 0.95)"
+                      stroke="#c09cf2"
+                      strokeWidth={1.05}
+                    />
+                  </g>
+                ))}
+              </g>
+            </g>
+
+            {/* =================================================================
+                LAYER 2: MIDDLE RING (SVG Glyph Pack + 6 Satellite Sigil Circles)
+                Rotates counter-clockwise at a distinct speed as a single GPU layer
+            ================================================================== */}
+            <g
+              className={isClosing ? 'arcane-ring-close' : 'arcane-ring-open-1'}
+              style={{ transformOrigin: `${svgCenter}px ${svgCenter}px` }}
+            >
+              <g
+                ref={middleRingGroupRef}
+                style={{ transformOrigin: `${svgCenter}px ${svgCenter}px` }}
+                className="pointer-events-none"
+              >
+                <circle
+                  cx={svgCenter}
+                  cy={svgCenter}
+                  r={geom.middleOuterR}
+                  fill="none"
+                  pathLength={100}
+                  stroke="rgba(226, 232, 240, 0.34)"
+                  strokeWidth={1}
+                  className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open-delay-1'}
+                />
+                <circle
+                  cx={svgCenter}
+                  cy={svgCenter}
+                  r={geom.middleInnerR}
+                  fill="none"
+                  pathLength={100}
+                  stroke="rgba(226, 232, 240, 0.25)"
+                  strokeWidth={0.9}
+                  className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open-delay-1'}
+                />
+                <circle
+                  cx={svgCenter}
+                  cy={svgCenter}
+                  r={(geom.middleOuterR + geom.middleInnerR) / 2}
+                  fill="none"
+                  stroke="rgba(226, 232, 240, 0.14)"
+                  strokeWidth={0.7}
+                  strokeDasharray="2 5"
+                />
+
+                {/* Middle Ring Alchemical / Runic Glyphs from <defs> pack */}
+                <g style={{ color: 'rgba(226, 232, 240, 0.56)' }}>
+                  {geom.middleRunes.map((rune, idx) => (
+                    <g
+                      key={idx}
+                      ref={(el) => {
+                        middleRuneRefs.current[idx] = el;
+                      }}
+                      transform={`translate(${rune.x}, ${rune.y}) rotate(${rune.angle}) scale(${rune.scale})`}
+                    >
+                      <use href={`#${rune.glyphId}`} />
+                    </g>
+                  ))}
+                </g>
+
+                {/* Small Satellite Sigil Circles around Middle Ring */}
+                {geom.satellites.map((sat, idx) => (
+                  <g key={idx} transform={`translate(${sat.x}, ${sat.y})`}>
+                    <circle
+                      cx={0}
+                      cy={0}
+                      r={sat.r}
+                      fill="rgba(7, 7, 11, 0.94)"
+                      stroke="rgba(226, 232, 240, 0.56)"
+                      strokeWidth={1.05}
+                    />
+                    <circle
+                      cx={0}
+                      cy={0}
+                      r={sat.r - 2.3}
+                      fill="none"
+                      stroke="rgba(183, 142, 240, 0.34)"
+                      strokeWidth={0.7}
+                    />
+                    <g
+                      transform={`rotate(${sat.angle}) scale(${(sat.r * 0.055).toFixed(3)})`}
+                      style={{ color: 'rgba(232, 236, 248, 0.78)' }}
+                    >
+                      <use href={`#${sat.glyphId}`} />
+                    </g>
+                  </g>
+                ))}
+              </g>
+            </g>
+
+            {/* =================================================================
+                LAYER 3: OUTER RING (Double Hairline, Ticks, Cinzel Roman Marks & Elder Futhark Pack)
+                Rotates slowly clockwise as a single GPU layer
+            ================================================================== */}
+            <g
+              className={isClosing ? 'arcane-ring-close' : 'arcane-ring-open-2'}
+              style={{ transformOrigin: `${svgCenter}px ${svgCenter}px` }}
+            >
+              <g
+                ref={outerRingGroupRef}
+                style={{ transformOrigin: `${svgCenter}px ${svgCenter}px` }}
+                className="pointer-events-none"
+              >
+                {/* Thin Double Outer Lines */}
+                <circle
+                  cx={svgCenter}
+                  cy={svgCenter}
+                  r={geom.outerR}
+                  fill="none"
+                  pathLength={100}
+                  stroke="rgba(226, 232, 240, 0.54)"
+                  strokeWidth={1.2}
+                  className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open-delay-2'}
+                />
+                <circle
+                  cx={svgCenter}
+                  cy={svgCenter}
+                  r={geom.outerInnerLineR}
+                  fill="none"
+                  pathLength={100}
+                  stroke="rgba(226, 232, 240, 0.34)"
+                  strokeWidth={0.95}
+                  className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open-delay-2'}
+                />
+                <circle
+                  cx={svgCenter}
+                  cy={svgCenter}
+                  r={geom.outerRuneR - 11}
+                  fill="none"
+                  stroke="rgba(226, 232, 240, 0.22)"
+                  strokeWidth={0.8}
+                />
+
+                {/* Circumferential Degree Tick Marks */}
+                {geom.ticks.map((t, idx) => (
+                  <line
+                    key={idx}
+                    x1={t.x1}
+                    y1={t.y1}
+                    x2={t.x2}
+                    y2={t.y2}
+                    stroke={t.major ? 'rgba(226, 232, 240, 0.62)' : 'rgba(226, 232, 240, 0.26)'}
+                    strokeWidth={t.major ? 1.15 : 0.75}
+                  />
+                ))}
+
+                {/* Cinzel Roman-Numeral-Style Marks around Outer Ring */}
+                {geom.romanMarks.map((mark, idx) => (
+                  <text
+                    key={idx}
+                    x={0}
+                    y={0}
+                    transform={`translate(${mark.x}, ${mark.y}) rotate(${mark.angle})`}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill="rgba(216, 180, 254, 0.64)"
+                    fontSize={Math.max(7.2, svgSize * 0.0195)}
+                    fontFamily="var(--font-arcane), 'Cinzel', Georgia, serif"
+                    fontWeight="600"
+                    letterSpacing="0.08em"
+                  >
+                    {mark.label}
+                  </text>
+                ))}
+
+                {/* Sharp Elder Futhark Runic Ring instanced from SVG Glyph Pack */}
+                <g style={{ color: 'rgba(226, 232, 240, 0.64)' }}>
+                  {geom.outerRunes.map((rune, idx) => (
+                    <React.Fragment key={idx}>
+                      <g
+                        ref={(el) => {
+                          outerRuneRefs.current[idx] = el;
+                        }}
+                        transform={`translate(${rune.x}, ${rune.y}) rotate(${rune.angle}) scale(${rune.scale})`}
+                      >
+                        <use href={`#${rune.glyphId}`} />
+                      </g>
+                      {rune.dotX !== undefined && rune.dotY !== undefined && (
+                        <circle
+                          cx={rune.dotX}
+                          cy={rune.dotY}
+                          r={1.05}
+                          fill="rgba(183, 142, 240, 0.45)"
+                        />
+                      )}
+                    </React.Fragment>
+                  ))}
+                </g>
+              </g>
+            </g>
+
+            {/* Subtle pointer vector line updated directly via ref */}
             {settings.showDirectionLine && (
               <line
                 ref={pointerLineRef}
@@ -647,203 +1410,246 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                 y1={svgCenter}
                 x2={svgCenter}
                 y2={svgCenter}
-                stroke={currentHoveredItem?.color || theme.accent}
-                strokeWidth="2"
+                stroke={currentHoveredItem ? ARCANE_CIRCLE_CONFIG.accentBright : 'rgba(226, 232, 240, 0.35)'}
+                strokeWidth="1.25"
                 strokeDasharray="2 3"
-                className="opacity-75 pointer-events-none"
+                className="opacity-70 pointer-events-none"
               />
             )}
 
-            {/* Radial Sectors */}
-            {isDualRing ? (
-              <>
-                {/* Concentric boundary between inner & outer rings */}
-                <circle
-                  cx={svgCenter}
-                  cy={svgCenter}
-                  r={129}
-                  fill="none"
-                  stroke="rgba(255, 255, 255, 0.16)"
-                  strokeWidth="1.5"
-                  strokeDasharray="4 4"
-                />
-
-                {/* Inner Ring: 8 Sectors, 45° each (Slots 0 to 7) */}
-                {activeItems.slice(0, 8).map((item, index) => (
-                  <RadialSector
-                    key={`inner-${item.id}`}
-                    item={item}
-                    index={index}
-                    totalSectors={8}
-                    innerRadius={innerRingMinR}
-                    outerRadius={innerRingMaxR}
-                    centerX={svgCenter}
-                    centerY={svgCenter}
-                    isHovered={hoveredIndex === index}
-                    themeAccent={theme.accent}
-                    themeSectorNormal={theme.sectorNormal}
-                    themeSectorHover={theme.sectorHover}
-                    themeSectorActive={theme.sectorActive}
-                    showDirectionHints={settings.showDirectionHints ?? true}
-                    reducedMotion={reducedMotion}
-                    isDualRing={true}
-                    ring={0}
-                    onSelect={handleSectorSelect}
-                    onHover={handleSectorHover}
-                  />
-                ))}
-
-                {/* Outer Ring: Slots 8 to activeItems.length - 1, 45° each radially aligned */}
-                {activeItems.slice(8).map((item, i) => {
-                  const slotIdx = 8 + i;
-                  return (
-                    <RadialSector
-                      key={`outer-${item.id}`}
+            {/* =================================================================
+                LAYER 4: ANCHORED DATA-DRIVEN SLOT SIGIL NODES
+                Positioned cleanly at angle = 360 / count for fast drag-to-select
+            ================================================================== */}
+            <g
+              className={isClosing ? 'arcane-ring-close' : 'arcane-ring-open-nodes'}
+              style={{ transformOrigin: `${svgCenter}px ${svgCenter}px` }}
+            >
+              {isDualRing ? (
+                <>
+                  {activeItems.slice(0, 8).map((item, index) => (
+                    <ArcaneSigilNode
+                      key={`inner-${item.id}`}
                       item={item}
-                      index={slotIdx}
+                      index={index}
                       totalSectors={8}
-                      innerRadius={outerRingMinR}
-                      outerRadius={outerRingMaxR}
+                      innerRadius={geom.hubR}
+                      outerRadius={geom.middleOuterR}
                       centerX={svgCenter}
                       centerY={svgCenter}
-                      isHovered={hoveredIndex === slotIdx}
-                      themeAccent={theme.accent}
+                      isHovered={hoveredIndex === index}
+                      themeAccent={activeAccent}
                       themeSectorNormal={theme.sectorNormal}
                       themeSectorHover={theme.sectorHover}
                       themeSectorActive={theme.sectorActive}
                       showDirectionHints={settings.showDirectionHints ?? true}
-                      reducedMotion={reducedMotion}
+                      reducedMotion={isReducedMotion}
                       isDualRing={true}
-                      ring={1}
+                      ring={0}
+                      nodeOrbitRadius={geom.nodeOrbitDualInnerR}
+                      nodeRadius={nodeR}
+                      hubRadius={geom.hubR}
+                      arcaneAccent={activeAccent}
+                      glowIntensity={ARCANE_CIRCLE_CONFIG.glowIntensity}
+                      glowGradientId="arcane-node-glow-grad"
                       onSelect={handleSectorSelect}
                       onHover={handleSectorHover}
                     />
-                  );
-                })}
-              </>
-            ) : (
-              activeItems.map((item, index) => (
-                <RadialSector
-                  key={item.id}
-                  item={item}
-                  index={index}
-                  totalSectors={activeItems.length}
-                  innerRadius={dynamicInnerRadius}
-                  outerRadius={dynamicRadius}
-                  centerX={svgCenter}
-                  centerY={svgCenter}
-                  isHovered={hoveredIndex === index}
-                  themeAccent={theme.accent}
-                  themeSectorNormal={theme.sectorNormal}
-                  themeSectorHover={theme.sectorHover}
-                  themeSectorActive={theme.sectorActive}
-                  showDirectionHints={settings.showDirectionHints ?? true}
-                  reducedMotion={reducedMotion}
-                  isDualRing={false}
-                  onSelect={handleSectorSelect}
-                  onHover={handleSectorHover}
-                />
-              ))
-            )}
+                  ))}
+                  {activeItems.slice(8).map((item, i) => {
+                    const slotIdx = 8 + i;
+                    return (
+                      <ArcaneSigilNode
+                        key={`outer-${item.id}`}
+                        item={item}
+                        index={slotIdx}
+                        totalSectors={8}
+                        innerRadius={geom.middleOuterR}
+                        outerRadius={geom.outerR}
+                        centerX={svgCenter}
+                        centerY={svgCenter}
+                        isHovered={hoveredIndex === slotIdx}
+                        themeAccent={activeAccent}
+                        themeSectorNormal={theme.sectorNormal}
+                        themeSectorHover={theme.sectorHover}
+                        themeSectorActive={theme.sectorActive}
+                        showDirectionHints={settings.showDirectionHints ?? true}
+                        reducedMotion={isReducedMotion}
+                        isDualRing={true}
+                        ring={1}
+                        nodeOrbitRadius={geom.nodeOrbitDualOuterR}
+                        nodeRadius={nodeR}
+                        hubRadius={geom.hubR}
+                        arcaneAccent={activeAccent}
+                        glowIntensity={ARCANE_CIRCLE_CONFIG.glowIntensity}
+                        glowGradientId="arcane-node-glow-grad"
+                        onSelect={handleSectorSelect}
+                        onHover={handleSectorHover}
+                      />
+                    );
+                  })}
+                </>
+              ) : (
+                activeItems.map((item, index) => (
+                  <ArcaneSigilNode
+                    key={item.id}
+                    item={item}
+                    index={index}
+                    totalSectors={activeItems.length}
+                    innerRadius={geom.hubR}
+                    outerRadius={geom.outerR}
+                    centerX={svgCenter}
+                    centerY={svgCenter}
+                    isHovered={hoveredIndex === index}
+                    themeAccent={activeAccent}
+                    themeSectorNormal={theme.sectorNormal}
+                    themeSectorHover={theme.sectorHover}
+                    themeSectorActive={theme.sectorActive}
+                    showDirectionHints={settings.showDirectionHints ?? true}
+                    reducedMotion={isReducedMotion}
+                    isDualRing={false}
+                    nodeOrbitRadius={geom.nodeOrbitSingleR}
+                    nodeRadius={nodeR}
+                    hubRadius={geom.hubR}
+                    arcaneAccent={activeAccent}
+                    glowIntensity={ARCANE_CIRCLE_CONFIG.glowIntensity}
+                    glowGradientId="arcane-node-glow-grad"
+                    onSelect={handleSectorSelect}
+                    onHover={handleSectorHover}
+                  />
+                ))
+              )}
+            </g>
           </svg>
         </div>
 
-        {/* Center Hub Button + Smaller Inner Settings Circle */}
+        {/* Center Hub wrapped in a glowing ring with soft pulse */}
         <div
-          className="absolute rounded-full flex flex-col items-center justify-center cursor-pointer transition-transform duration-75 ease-out border backdrop-blur-2xl z-10 shadow-2xl text-center radial-gpu-layer"
+          className="absolute left-1/2 top-1/2 pointer-events-none"
           style={{
-            width: `${isDualRing ? 84 : dynamicInnerRadius * 1.85}px`,
-            height: `${isDualRing ? 84 : dynamicInnerRadius * 1.85}px`,
+            width: `${hubDiameter + 28}px`,
+            height: `${hubDiameter + 28}px`,
+            transform: 'translate3d(-50%, -50%, 0)',
+          }}
+        >
+          <div
+            className={`w-full h-full rounded-full ${
+              !isReducedMotion && !isClosing ? 'arcane-hub-pulse' : ''
+            }`}
+            style={{
+              background: `radial-gradient(circle, rgba(123, 79, 176, ${
+                currentHoveredItem ? 0.56 : 0.36
+              }) 0%, rgba(123, 79, 176, 0.14) 55%, rgba(5, 5, 8, 0) 75%)`,
+            }}
+          />
+        </div>
+
+        {/* Center Hub Button + Multi-Layered Animated Alchemical Inner Sigil */}
+        <div
+          className="absolute rounded-full flex flex-col items-center justify-center cursor-pointer transition-colors duration-150 ease-out border z-10 text-center overflow-visible"
+          style={{
+            width: `${hubDiameter}px`,
+            height: `${hubDiameter}px`,
             left: '50%',
             top: '50%',
             transform: 'translate3d(-50%, -50%, 0)',
-            backgroundColor: theme.hubBg,
-            borderColor: currentHoveredItem?.color || (isSubMenu ? 'rgba(255,255,255,0.55)' : 'rgba(255, 255, 255, 0.25)'),
-            boxShadow: '0 12px 40px rgba(0,0,0,0.75)',
+            backgroundColor: 'rgba(7, 6, 12, 0.94)',
+            borderColor: currentHoveredItem
+              ? ARCANE_CIRCLE_CONFIG.accentBright
+              : isSubMenu
+              ? 'rgba(216, 180, 254, 0.65)'
+              : 'rgba(183, 142, 240, 0.45)',
+            boxShadow: `0 0 22px rgba(123, 79, 176, ${
+              currentHoveredItem ? 0.48 : 0.25
+            })`,
           }}
           onClick={handleBack}
           onContextMenu={(e) => {
             e.preventDefault();
             e.stopPropagation();
-            onClose();
+            close(true);
             onOpenSettings?.();
           }}
-          title={isSubMenu ? 'Click to go back to parent menu' : 'Click outer ring to close · Click center circle for Settings'}
+          title={
+            isSubMenu
+              ? 'Click to go back to parent menu'
+              : 'Click hub to close · Click center sigil for Settings'
+          }
         >
+          {/* Animated Multi-Layered SVG Alchemical Sigil (accelerates & pulses on hover) */}
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <ArcaneInnerHubSigil
+              size={hubDiameter - 2}
+              menuState={innerHubState}
+              accentColor={activeAccent}
+              accentBright={ARCANE_CIRCLE_CONFIG.accentBright}
+              hoveredAngleDeg={hoveredAngleDeg}
+              customLogoUrl={settings.customRadialLogoUrl}
+              dimCoreForLabel={Boolean(currentHoveredItem || isSubMenu)}
+              reducedMotion={isReducedMotion}
+            />
+          </div>
+
           {currentHoveredItem ? (
-            <div className="flex flex-col items-center justify-center text-center px-1.5 select-none">
+            <div className="relative z-10 flex flex-col items-center justify-center text-center px-1.5 select-none">
               <DynamicIcon
                 name={currentHoveredItem.icon || (currentHoveredItem.type === 'folder' ? 'Folder' : 'Circle')}
                 className="w-4 h-4 mb-0.5"
-                color={currentHoveredItem.color || theme.accent}
+                color={ARCANE_CIRCLE_CONFIG.accentBright}
               />
-              <span className="text-[10px] font-semibold text-white tracking-tight line-clamp-1 max-w-[80px]">
+              <span className="text-[10px] font-semibold text-white tracking-tight line-clamp-1 max-w-[78px] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
                 {currentHoveredItem.label}
               </span>
-              <span className="text-[8px] text-zinc-400 font-mono mt-0.5 flex items-center gap-0.5">
+              <span className="text-[8px] text-purple-200/85 font-mono mt-0.5 flex items-center gap-0.5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
                 <MousePointerClick className="w-2.5 h-2.5 inline" />{' '}
-                {pendingFolderIndex === hoveredIndex
-                  ? 'Hold to open...'
-                  : 'Click to open'}
+                {pendingFolderIndex === hoveredIndex ? 'Hold to open...' : 'Click to open'}
               </span>
             </div>
           ) : isSubMenu ? (
-            <div className="flex flex-col items-center justify-center text-zinc-200 hover:text-white px-1">
-              <ArrowLeft className="w-4 h-4 mb-0.5 text-white" />
-              <span className="text-[10px] font-semibold tracking-tight line-clamp-1 max-w-[78px]">
+            <div className="relative z-10 flex flex-col items-center justify-center text-zinc-200 hover:text-white px-1">
+              <ArrowLeft className="w-4 h-4 mb-0.5 text-purple-200" />
+              <span className="text-[10px] font-semibold tracking-tight line-clamp-1 max-w-[76px] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
                 {currentLevel.title}
               </span>
-              <span className="text-[8px] text-zinc-400 font-mono">
-                {activeItems.length} options · [Back]
+              <span className="text-[8px] text-zinc-300 font-mono drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+                {activeItems.length} slots · [Back]
               </span>
             </div>
           ) : (
-            <div className="relative w-full h-full flex flex-col items-center justify-center select-none">
-              {/* Top subtle wheel label inside outer hub */}
-              <span className="absolute top-2 text-[7.5px] font-semibold tracking-wider uppercase text-zinc-400/90 max-w-[58px] truncate pointer-events-none">
-                {settings.customRadialName || 'Radial'}
+            <div className="relative z-10 w-full h-full flex flex-col items-center justify-center select-none">
+              <span className="absolute top-2 text-[7.5px] font-semibold tracking-wider uppercase text-zinc-200/90 max-w-[66px] truncate pointer-events-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
+                {settings.customRadialName || 'Radial Access'}
               </span>
 
-              {/* Smaller concentric Settings circle in the dead center */}
+              {/* Interactive transparent hit-target over the rotating Alchemical Core Sigil */}
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onClose();
+                  close(true);
                   onOpenSettings?.();
                 }}
-                className="w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.20] border border-white/30 hover:border-white/75 flex items-center justify-center text-zinc-200 hover:text-white transition-all duration-100 hover:scale-105 shadow-[0_0_16px_rgba(0,0,0,0.6)] cursor-pointer z-20"
+                className="w-10 h-10 rounded-full bg-transparent hover:bg-[#7b4fb0]/20 hover:ring-1 hover:ring-[#e9d5ff]/55 transition-all duration-150 hover:scale-105 cursor-pointer z-20"
                 title="Open User Settings"
                 aria-label="Open User Settings"
-              >
-                {settings.customRadialLogoUrl ? (
-                  <img
-                    src={settings.customRadialLogoUrl}
-                    alt="Settings"
-                    className="w-5 h-5 rounded-full object-cover"
-                  />
-                ) : (
-                  <Settings className="w-3.5 h-3.5" />
-                )}
-              </button>
+              />
 
-              {/* Bottom subtle slot count hint */}
-              <span className="absolute bottom-1.5 text-[7px] font-mono text-zinc-500 pointer-events-none">
+              <span className="absolute bottom-1.5 text-[7.5px] font-mono tabular-nums text-zinc-300 pointer-events-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
                 {activeItems.length} slots
               </span>
             </div>
           )}
         </div>
 
-        {/* Guidance Pill */}
-        <div className="absolute -bottom-10 left-1/2 -translate-x-1/2 whitespace-nowrap px-3.5 py-1.5 bg-neutral-950/85 backdrop-blur-2xl border border-white/20 rounded-full text-[11px] text-zinc-300 flex items-center gap-2 shadow-2xl pointer-events-none select-none">
-          <span className="font-medium text-zinc-200">Hold &amp; Flick or Click Slot</span>
+        {/* Bottom guidance label */}
+        <div className="absolute -bottom-9 left-1/2 -translate-x-1/2 whitespace-nowrap px-3.5 py-1 bg-[#07070c]/90 border border-[#7b4fb0]/35 rounded-full text-[11px] text-zinc-300 flex items-center gap-2 pointer-events-none select-none">
+          <span className="font-medium text-zinc-200">Hold &amp; Flick or Click Node</span>
           <span className="text-zinc-500 font-mono text-[10px]">[Esc]</span>
         </div>
       </div>
 
       {/* Secondary Description Tooltip (Appears when hovering a slot for > 500ms) */}
-      {secondaryTooltip && (
+      {secondaryTooltip && !isClosing && (
         <div
           className="fixed z-50 pointer-events-none radial-tooltip-enter"
           style={{
@@ -852,11 +1658,11 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
             transform: 'translate3d(-50%, -50%, 0)',
           }}
         >
-          <div className="bg-neutral-950/88 border border-white/25 shadow-2xl backdrop-blur-2xl rounded-xl p-3.5 max-w-[260px] text-left text-zinc-100 flex flex-col gap-2">
+          <div className="bg-[#08070e]/92 border border-[#7b4fb0]/45 shadow-2xl backdrop-blur-xl rounded-xl p-3.5 max-w-[260px] text-left text-zinc-100 flex flex-col gap-2">
             <div className="flex items-start gap-2.5">
               <div
-                className="w-7 h-7 rounded-lg flex items-center justify-center text-neutral-950 shrink-0 border border-white/20"
-                style={{ backgroundColor: secondaryTooltip.item.color || '#f4f4f5' }}
+                className="w-7 h-7 rounded-lg flex items-center justify-center text-white shrink-0 border border-[#b78ef0]/40"
+                style={{ backgroundColor: 'rgba(123, 79, 176, 0.32)' }}
               >
                 <DynamicIcon
                   name={
@@ -879,7 +1685,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                     : secondaryTooltip.item.type === 'tool'
                     ? 'Instant Tool'
                     : secondaryTooltip.item.type === 'add_slot'
-                    ? 'Add Wedge'
+                    ? 'Add Sigil Slot'
                     : 'System Command'}
                 </span>
               </div>
@@ -893,7 +1699,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
 
             <div className="flex items-center justify-between pt-1 border-t border-white/10 text-[10px] text-zinc-400 font-mono">
               <span className="flex items-center gap-1 text-zinc-200">
-                <MousePointerClick className="w-3 h-3 text-white" />
+                <MousePointerClick className="w-3 h-3 text-purple-300" />
                 <span>Click to open</span>
               </span>
               {secondaryTooltip.item.shortcutKey && (
@@ -908,7 +1714,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
 
       {/* Bottom Floating Breadcrumb Bar */}
       <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 pointer-events-none">
-        <div className="flex items-center gap-3.5 px-4 py-2.5 rounded-xl bg-neutral-950/85 border border-white/20 shadow-2xl backdrop-blur-2xl text-xs text-zinc-200 radial-bar-enter">
+        <div className="flex items-center gap-3.5 px-4 py-2.5 rounded-xl bg-[#07070c]/90 border border-[#7b4fb0]/35 shadow-2xl backdrop-blur-xl text-xs text-zinc-200 radial-bar-enter">
           <div className="flex items-center gap-1.5 font-medium">
             {menuStack.map((level, idx) => (
               <React.Fragment key={idx}>
@@ -927,7 +1733,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
           <div className="w-px h-3.5 bg-white/15" />
 
           <div className="text-zinc-300 flex items-center gap-2">
-            <MousePointerClick className="w-3.5 h-3.5 text-white shrink-0" />
+            <MousePointerClick className="w-3.5 h-3.5 text-purple-300 shrink-0" />
             {currentHoveredItem ? (
               <span>
                 <strong className="text-white">{currentHoveredItem.label}</strong>
@@ -939,18 +1745,18 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
               </span>
             ) : isSubMenu ? (
               <span className="text-zinc-200">
-                Click an item to open, or click center hub to go back
+                Click a sigil to open, or click center hub to go back
               </span>
             ) : (
               <span className="text-zinc-400">
-                Click or flick any slot to execute
+                Click or flick any sigil node to execute
               </span>
             )}
           </div>
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => close(true)}
             className="pointer-events-auto ml-1 p-1 text-zinc-400 hover:text-white rounded-md hover:bg-white/[0.08] transition-colors cursor-pointer"
             title="Close menu"
           >

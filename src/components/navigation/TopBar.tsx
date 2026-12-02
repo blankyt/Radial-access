@@ -49,11 +49,11 @@ export const TopBar: React.FC<TopBarProps> = ({
   };
 
   return (
-    <header className="sticky top-0 z-30 w-full border-b border-white/15 bg-black/65 backdrop-blur-2xl shrink-0">
+    <header className="sticky top-0 z-30 w-full border-b border-white/20 bg-white/[0.06] backdrop-blur-2xl saturate-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] shrink-0">
       <div className="max-w-6xl mx-auto px-6 sm:px-10 h-16 flex md:grid md:grid-cols-[1fr_auto_1fr] items-center justify-between gap-8">
         {/* Zone 1: Brand Wordmark */}
         <div className="flex items-center gap-3 min-w-0 justify-self-start">
-          <div className="w-8 h-8 rounded-xl bg-white/[0.06] border border-white/25 flex items-center justify-center text-white overflow-hidden shrink-0">
+          <div className="w-8 h-8 rounded-xl bg-white/[0.12] border border-white/30 flex items-center justify-center text-white overflow-hidden shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.28)]">
             {settings.customRadialLogoUrl ? (
               <img
                 src={settings.customRadialLogoUrl}

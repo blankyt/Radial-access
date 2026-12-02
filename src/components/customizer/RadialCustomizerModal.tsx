@@ -414,13 +414,14 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                     <div className="flex flex-col sm:flex-row items-center gap-5">
                       <div className="shrink-0 bg-black/60 border border-white/20 rounded-xl p-2.5 flex flex-col items-center">
                         <svg width="108" height="108" viewBox="0 0 108 108" aria-label="Live Wheel Preview">
-                          <circle cx="54" cy="54" r="48" fill="rgba(10,10,14,0.85)" stroke="rgba(255,255,255,0.14)" strokeWidth="1" />
+                          <circle cx="54" cy="54" r="49" fill="rgba(7,7,12,0.9)" stroke="rgba(226,232,240,0.35)" strokeWidth="1" />
+                          <circle cx="54" cy="54" r="45" fill="none" stroke="rgba(226,232,240,0.18)" strokeWidth="0.7" />
+                          <circle cx="54" cy="54" r="24" fill="none" stroke="rgba(123,79,176,0.32)" strokeWidth="0.7" strokeDasharray="2 2" />
                           {isDual && (
-                            <circle cx="54" cy="54" r="29" fill="none" stroke="rgba(255,255,255,0.22)" strokeDasharray="2 2" strokeWidth="1" />
+                            <circle cx="54" cy="54" r="29" fill="none" stroke="rgba(226,232,240,0.22)" strokeDasharray="2 2" strokeWidth="1" />
                           )}
                           {Array.from({ length: currentSlotCount }).map((_, idx) => {
                             const item = menuItems[idx];
-                            const color = item?.color || '#f4f4f5';
                             const sectors = isDual ? 8 : currentSlotCount;
                             const ring = isDual && idx >= 8 ? 1 : 0;
                             const s = isDual ? idx % 8 : idx;
@@ -434,18 +435,18 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                                 <circle
                                   cx={px}
                                   cy={py}
-                                  r={isDual ? 4.2 : currentSlotCount > 10 ? 4.2 : 5.2}
-                                  fill={item ? color : 'rgba(161,161,170,0.28)'}
-                                  stroke="rgba(10,10,14,0.9)"
-                                  strokeWidth="1"
+                                  r={isDual ? 4.4 : currentSlotCount > 10 ? 4.4 : 5.4}
+                                  fill="rgba(10,10,16,0.95)"
+                                  stroke={item ? '#b78ef0' : 'rgba(226,232,240,0.3)'}
+                                  strokeWidth="1.1"
                                 />
                               </g>
                             );
                           })}
-                          <circle cx="54" cy="54" r="9" fill="#09090b" stroke="rgba(255,255,255,0.45)" strokeWidth="1.2" />
+                          <circle cx="54" cy="54" r="9.5" fill="#09070e" stroke="rgba(183,142,240,0.65)" strokeWidth="1.2" />
                         </svg>
                         <span className="text-[10px] font-mono tabular-nums text-zinc-400 mt-1">
-                          {isDual ? '8 Inner + ' + (currentSlotCount - 8) + ' Outer' : `${currentSlotCount} Wedges`}
+                          {isDual ? '8 Inner + ' + (currentSlotCount - 8) + ' Outer' : `${currentSlotCount} Sigil Nodes`}
                         </span>
                       </div>
 

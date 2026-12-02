@@ -1,8 +1,11 @@
 @import "tailwindcss";
+@config "../tailwind.config.ts";
 
 @theme {
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-arcane: "Cinzel", Georgia, "Times New Roman", serif;
+  --font-runic: "Noto Sans Runic", "Cinzel", sans-serif;
 }
 
 @layer base {
@@ -15,45 +18,118 @@
   }
 }
 
-@keyframes spin-slow {
-  from {
-    transform: translateZ(0) rotate(0deg);
-  }
-  to {
-    transform: translateZ(0) rotate(360deg);
-  }
+/* Arcane Magic Circle Lifecycle Keyframes (mounted only while open/closing) */
+@keyframes arcane-backdrop-open {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
-.animate-spin-slow {
-  animation: spin-slow 24s linear infinite;
-  will-change: transform;
+@keyframes arcane-backdrop-close {
+  from { opacity: 1; }
+  to { opacity: 0; }
 }
 
-/* Hardware-accelerated radial menu entrance & layer transitions (compositor-only transform + opacity) */
-@keyframes radial-backdrop-in {
-  from {
+@keyframes arcane-wheel-open {
+  0% {
     opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale3d(0.6, 0.6, 1);
   }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes radial-wheel-in {
-  from {
-    opacity: 0;
-    transform: translate3d(-50%, -50%, 0) scale3d(0.93, 0.93, 1);
-  }
-  to {
+  100% {
     opacity: 1;
     transform: translate3d(-50%, -50%, 0) scale3d(1, 1, 1);
+  }
+}
+
+@keyframes arcane-wheel-close {
+  0% {
+    opacity: 1;
+    transform: translate3d(-50%, -50%, 0) scale3d(1, 1, 1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale3d(0.6, 0.6, 1);
+  }
+}
+
+@keyframes arcane-ring-open {
+  0% {
+    opacity: 0;
+    transform: scale3d(0.6, 0.6, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: scale3d(1, 1, 1);
+  }
+}
+
+@keyframes arcane-ring-close {
+  0% {
+    opacity: 1;
+    transform: scale3d(1, 1, 1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale3d(0.6, 0.6, 1);
+  }
+}
+
+@keyframes arcane-stroke-draw-in {
+  from {
+    stroke-dashoffset: 100;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes arcane-stroke-draw-out {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 100;
+  }
+}
+
+@keyframes arcane-hub-pulse {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale3d(0.96, 0.96, 1);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale3d(1.06, 1.06, 1);
+  }
+}
+
+@keyframes arcane-collar-flow {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: -48;
+  }
+}
+
+.arcane-collar-flow {
+  animation: arcane-collar-flow 3.6s linear infinite;
+}
+
+@keyframes arcane-beam-draw {
+  from {
+    stroke-dashoffset: 100;
+    opacity: 0.35;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
   }
 }
 
 @keyframes radial-submenu-in {
   from {
     opacity: 0.55;
-    transform: translateZ(0) scale3d(0.96, 0.96, 1);
+    transform: translateZ(0) scale3d(0.95, 0.95, 1);
   }
   to {
     opacity: 1;
@@ -83,7 +159,6 @@
   }
 }
 
-/* Reduced-frame 3-step CSS ripple burst (zero JS timers, 3 discrete GPU frames to prevent stutter) */
 @keyframes radial-ripple-stepped {
   0% {
     opacity: 0.55;
@@ -95,52 +170,191 @@
   }
 }
 
-.radial-gpu-layer {
-  will-change: transform, opacity;
-  backface-visibility: hidden;
-  transform: translateZ(0);
+.arcane-backdrop-open {
+  animation: arcane-backdrop-open var(--arcane-open-ms, 250ms) cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-.radial-backdrop-enter {
-  animation: radial-backdrop-in 75ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-  will-change: opacity;
+.arcane-backdrop-close {
+  animation: arcane-backdrop-close var(--arcane-close-ms, 150ms) cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
-.radial-wheel-enter {
-  animation: radial-wheel-in 90ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  will-change: transform, opacity;
+.arcane-wheel-open {
+  animation: arcane-wheel-open var(--arcane-open-ms, 250ms) cubic-bezier(0.16, 1, 0.3, 1) forwards;
   backface-visibility: hidden;
+}
+
+.arcane-wheel-close {
+  animation: arcane-wheel-close var(--arcane-close-ms, 150ms) cubic-bezier(0.4, 0, 1, 1) forwards;
+  backface-visibility: hidden;
+}
+
+/* Staggered ring scale/fade draw-in */
+.arcane-ring-open-0 {
+  animation: arcane-ring-open var(--arcane-open-ms, 250ms) cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.arcane-ring-open-1 {
+  animation: arcane-ring-open calc(var(--arcane-open-ms, 250ms) * 0.92) cubic-bezier(0.16, 1, 0.3, 1) 45ms both;
+}
+
+.arcane-ring-open-2 {
+  animation: arcane-ring-open calc(var(--arcane-open-ms, 250ms) * 0.88) cubic-bezier(0.16, 1, 0.3, 1) 85ms both;
+}
+
+.arcane-ring-open-nodes {
+  animation: arcane-ring-open calc(var(--arcane-open-ms, 250ms) * 0.85) cubic-bezier(0.16, 1, 0.3, 1) 95ms both;
+}
+
+.arcane-ring-close {
+  animation: arcane-ring-close var(--arcane-close-ms, 150ms) cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.arcane-stroke-open {
+  stroke-dasharray: 100;
+  animation: arcane-stroke-draw-in var(--arcane-open-ms, 250ms) cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.arcane-stroke-open-delay-1 {
+  stroke-dasharray: 100;
+  animation: arcane-stroke-draw-in var(--arcane-open-ms, 250ms) cubic-bezier(0.16, 1, 0.3, 1) 45ms both;
+}
+
+.arcane-stroke-open-delay-2 {
+  stroke-dasharray: 100;
+  animation: arcane-stroke-draw-in var(--arcane-open-ms, 250ms) cubic-bezier(0.16, 1, 0.3, 1) 85ms both;
+}
+
+.arcane-stroke-close {
+  stroke-dasharray: 100;
+  animation: arcane-stroke-draw-out var(--arcane-close-ms, 150ms) cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.arcane-hub-pulse {
+  animation: arcane-hub-pulse 2.8s ease-in-out infinite;
+  backface-visibility: hidden;
+}
+
+@keyframes arcane-sigil-cw {
+  from {
+    transform: rotate3d(0, 0, 1, 0deg);
+  }
+  to {
+    transform: rotate3d(0, 0, 1, 360deg);
+  }
+}
+
+@keyframes arcane-sigil-ccw {
+  from {
+    transform: rotate3d(0, 0, 1, 360deg);
+  }
+  to {
+    transform: rotate3d(0, 0, 1, 0deg);
+  }
+}
+
+@keyframes arcane-sigil-core-pulse {
+  0%, 100% {
+    opacity: 0.62;
+    transform: scale3d(0.95, 0.95, 1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale3d(1.06, 1.06, 1);
+  }
+}
+
+.arcane-sigil-spin-cw {
+  animation: arcane-sigil-cw 26s linear infinite;
+  backface-visibility: hidden;
+}
+
+.arcane-sigil-spin-ccw {
+  animation: arcane-sigil-ccw 18s linear infinite;
+  backface-visibility: hidden;
+}
+
+.arcane-sigil-spin-inner-cw {
+  animation: arcane-sigil-cw 11s linear infinite;
+  backface-visibility: hidden;
+}
+
+.arcane-sigil-spin-core-ccw {
+  animation: arcane-sigil-ccw 15s linear infinite;
+  backface-visibility: hidden;
+}
+
+.arcane-sigil-core-pulse {
+  animation: arcane-sigil-core-pulse 2.8s ease-in-out infinite;
+  backface-visibility: hidden;
+}
+
+.arcane-beam-draw {
+  stroke-dasharray: 100;
+  animation: arcane-beam-draw 140ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.arcane-will-change {
+  will-change: transform, opacity;
 }
 
 .radial-submenu-enter {
-  animation: radial-submenu-in 80ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  will-change: transform, opacity;
+  animation: radial-submenu-in 120ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
   backface-visibility: hidden;
 }
 
 .radial-tooltip-enter {
-  animation: radial-tooltip-in 85ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  will-change: transform, opacity;
+  animation: radial-tooltip-in 95ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
   backface-visibility: hidden;
 }
 
 .radial-bar-enter {
-  animation: radial-bar-in 95ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  will-change: transform, opacity;
+  animation: radial-bar-in 110ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
   backface-visibility: hidden;
 }
 
 .radial-ripple-burst {
-  animation: radial-ripple-stepped 135ms steps(3, end) forwards;
-  will-change: transform, opacity;
+  animation: radial-ripple-stepped 140ms steps(3, end) forwards;
   backface-visibility: hidden;
   pointer-events: none;
 }
 
+/* Honor reduced motion globally & via setting */
 .radial-reduced-motion,
 .radial-reduced-motion * {
   animation-duration: 0ms !important;
+  animation-delay: 0ms !important;
   transition-duration: 0ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arcane-backdrop-open,
+  .arcane-backdrop-close,
+  .arcane-wheel-open,
+  .arcane-wheel-close,
+  .arcane-ring-open-0,
+  .arcane-ring-open-1,
+  .arcane-ring-open-2,
+  .arcane-ring-open-nodes,
+  .arcane-ring-close,
+  .arcane-stroke-open,
+  .arcane-stroke-open-delay-1,
+  .arcane-stroke-open-delay-2,
+  .arcane-stroke-close,
+  .arcane-hub-pulse,
+  .arcane-sigil-spin-cw,
+  .arcane-sigil-spin-ccw,
+  .arcane-sigil-spin-inner-cw,
+  .arcane-sigil-spin-core-ccw,
+  .arcane-sigil-core-pulse,
+  .arcane-collar-flow,
+  .arcane-beam-draw,
+  .radial-submenu-enter,
+  .radial-tooltip-enter,
+  .radial-bar-enter,
+  .radial-ripple-burst {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 /* Custom monochrome scrollbars */

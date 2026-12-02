@@ -13,15 +13,15 @@
     "fps_limit": 60,
     "theme": {
       "name": "Obsidian Mono",
-      "background": "#070709",
-      "background_alpha": 240,
-      "slice_default": "#0e0e13",
-      "slice_hover": "#1e1e26",
-      "accent_color": "#e4e4e7",
-      "accent_secondary": "#a1a1aa",
+      "background": "#0b1022",
+      "background_alpha": 158,
+      "slice_default": "#18223d",
+      "slice_hover": "#2a3b64",
+      "accent_color": "#7dd3fc",
+      "accent_secondary": "#c084fc",
       "text_primary": "#fafafa",
-      "text_secondary": "#a1a1aa",
-      "border_color": "#2b2b34"
+      "text_secondary": "#cbd5e1",
+      "border_color": "#64748b"
     },
     "flick_gestures_enabled": true,
     "hold_to_flick_mode": true,

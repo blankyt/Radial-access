@@ -1,9 +1,9 @@
 import React from 'react';
 import { RadialItem } from '../../types/radial';
-import { createSectorPath, polarToCartesian, getAdaptiveSizing } from '../../utils/radialMath';
+import { polarToCartesian } from '../../utils/radialMath';
 import { DynamicIcon } from '../common/DynamicIcon';
 
-interface RadialSectorProps {
+export interface RadialSectorProps {
   item: RadialItem;
   index: number;
   totalSectors: number;
@@ -20,11 +20,18 @@ interface RadialSectorProps {
   reducedMotion?: boolean;
   isDualRing?: boolean;
   ring?: 0 | 1;
+  /** Arcane sigil layout overrides */
+  nodeOrbitRadius?: number;
+  nodeRadius?: number;
+  hubRadius?: number;
+  arcaneAccent?: string;
+  glowIntensity?: number;
+  glowGradientId?: string;
   onSelect: (item: RadialItem) => void;
   onHover: (index: number) => void;
 }
 
-const RadialSectorBase: React.FC<RadialSectorProps> = ({
+const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
   item,
   index,
   totalSectors,
@@ -34,163 +41,273 @@ const RadialSectorBase: React.FC<RadialSectorProps> = ({
   centerY,
   isHovered,
   themeAccent,
-  themeSectorNormal,
-  themeSectorHover,
   showDirectionHints = true,
   reducedMotion = false,
   isDualRing = false,
   ring = 0,
+  nodeOrbitRadius,
+  nodeRadius,
+  hubRadius,
+  arcaneAccent = '#7b4fb0',
+  glowIntensity = 0.72,
+  glowGradientId = 'arcane-node-glow-grad',
   onSelect,
   onHover,
 }) => {
-  const sectorsInRing = isDualRing ? 8 : totalSectors;
+  const sectorsInRing = isDualRing ? 8 : Math.max(1, totalSectors);
   const sectorIndexInRing = isDualRing ? index % 8 : index;
   const sectorSpan = 360 / sectorsInRing;
 
-  // Center sector 0 at 12 o'clock (-90 deg in cartesian)
-  const startAngle = sectorIndexInRing * sectorSpan - sectorSpan / 2;
-  const endAngle = startAngle + sectorSpan;
+  // Slot 0 anchored at 12 o'clock (0 deg), equidistant around the circle (angle = 360 / count)
   const centerAngle = sectorIndexInRing * sectorSpan;
 
-  const { iconSize, fontSize, labelOffset } = getAdaptiveSizing(sectorsInRing, isDualRing, ring);
+  const orbitR =
+    nodeOrbitRadius ??
+    (isDualRing
+      ? (innerRadius + outerRadius) / 2
+      : innerRadius + (outerRadius - innerRadius) * 0.56);
 
-  // Place icon cleanly above label in screen coordinates so East/West wedges never collide
-  const midRadius = (innerRadius + outerRadius) / 2;
-  const contentAnchor = polarToCartesian(centerX, centerY, midRadius + (isDualRing ? 1 : 3), centerAngle);
-  const verticalGap = isDualRing ? 8 : Math.min(11, Math.max(8, Math.round(labelOffset * 0.72)));
-  const iconPos = { x: contentAnchor.x, y: contentAnchor.y - verticalGap };
-  const textPos = { x: contentAnchor.x, y: contentAnchor.y + verticalGap };
-  const badgePos = polarToCartesian(centerX, centerY, outerRadius - 10, centerAngle + sectorSpan * 0.28);
-  const hintPos = polarToCartesian(centerX, centerY, innerRadius + (isDualRing ? 9 : 11), centerAngle);
+  const rNode =
+    nodeRadius ??
+    (isDualRing ? (ring === 0 ? 17 : 19) : totalSectors > 10 ? 19 : 22);
 
-  // Direction compass label (N, NE, E, SE, S, SW, W, NW)
-  const directionLabels = ['N ↑', 'NE ↗', 'E →', 'SE ↘', 'S ↓', 'SW ↙', 'W ←', 'NW ↖'];
-  const baseCompass = directionLabels[sectorIndexInRing] || `${Math.round(centerAngle)}°`;
-  const directionLabel = isDualRing && ring === 1 ? `${baseCompass.split(' ')[0]}⁺` : baseCompass;
+  const hubR = hubRadius ?? Math.max(36, innerRadius * 0.88);
+  const nodePos = polarToCartesian(centerX, centerY, orbitR, centerAngle);
 
-  const pathD = createSectorPath(centerX, centerY, innerRadius, outerRadius, startAngle, endAngle, sectorsInRing);
-
-  // Wedge item accent color or fallback theme accent
-  const itemColor = item.color || themeAccent;
   const isFolder = item.type === 'folder' || item.type === 'sub_menu';
   const isAddSlot = item.type === 'add_slot';
 
-  // Smart label truncation based on sector angle
-  const maxLabelLength = isDualRing ? 10 : totalSectors > 12 ? 8 : totalSectors > 8 ? 11 : 14;
-  const displayLabel = item.shortLabel || item.label;
+  // Primary purple arcane highlight (#7b4fb0 family), keeping silver/white idle linework
+  const activeViolet = arcaneAccent || themeAccent || '#7b4fb0';
+  const brightSilver = '#e6e8f2';
+  const idleStroke = isAddSlot ? 'rgba(203, 213, 225, 0.42)' : 'rgba(226, 232, 240, 0.58)';
+
+  // Label sizing & truncation
+  const maxLabelLength = isDualRing ? 9 : totalSectors > 10 ? 10 : 12;
+  const displayLabel = (item.shortLabel || item.label).replace(/^📁\s*/, '');
   const truncatedLabel =
     displayLabel.length > maxLabelLength ? `${displayLabel.slice(0, maxLabelLength - 1)}…` : displayLabel;
 
-  // Directional outward vector for hardware-accelerated GPU lift displacement
-  const rad = ((centerAngle - 90) * Math.PI) / 180;
-  const liftDistance = isDualRing ? 3.5 : 4.5;
-  const liftX = Math.cos(rad) * liftDistance;
-  const liftY = Math.sin(rad) * liftDistance;
-  const hoverScale = isDualRing ? 1.015 : 1.02;
+  const iconSize = Math.round(rNode * 0.86);
+  const labelFontSize = isDualRing ? 9.2 : totalSectors > 10 ? 9.5 : 10.5;
+
+  // Hub-to-Node beam geometry (draws from hub outer rim to node inner rim on hover)
+  const beamStart = polarToCartesian(centerX, centerY, hubR + 3, centerAngle);
+  const beamEnd = polarToCartesian(centerX, centerY, Math.max(hubR + 10, orbitR - rNode * 1.15), centerAngle);
+  const midBeamR = (hubR + 3 + (orbitR - rNode * 1.15)) / 2;
+  const arcCtrlA = polarToCartesian(centerX, centerY, midBeamR, centerAngle + 8);
+  const arcCtrlB = polarToCartesian(centerX, centerY, midBeamR, centerAngle - 8);
+
+  // Subtle shortcut badge tucked at top-right of the sigil circle
+  const badgeOffset = rNode * 0.78;
+  const compassHints = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+  const hintText = isDualRing
+    ? `${compassHints[sectorIndexInRing] || ''}${ring === 1 ? '+' : ''}`
+    : compassHints[Math.round((centerAngle / 45) % 8)] || '';
 
   return (
-    <g
-      className={`cursor-pointer select-none ${reducedMotion ? '' : 'transition-transform duration-75 ease-out'}`}
-      style={{
-        transform: isHovered
-          ? `translate3d(${liftX}px, ${liftY}px, 0) scale3d(${hoverScale}, ${hoverScale}, 1)`
-          : 'translate3d(0px, 0px, 0) scale3d(1, 1, 1)',
-        transformOrigin: `${centerX}px ${centerY}px`,
-        willChange: isHovered ? 'transform' : 'auto',
-      }}
-      onClick={() => onSelect(item)}
-      onMouseEnter={() => onHover(index)}
-    >
-      {/* Sector Arc Background with crisp GPU-friendly fill & stroke */}
-      <path
-        d={pathD}
-        fill={isAddSlot ? 'rgba(20, 25, 40, 0.45)' : isHovered ? themeSectorHover : themeSectorNormal}
-        stroke={isAddSlot ? 'rgba(255, 255, 255, 0.25)' : isHovered ? itemColor : 'rgba(255, 255, 255, 0.12)'}
-        strokeWidth={isHovered ? 2.25 : isAddSlot ? 1.5 : 1}
-        strokeDasharray={isAddSlot ? '4 3' : undefined}
-        className={reducedMotion ? '' : 'transition-colors duration-75'}
-      />
-
-      {/* Faint Beginner Flick Direction Hint Vector (N, NE, E...) */}
-      {showDirectionHints && !isAddSlot && (
-        <g transform={`translate(${hintPos.x}, ${hintPos.y})`} className="pointer-events-none select-none opacity-45">
-          <text
-            x={0}
-            y={0}
-            textAnchor="middle"
-            dominantBaseline="central"
-            fill={isHovered ? itemColor : 'rgba(148, 163, 184, 0.7)'}
-            fontSize={isDualRing ? '7' : '8'}
-            fontFamily="monospace"
-            fontWeight="600"
-            className="tracking-tighter"
-          >
-            {item.directionHint || directionLabel}
-          </text>
+    <g>
+      {/* Hub-to-Node Arcane Conduit Beam & Harmonic Arc (active on hover/selection) */}
+      {isHovered && (
+        <g className="pointer-events-none">
+          {/* Soft wide violet aura line (no blur filter, pure translucent stroke) */}
+          <line
+            x1={beamStart.x}
+            y1={beamStart.y}
+            x2={beamEnd.x}
+            y2={beamEnd.y}
+            stroke={activeViolet}
+            strokeOpacity={0.38 * glowIntensity}
+            strokeWidth={5}
+            strokeLinecap="round"
+          />
+          {/* Crisp core beam drawing from hub to hovered node */}
+          <line
+            x1={beamStart.x}
+            y1={beamStart.y}
+            x2={beamEnd.x}
+            y2={beamEnd.y}
+            pathLength={100}
+            stroke="#e9d5ff"
+            strokeWidth={1.6}
+            strokeLinecap="round"
+            className={reducedMotion ? '' : 'arcane-beam-draw'}
+          />
+          {/* Delicate twin harmonic arcs */}
+          <path
+            d={`M ${beamStart.x} ${beamStart.y} Q ${arcCtrlA.x} ${arcCtrlA.y} ${beamEnd.x} ${beamEnd.y}`}
+            fill="none"
+            pathLength={100}
+            stroke={activeViolet}
+            strokeOpacity={0.75}
+            strokeWidth={0.9}
+            className={reducedMotion ? '' : 'arcane-beam-draw'}
+          />
+          <path
+            d={`M ${beamStart.x} ${beamStart.y} Q ${arcCtrlB.x} ${arcCtrlB.y} ${beamEnd.x} ${beamEnd.y}`}
+            fill="none"
+            pathLength={100}
+            stroke={activeViolet}
+            strokeOpacity={0.5}
+            strokeWidth={0.75}
+            className={reducedMotion ? '' : 'arcane-beam-draw'}
+          />
         </g>
       )}
 
-      {/* Sector Icon container */}
-      <g transform={`translate(${iconPos.x - iconSize / 2}, ${iconPos.y - iconSize / 2})`}>
-        <foreignObject width={iconSize} height={iconSize} className="overflow-visible pointer-events-none">
-          <div
-            className={`flex items-center justify-center ${reducedMotion ? '' : 'transition-transform duration-75 ease-out'}`}
-            style={{
-              width: `${iconSize}px`,
-              height: `${iconSize}px`,
-              color: isHovered ? '#ffffff' : itemColor,
-              transform: isHovered && !reducedMotion ? 'scale3d(1.12, 1.12, 1)' : 'scale3d(1, 1, 1)',
-              backfaceVisibility: 'hidden',
-            }}
-          >
-            <DynamicIcon name={item.icon || (isFolder ? 'Folder' : 'Circle')} size={iconSize} />
-          </div>
-        </foreignObject>
-      </g>
-
-      {/* Sector Label with crisp contrast on hover */}
-      <text
-        x={textPos.x}
-        y={textPos.y}
-        textAnchor="middle"
-        dominantBaseline="central"
-        fill={isHovered ? '#ffffff' : isAddSlot ? 'rgba(148, 163, 184, 0.8)' : 'rgba(241, 245, 249, 0.85)'}
-        fontSize={fontSize}
-        fontWeight={isHovered ? '600' : '500'}
-        className={`pointer-events-none tracking-tight font-sans ${reducedMotion ? '' : 'transition-colors duration-75'}`}
+      {/* Anchored Sigil Node Group (centered at nodePos, scales cleanly to ~1.15x on hover) */}
+      <g
+        transform={`translate(${nodePos.x}, ${nodePos.y})`}
+        className="cursor-pointer select-none"
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelect(item);
+        }}
+        onMouseEnter={() => onHover(index)}
       >
-        {truncatedLabel}
-      </text>
+        <g
+          className={reducedMotion ? '' : 'transition-transform duration-150 ease-out'}
+          style={{
+            transform: isHovered ? 'scale3d(1.15, 1.15, 1)' : 'scale3d(1, 1, 1)',
+            transformOrigin: '0px 0px',
+            willChange: isHovered && !reducedMotion ? 'transform' : 'auto',
+          }}
+        >
+          {/* Pre-rendered Radial-Gradient Glow Layer (static gradient fill, opacity toggled on hover) */}
+          <circle
+            cx={0}
+            cy={0}
+            r={rNode * 1.95}
+            fill={`url(#${glowGradientId})`}
+            opacity={isHovered ? glowIntensity : 0}
+            className={`pointer-events-none ${reducedMotion ? '' : 'transition-opacity duration-150'}`}
+          />
 
-      {/* Folder Suboptions Indicator (Little sub-wedge dots) */}
-      {isFolder && (
-        <g className="pointer-events-none opacity-85">
-          <circle cx={iconPos.x - 3} cy={iconPos.y - iconSize / 2 - 2} r={1.4} fill={itemColor} />
-          <circle cx={iconPos.x + 3} cy={iconPos.y - iconSize / 2 - 2} r={1.4} fill={itemColor} />
-        </g>
-      )}
+          {/* Hit target cushion */}
+          <circle cx={0} cy={0} r={rNode + 6} fill="transparent" />
 
-      {/* Shortcut Key Badge */}
-      {item.shortcutKey && (
-        <g transform={`translate(${badgePos.x}, ${badgePos.y})`}>
+          {/* Outer Sigil Circle */}
+          <circle
+            cx={0}
+            cy={0}
+            r={rNode}
+            fill={isHovered ? 'rgba(28, 17, 46, 0.96)' : 'rgba(7, 7, 11, 0.92)'}
+            stroke={isHovered ? '#c4a1f5' : idleStroke}
+            strokeWidth={isHovered ? 1.85 : isAddSlot ? 1.1 : 1.25}
+            strokeDasharray={isAddSlot && !isHovered ? '3.5 2.5' : undefined}
+            className={reducedMotion ? '' : 'transition-colors duration-150'}
+          />
+
+          {/* Inner Glyph Border Ring + Cardinal Sigil Ticks */}
+          <circle
+            cx={0}
+            cy={0}
+            r={rNode - 3.8}
+            fill="none"
+            stroke={isHovered ? activeViolet : 'rgba(226, 232, 240, 0.28)'}
+            strokeWidth={0.85}
+            strokeDasharray="2.4 2.2"
+          />
+
+          {/* 4 Engraved Cardinal Micro-Marks on the Inner Glyph Border */}
+          <line x1={0} y1={-(rNode + 1.5)} x2={0} y2={-(rNode - 2.2)} stroke={isHovered ? '#e9d5ff' : 'rgba(226,232,240,0.45)'} strokeWidth={1} />
+          <line x1={0} y1={rNode - 2.2} x2={0} y2={rNode + 1.5} stroke={isHovered ? '#e9d5ff' : 'rgba(226,232,240,0.45)'} strokeWidth={1} />
+          <line x1={-(rNode + 1.5)} y1={0} x2={-(rNode - 2.2)} y2={0} stroke={isHovered ? '#e9d5ff' : 'rgba(226,232,240,0.45)'} strokeWidth={1} />
+          <line x1={rNode - 2.2} y1={0} x2={rNode + 1.5} y2={0} stroke={isHovered ? '#e9d5ff' : 'rgba(226,232,240,0.45)'} strokeWidth={1} />
+
+          {/* Folder orbital pips on top-left rim */}
+          {isFolder && (
+            <g className="pointer-events-none">
+              <circle cx={-rNode * 0.72} cy={-rNode * 0.72} r={2} fill={isHovered ? '#e9d5ff' : activeViolet} />
+              <circle cx={-rNode * 0.5} cy={-rNode * 0.88} r={1.3} fill={isHovered ? '#e9d5ff' : brightSilver} opacity={0.8} />
+            </g>
+          )}
+
+          {/* Slot Icon centered cleanly inside the Sigil Node */}
+          <g transform={`translate(${-iconSize / 2}, ${-iconSize / 2})`}>
+            <foreignObject width={iconSize} height={iconSize} className="overflow-visible pointer-events-none">
+              <div
+                className="flex items-center justify-center"
+                style={{
+                  width: `${iconSize}px`,
+                  height: `${iconSize}px`,
+                  color: isHovered ? '#ffffff' : isAddSlot ? '#94a3b8' : brightSilver,
+                }}
+              >
+                <DynamicIcon name={item.icon || (isFolder ? 'Folder' : 'Circle')} size={iconSize} />
+              </div>
+            </foreignObject>
+          </g>
+
+          {/* Shortcut Key Micro-Rune Badge */}
+          {item.shortcutKey && (
+            <g transform={`translate(${badgeOffset}, ${-badgeOffset})`} className="pointer-events-none">
+              <circle
+                cx={0}
+                cy={0}
+                r={6.2}
+                fill="rgba(6, 6, 10, 0.94)"
+                stroke={isHovered ? '#c4a1f5' : 'rgba(226, 232, 240, 0.34)'}
+                strokeWidth={0.8}
+              />
+              <text
+                x={0}
+                y={0.4}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fill={isHovered ? '#f3e8ff' : 'rgba(226, 232, 240, 0.78)'}
+                fontSize="7.5"
+                fontFamily="var(--font-mono), monospace"
+                fontWeight="700"
+              >
+                {item.shortcutKey}
+              </text>
+            </g>
+          )}
+
+          {/* Optional subtle direction hint above node */}
+          {showDirectionHints && !isAddSlot && hintText && !isDualRing && (
+            <text
+              x={0}
+              y={-(rNode + 6)}
+              textAnchor="middle"
+              dominantBaseline="central"
+              fill={isHovered ? '#d8b4fe' : 'rgba(203, 213, 225, 0.42)'}
+              fontSize="7"
+              fontFamily="var(--font-mono), monospace"
+              fontWeight="600"
+              style={{ paintOrder: 'stroke', stroke: 'rgba(5,5,9,0.9)', strokeWidth: 2.5 }}
+              className="pointer-events-none select-none"
+            >
+              {hintText}
+            </text>
+          )}
+
+          {/* Slot Label cleanly beneath the node with dark contrast halo */}
           <text
             x={0}
-            y={0}
+            y={rNode + 10}
             textAnchor="middle"
             dominantBaseline="central"
-            fill={isHovered ? itemColor : 'rgba(148, 163, 184, 0.6)'}
-            fontSize={isDualRing ? '7.5' : '8.5'}
-            fontFamily="monospace"
-            fontWeight="bold"
-            className="pointer-events-none select-none"
+            fill={isHovered ? '#ffffff' : isAddSlot ? 'rgba(203, 213, 225, 0.8)' : 'rgba(241, 245, 249, 0.92)'}
+            fontSize={labelFontSize}
+            fontWeight={isHovered ? '600' : '500'}
+            letterSpacing="0.01em"
+            style={{
+              paintOrder: 'stroke',
+              stroke: 'rgba(5, 5, 9, 0.95)',
+              strokeWidth: 3.8,
+              strokeLinejoin: 'round',
+            }}
+            className="pointer-events-none font-sans select-none"
           >
-            {item.shortcutKey}
+            {truncatedLabel}
           </text>
         </g>
-      )}
+      </g>
     </g>
   );
 };
 
-export const RadialSector = React.memo(RadialSectorBase);
-
+export const RadialSector = React.memo(ArcaneSigilNodeBase);
+export const ArcaneSigilNode = RadialSector;
