@@ -681,7 +681,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
           </svg>
         </div>
 
-        {/* Center Hub Button */}
+        {/* Center Hub Button + Smaller Inner Settings Circle */}
         <div
           className="absolute rounded-full flex flex-col items-center justify-center cursor-pointer transition-transform duration-75 ease-out border backdrop-blur-2xl z-10 shadow-2xl text-center radial-gpu-layer"
           style={{
@@ -701,7 +701,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
             onClose();
             onOpenSettings?.();
           }}
-          title={isSubMenu ? 'Click to go back to parent menu' : 'Click to close · Right-click for Settings'}
+          title={isSubMenu ? 'Click to go back to parent menu' : 'Click outer ring to close · Click center circle for Settings'}
         >
           {currentHoveredItem ? (
             <div className="flex flex-col items-center justify-center text-center px-1.5 select-none">
@@ -728,37 +728,38 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
               </span>
             </div>
           ) : (
-            <div className="flex flex-col items-center justify-center text-zinc-400 hover:text-white px-1">
-              {settings.customRadialLogoUrl ? (
-                <img
-                  src={settings.customRadialLogoUrl}
-                  alt="radial logo"
-                  className="w-5 h-5 rounded-full object-cover mb-0.5 border border-white/20 shadow-sm"
-                />
-              ) : (
-                <DynamicIcon
-                  name={settings.customRadialLogoIcon || 'Compass'}
-                  className={`w-5 h-5 text-white mb-0.5 ${reducedMotion ? '' : 'animate-spin-slow'}`}
-                />
-              )}
-              <span className="text-[10px] font-bold tracking-tight text-white line-clamp-1 max-w-[80px]">
-                {settings.customRadialName || 'Radial Access'}
+            <div className="relative w-full h-full flex flex-col items-center justify-center select-none">
+              {/* Top subtle wheel label inside outer hub */}
+              <span className="absolute top-2.5 text-[8px] font-semibold tracking-wider uppercase text-zinc-400/90 max-w-[66px] truncate pointer-events-none">
+                {settings.customRadialName || 'Radial'}
               </span>
-              <span className="text-[8px] text-zinc-400 font-mono mt-0.5 flex items-center gap-1">
-                <span>{activeItems.length} slots</span>
-                <span>·</span>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onClose();
-                    onOpenSettings?.();
-                  }}
-                  className="hover:text-white underline flex items-center gap-0.5 text-[8px] cursor-pointer"
-                  title="User Settings (Ctrl+, or S)"
-                >
-                  <Settings className="w-2.5 h-2.5 inline" />
-                  <span>Settings</span>
-                </button>
+
+              {/* Smaller concentric Settings circle in the dead center */}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onClose();
+                  onOpenSettings?.();
+                }}
+                className="w-9 h-9 rounded-full bg-white/[0.08] hover:bg-white/[0.20] border border-white/30 hover:border-white/75 flex items-center justify-center text-zinc-200 hover:text-white transition-all duration-100 hover:scale-105 shadow-[0_0_16px_rgba(0,0,0,0.6)] cursor-pointer z-20"
+                title="Open User Settings"
+                aria-label="Open User Settings"
+              >
+                {settings.customRadialLogoUrl ? (
+                  <img
+                    src={settings.customRadialLogoUrl}
+                    alt="Settings"
+                    className="w-6 h-6 rounded-full object-cover"
+                  />
+                ) : (
+                  <Settings className="w-4 h-4" />
+                )}
+              </button>
+
+              {/* Bottom subtle slot count hint */}
+              <span className="absolute bottom-2 text-[7.5px] font-mono text-zinc-500 pointer-events-none">
+                {activeItems.length} slots
               </span>
             </div>
           )}

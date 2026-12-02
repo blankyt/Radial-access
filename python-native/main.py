@@ -272,7 +272,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
                 {"id": "des_snip", "label": "Screen Snip", "icon": "✂️", "color": "#8b5cf6", "type": "system", "payload": "screenshot", "description": "Screen Snipping Tool"},
                 {"id": "des_docs", "label": "Tokens", "icon": "📋", "color": "#ec4899", "type": "system", "payload": "notepad", "description": "Design Tokens"},
                 {"id": "des_zoom", "label": "Zoom Fit", "icon": "🔍", "color": "#06b6d4", "type": "command", "payload": "", "description": "Zoom to Fit"},
-                {"id": "des_settings", "label": "Settings", "icon": "⚙️", "color": "#94a3b8", "type": "custom", "payload": "open_settings", "description": "User Settings"}
+                {"id": "des_palette", "label": "Color Lab", "icon": "🎨", "color": "#f43f5e", "type": "url", "payload": "https://coolors.co", "description": "Color Palette Generator"}
             ]
         }
     }
@@ -344,6 +344,83 @@ THEME_PRESETS: Dict[str, Dict[str, str]] = {
         "text_primary": "#fffbeb",
         "text_secondary": "#fde68a",
         "border_color": "#78350f"
+    },
+    "Obsidian Mono": {
+        "background": "#070709",
+        "background_alpha": 240,
+        "slice_default": "#121216",
+        "slice_hover": "#1e1e26",
+        "accent_color": "#e4e4e7",
+        "accent_secondary": "#a1a1aa",
+        "text_primary": "#fafafa",
+        "text_secondary": "#a1a1aa",
+        "border_color": "#2b2b34"
+    },
+    "Pure Monolith": {
+        "background": "#030304",
+        "background_alpha": 246,
+        "slice_default": "#0c0c0f",
+        "slice_hover": "#1d1d24",
+        "accent_color": "#ffffff",
+        "accent_secondary": "#d4d4d8",
+        "text_primary": "#ffffff",
+        "text_secondary": "#a1a1aa",
+        "border_color": "#3f3f46"
+    },
+    "Cobalt Steel": {
+        "background": "#060b18",
+        "background_alpha": 240,
+        "slice_default": "#0e172c",
+        "slice_hover": "#19294d",
+        "accent_color": "#3b82f6",
+        "accent_secondary": "#60a5fa",
+        "text_primary": "#eff6ff",
+        "text_secondary": "#93c5fd",
+        "border_color": "#1e3a8a"
+    },
+    "Ultraviolet Dusk": {
+        "background": "#0b0716",
+        "background_alpha": 240,
+        "slice_default": "#160e2b",
+        "slice_hover": "#28194c",
+        "accent_color": "#a855f7",
+        "accent_secondary": "#c084fc",
+        "text_primary": "#faf5ff",
+        "text_secondary": "#d8b4fe",
+        "border_color": "#581c87"
+    },
+    "Crimson Velvet": {
+        "background": "#12070b",
+        "background_alpha": 240,
+        "slice_default": "#220c14",
+        "slice_hover": "#381421",
+        "accent_color": "#f43f5e",
+        "accent_secondary": "#fb7185",
+        "text_primary": "#fff1f2",
+        "text_secondary": "#fda4af",
+        "border_color": "#881337"
+    },
+    "Sakura Night": {
+        "background": "#120911",
+        "background_alpha": 240,
+        "slice_default": "#22101f",
+        "slice_hover": "#3a1b34",
+        "accent_color": "#f472b6",
+        "accent_secondary": "#f9a8d4",
+        "text_primary": "#fdf2f8",
+        "text_secondary": "#f9a8d4",
+        "border_color": "#831843"
+    },
+    "Mint Slate": {
+        "background": "#070f0d",
+        "background_alpha": 240,
+        "slice_default": "#0f201b",
+        "slice_hover": "#18332b",
+        "accent_color": "#34d399",
+        "accent_secondary": "#6ee7b7",
+        "text_primary": "#ecfdf5",
+        "text_secondary": "#a7f3d0",
+        "border_color": "#065f46"
     }
 }
 
@@ -808,7 +885,7 @@ class RadialMenuWidget(QWidget):
             return
 
         # Repaint ONCE when hover tooltip dwell delay elapses (avoids continuous 60fps repaints)
-        if 0 <= self.hovered_index < len(self.current_items) and not self._tooltip_shown_for_hover:
+        if (0 <= self.hovered_index < len(self.current_items) or self.hovered_index == -3) and not self._tooltip_shown_for_hover:
             delay = self.settings.get("hover_tooltip_delay", 0.35)
             if (time.time() - self.hover_start_time) >= delay:
                 self._tooltip_shown_for_hover = True
@@ -870,7 +947,9 @@ class RadialMenuWidget(QWidget):
         is_dual = count > 12
         hub_limit = 28.0 if is_dual else min(self.deadzone_radius, self.inner_radius)
         if dist < hub_limit:
-            return -2  # Inside center hub
+            if not self.menu_stack and dist <= 16.0:
+                return -3  # Smaller inner Settings circle
+            return -2  # Outer center hub (Back / Close)
 
         if not allow_overshoot:
             outer_limit = 225.0 if is_dual else (self.outer_radius + 25.0)
@@ -965,7 +1044,12 @@ class RadialMenuWidget(QWidget):
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             slot = self.get_slot_at_pos(event.position())
-            if slot == -2:
+            if slot == -3:
+                # Smaller center Settings circle click -> open User Settings immediately
+                self._suppress_next_release = True
+                self.hide_menu()
+                self.bridge.open_settings.emit()
+            elif slot == -2:
                 # Center Hub Click: suppress release so releasing inside hub/back doesn't fire a slot
                 self._suppress_next_release = True
                 if self.menu_stack:
@@ -1228,7 +1312,7 @@ class RadialMenuWidget(QWidget):
         hub_r = 42.0 if is_dual else self.inner_radius
         wheel_outer_r = 210.0 if is_dual else self.outer_radius
 
-        # 4. Center Hub
+        # 4. Center Hub + Smaller Concentric Settings Circle
         hub_bg = QColor(theme.get("background", "#0b0f19"))
         hub_bg.setAlpha(250)
         painter.setBrush(QBrush(hub_bg))
@@ -1243,13 +1327,29 @@ class RadialMenuWidget(QWidget):
             painter.setFont(QFont("Segoe UI", 8, QFont.Weight.DemiBold))
             painter.drawText(QRectF(cx - 35, cy + 2, 70, 16), Qt.AlignmentFlag.AlignCenter, "BACK")
         else:
-            painter.setFont(QFont("Segoe UI", 12))
-            painter.setPen(QPen(QColor(theme.get("accent_color", "#0284c7"))))
-            painter.drawText(QRectF(cx - 20, cy - 18, 40, 18), Qt.AlignmentFlag.AlignCenter, "✦")
-            painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-            painter.setPen(QPen(QColor(theme.get("text_primary", "#ffffff"))))
-            brand = "SAFE MODE" if self.is_safe_mode else self.current_title[:11]
-            painter.drawText(QRectF(cx - 40, cy + 2, 80, 16), Qt.AlignmentFlag.AlignCenter, brand)
+            # Top tiny label inside outer hub
+            painter.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
+            painter.setPen(QPen(QColor(theme.get("text_secondary", "#94a3b8"))))
+            brand = "SAFE" if self.is_safe_mode else self.current_title[:9].upper()
+            painter.drawText(QRectF(cx - 36, cy - hub_r + 5, 72, 13), Qt.AlignmentFlag.AlignCenter, brand)
+
+            # Smaller concentric Settings circle in the dead center (radius 15px)
+            is_settings_hover = (self.hovered_index == -3)
+            settings_r = 16.0 if is_settings_hover else 14.5
+            inner_fill = QColor(theme.get("slice_hover", "#1e293b")) if is_settings_hover else QColor(255, 255, 255, 18)
+            inner_border = QColor("#ffffff") if is_settings_hover else QColor(theme.get("accent_color", "#0284c7"))
+            painter.setBrush(QBrush(inner_fill))
+            painter.setPen(QPen(inner_border, 1.4 if is_settings_hover else 1.1))
+            painter.drawEllipse(self.center_pt, settings_r, settings_r)
+
+            painter.setFont(QFont("Segoe UI", 11))
+            painter.setPen(QPen(QColor("#ffffff" if is_settings_hover else theme.get("text_primary", "#f8fafc"))))
+            painter.drawText(QRectF(cx - 14, cy - 14, 28, 28), Qt.AlignmentFlag.AlignCenter, "⚙")
+
+            # Bottom tiny hint inside outer hub
+            painter.setFont(QFont("Segoe UI", 7))
+            painter.setPen(QPen(QColor(theme.get("text_secondary", "#94a3b8"))))
+            painter.drawText(QRectF(cx - 32, cy + hub_r - 17, 64, 12), Qt.AlignmentFlag.AlignCenter, f"{count} SLOTS")
 
         # 5. Safe Mode Badge Banner
         if self.is_safe_mode:
@@ -1262,7 +1362,24 @@ class RadialMenuWidget(QWidget):
             painter.drawText(banner_rect, Qt.AlignmentFlag.AlignCenter, "⚠️ SAFE MODE ACTIVE")
 
         # 6. Secondary Hover Tooltip (> 350ms dwell)
-        if 0 <= self.hovered_index < count:
+        if self.hovered_index == -3:
+            now = time.time()
+            delay = self.settings.get("hover_tooltip_delay", 0.35)
+            if (now - self.hover_start_time) >= delay:
+                desc = "Open User Settings & Customizer"
+                fm = QFontMetrics(QFont("Segoe UI", 9))
+                txt_w = min(self.dialog_size - 16.0, fm.horizontalAdvance(desc) + 24)
+                txt_h = 28
+                tip_x = max(8.0, min(cx - (txt_w / 2.0), self.dialog_size - txt_w - 8.0))
+                tip_y = min(cy + wheel_outer_r + 12, self.dialog_size - txt_h - 6.0)
+                tip_rect = QRectF(tip_x, tip_y, txt_w, txt_h)
+                painter.setBrush(QBrush(QColor(15, 23, 42, 245)))
+                painter.setPen(QPen(QColor(theme.get("border_color", "#334155")), 1.0))
+                painter.drawRoundedRect(tip_rect, 6.0, 6.0)
+                painter.setFont(QFont("Segoe UI", 9))
+                painter.setPen(QPen(QColor(theme.get("text_primary", "#f8fafc"))))
+                painter.drawText(tip_rect, Qt.AlignmentFlag.AlignCenter, desc)
+        elif 0 <= self.hovered_index < count:
             now = time.time()
             delay = self.settings.get("hover_tooltip_delay", 0.35)
             if (now - self.hover_start_time) >= delay:
@@ -1375,6 +1492,7 @@ class SlotCardWidget(QFrame):
         is_hidden: bool,
         is_dual: bool,
         on_select,
+        on_open_suboptions,
         on_move_left,
         on_move_right,
         on_delete,
@@ -1383,13 +1501,7 @@ class SlotCardWidget(QFrame):
         super().__init__(parent)
         self.idx = idx
         self.on_select = on_select
-
-        if is_selected:
-            self.setObjectName("SlotCardSelected")
-        elif is_hidden:
-            self.setObjectName("SlotCardHidden")
-        else:
-            self.setObjectName("SlotCard")
+        self.on_open_suboptions = on_open_suboptions
 
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
@@ -1403,34 +1515,31 @@ class SlotCardWidget(QFrame):
         top_row.setContentsMargins(0, 0, 0, 0)
         top_row.setSpacing(4)
 
-        shortcut = str(item.get("shortcutKey") or (idx + 1 if idx < 9 else chr(65 + idx - 9))).upper()
-        lbl_slot = QLabel(f"Slot {idx + 1} · [{shortcut}]")
-        lbl_slot.setStyleSheet("font-family: Consolas, monospace; font-size: 11px; color: #a1a1aa; background: transparent;")
-        top_row.addWidget(lbl_slot)
+        self.lbl_slot = QLabel()
+        self.lbl_slot.setStyleSheet("font-family: Consolas, monospace; font-size: 11px; color: #a1a1aa; background: transparent;")
+        top_row.addWidget(self.lbl_slot)
         top_row.addStretch()
 
-        btn_left = QPushButton("←")
-        btn_left.setObjectName("CardIconBtn")
-        btn_left.setFixedSize(22, 22)
-        btn_left.setEnabled(idx > 0)
-        btn_left.setToolTip("Move earlier")
-        btn_left.clicked.connect(lambda checked=False, i=idx: on_move_left(i))
-        top_row.addWidget(btn_left)
+        self.btn_left = QPushButton("←")
+        self.btn_left.setObjectName("CardIconBtn")
+        self.btn_left.setFixedSize(22, 22)
+        self.btn_left.setToolTip("Move earlier")
+        self.btn_left.clicked.connect(lambda checked=False: on_move_left(self.idx))
+        top_row.addWidget(self.btn_left)
 
-        btn_right = QPushButton("→")
-        btn_right.setObjectName("CardIconBtn")
-        btn_right.setFixedSize(22, 22)
-        btn_right.setEnabled(idx < total_items - 1)
-        btn_right.setToolTip("Move later")
-        btn_right.clicked.connect(lambda checked=False, i=idx: on_move_right(i))
-        top_row.addWidget(btn_right)
+        self.btn_right = QPushButton("→")
+        self.btn_right.setObjectName("CardIconBtn")
+        self.btn_right.setFixedSize(22, 22)
+        self.btn_right.setToolTip("Move later")
+        self.btn_right.clicked.connect(lambda checked=False: on_move_right(self.idx))
+        top_row.addWidget(self.btn_right)
 
-        btn_del = QPushButton("🗑")
-        btn_del.setObjectName("CardDeleteBtn")
-        btn_del.setFixedSize(22, 22)
-        btn_del.setToolTip("Remove slot")
-        btn_del.clicked.connect(lambda checked=False, i=idx: on_delete(i))
-        top_row.addWidget(btn_del)
+        self.btn_del = QPushButton("🗑")
+        self.btn_del.setObjectName("CardDeleteBtn")
+        self.btn_del.setFixedSize(22, 22)
+        self.btn_del.setToolTip("Remove slot")
+        self.btn_del.clicked.connect(lambda checked=False: on_delete(self.idx))
+        top_row.addWidget(self.btn_del)
 
         root.addLayout(top_row)
 
@@ -1439,33 +1548,24 @@ class SlotCardWidget(QFrame):
         mid_row.setContentsMargins(0, 0, 0, 0)
         mid_row.setSpacing(11)
 
-        accent = item.get("color", "#f4f4f5")
-        icon_box = QLabel(str(item.get("icon", "✦")))
-        icon_box.setFixedSize(36, 36)
-        icon_box.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon_box.setStyleSheet(
-            f"background-color: rgba(255, 255, 255, 0.06); "
-            f"border: 1px solid rgba(255, 255, 255, 0.18); "
-            f"border-radius: 10px; font-size: 15px; color: {accent};"
-        )
-        mid_row.addWidget(icon_box, 0, Qt.AlignmentFlag.AlignTop)
+        self.icon_box = QLabel()
+        self.icon_box.setFixedSize(36, 36)
+        self.icon_box.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        mid_row.addWidget(self.icon_box, 0, Qt.AlignmentFlag.AlignTop)
 
         text_col = QVBoxLayout()
         text_col.setContentsMargins(0, 0, 0, 0)
         text_col.setSpacing(2)
 
-        lbl_title = QLabel(str(item.get("label", f"Slot {idx + 1}")))
-        lbl_title.setStyleSheet("font-size: 12px; font-weight: 700; color: #ffffff; background: transparent;")
-        lbl_title.setWordWrap(False)
-        text_col.addWidget(lbl_title)
+        self.lbl_title = QLabel()
+        self.lbl_title.setStyleSheet("font-size: 12px; font-weight: 700; color: #ffffff; background: transparent;")
+        self.lbl_title.setWordWrap(False)
+        text_col.addWidget(self.lbl_title)
 
-        desc_text = str(item.get("description") or item.get("payload") or item.get("type") or "").strip()
-        if len(desc_text) > 54:
-            desc_text = desc_text[:51] + "..."
-        lbl_desc = QLabel(desc_text)
-        lbl_desc.setWordWrap(True)
-        lbl_desc.setStyleSheet("font-size: 11px; color: #a1a1aa; background: transparent;")
-        text_col.addWidget(lbl_desc)
+        self.lbl_desc = QLabel()
+        self.lbl_desc.setWordWrap(True)
+        self.lbl_desc.setStyleSheet("font-size: 11px; color: #a1a1aa; background: transparent;")
+        text_col.addWidget(self.lbl_desc)
 
         mid_row.addLayout(text_col, 1)
         root.addLayout(mid_row)
@@ -1482,28 +1582,88 @@ class SlotCardWidget(QFrame):
         bot_row.setContentsMargins(0, 0, 0, 0)
         bot_row.setSpacing(6)
 
+        self.lbl_type = QLabel()
+        bot_row.addWidget(self.lbl_type)
+
+        self.btn_suboptions = QPushButton()
+        self.btn_suboptions.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_suboptions.setStyleSheet(
+            "QPushButton { background-color: rgba(255,255,255,0.06); color: #e4e4e7; "
+            "border: 1px solid rgba(255,255,255,0.16); border-radius: 6px; "
+            "padding: 2px 8px; font-size: 11px; font-weight: 600; } "
+            "QPushButton:hover { background-color: rgba(255,255,255,0.14); color: #ffffff; border-color: rgba(255,255,255,0.40); }"
+        )
+        self.btn_suboptions.clicked.connect(lambda checked=False: self.on_open_suboptions(self.idx))
+        bot_row.addWidget(self.btn_suboptions)
+
+        bot_row.addStretch()
+
+        self.lbl_deg = QLabel()
+        self.lbl_deg.setStyleSheet("font-family: Consolas, monospace; font-size: 11px; color: #a1a1aa; background: transparent;")
+        bot_row.addWidget(self.lbl_deg)
+        root.addLayout(bot_row)
+
+        self.update_card(idx, item, total_active, total_items, is_selected, is_hidden, is_dual)
+
+    def update_card(
+        self,
+        idx: int,
+        item: Dict[str, Any],
+        total_active: int,
+        total_items: int,
+        is_selected: bool,
+        is_hidden: bool,
+        is_dual: bool,
+    ):
+        self.idx = idx
+        new_obj = "SlotCardSelected" if is_selected else ("SlotCardHidden" if is_hidden else "SlotCard")
+        if self.objectName() != new_obj:
+            self.setObjectName(new_obj)
+            self.style().unpolish(self)
+            self.style().polish(self)
+
+        shortcut = str(item.get("shortcutKey") or (idx + 1 if idx < 9 else chr(65 + idx - 9))).upper()
+        self.lbl_slot.setText(f"Slot {idx + 1} · [{shortcut}]")
+        self.btn_left.setEnabled(idx > 0)
+        self.btn_right.setEnabled(idx < total_items - 1)
+
+        accent = item.get("color", "#f4f4f5")
+        self.icon_box.setText(str(item.get("icon", "✦")))
+        self.icon_box.setStyleSheet(
+            f"background-color: rgba(255, 255, 255, 0.06); "
+            f"border: 1px solid rgba(255, 255, 255, 0.18); "
+            f"border-radius: 10px; font-size: 15px; color: {accent};"
+        )
+
+        self.lbl_title.setText(str(item.get("label", f"Slot {idx + 1}")))
+        desc_text = str(item.get("description") or item.get("payload") or item.get("type") or "").strip()
+        if len(desc_text) > 54:
+            desc_text = desc_text[:51] + "..."
+        self.lbl_desc.setText(desc_text)
+
         itype = str(item.get("type", "command"))
         children = item.get("children") or []
         is_folder = itype in ("folder", "sub_menu")
 
-        if is_hidden:
-            left_text = f"Hidden · {SLOT_TYPE_LABELS.get(itype, itype.title())}"
-            left_color = "#fbbf24"
-        elif is_folder:
+        if is_folder and not is_hidden:
             arrow = "▲" if is_selected else "▼"
-            left_text = f"{len(children)} suboptions {arrow}"
-            left_color = "#e4e4e7"
+            self.lbl_type.setVisible(False)
+            self.btn_suboptions.setVisible(True)
+            self.btn_suboptions.setText(f"{len(children)} suboptions {arrow}")
         else:
-            left_text = SLOT_TYPE_LABELS.get(itype, itype.replace("_", " ").title())
-            if is_dual:
-                ring_tag = "Outer" if idx >= 8 else "Inner"
-                left_text = f"{ring_tag} · {left_text}"
-            left_color = "#a1a1aa"
-
-        lbl_type = QLabel(left_text)
-        lbl_type.setStyleSheet(f"font-size: 11px; color: {left_color}; background: transparent;")
-        bot_row.addWidget(lbl_type)
-        bot_row.addStretch()
+            self.btn_suboptions.setVisible(False)
+            self.lbl_type.setVisible(True)
+            if is_hidden:
+                left_text = f"Hidden · {SLOT_TYPE_LABELS.get(itype, itype.title())}"
+                left_color = "#fbbf24"
+            else:
+                left_text = SLOT_TYPE_LABELS.get(itype, itype.replace("_", " ").title())
+                if is_dual:
+                    ring_tag = "Outer" if idx >= 8 else "Inner"
+                    left_text = f"{ring_tag} · {left_text}"
+                left_color = "#a1a1aa"
+            self.lbl_type.setText(left_text)
+            self.lbl_type.setStyleSheet(f"font-size: 11px; color: {left_color}; background: transparent;")
 
         if is_hidden:
             deg_str = "—"
@@ -1514,11 +1674,7 @@ class SlotCardWidget(QFrame):
             denom = max(1, total_active)
             deg_val = int(round((360.0 / denom) * idx))
             deg_str = f"{deg_val}°"
-
-        lbl_deg = QLabel(deg_str)
-        lbl_deg.setStyleSheet("font-family: Consolas, monospace; font-size: 11px; color: #a1a1aa; background: transparent;")
-        bot_row.addWidget(lbl_deg)
-        root.addLayout(bot_row)
+        self.lbl_deg.setText(deg_str)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -1871,6 +2027,7 @@ class SettingsDialog(QDialog):
         self.tab_group = QButtonGroup(self)
         self.tab_group.setExclusive(True)
         self.tab_stack = QStackedWidget()
+        self.slots_scroll: Optional[QScrollArea] = None
 
         tab_specs = [
             ("Wheel Slots", self.create_slots_tab(), "TabBtn"),
@@ -1897,6 +2054,8 @@ class SettingsDialog(QDialog):
             page_widget.setObjectName("ScrollPage")
             scroll.setWidget(page_widget)
             self.tab_stack.addWidget(scroll)
+            if idx == 0:
+                self.slots_scroll = scroll
 
         tab_row.addStretch()
         self.tab_group.idClicked.connect(self.tab_stack.setCurrentIndex)
@@ -2360,10 +2519,41 @@ class SettingsDialog(QDialog):
 
         layout.addStretch()
 
+        self._card_widgets: List[SlotCardWidget] = []
+
+        def scroll_to_editor():
+            if self.slots_scroll is not None and self.editor_drawer.isVisible():
+                self.slots_scroll.ensureWidgetVisible(self.editor_drawer, 0, 28)
+
+        def refresh_cards_in_place():
+            cap = self.spin_slot_count.value()
+            active_count = min(cap, len(self.slot_items))
+            is_dual = cap >= 13
+            self.lbl_grid_heading.setText(f"Current Radial Wheel Layout ({active_count} Wedges)")
+            if len(self._card_widgets) != len(self.slot_items):
+                rebuild_cards()
+                return
+            for idx, (card, item) in enumerate(zip(self._card_widgets, self.slot_items)):
+                card.update_card(
+                    idx=idx,
+                    item=item,
+                    total_active=active_count,
+                    total_items=len(self.slot_items),
+                    is_selected=(self.selected_slot_index == idx),
+                    is_hidden=(idx >= cap),
+                    is_dual=is_dual,
+                )
+
         def select_slot(idx: int):
-            self.selected_slot_index = None if self.selected_slot_index == idx else idx
-            rebuild_cards()
-            rebuild_editor()
+            opening = (self.selected_slot_index != idx)
+            self.selected_slot_index = idx if opening else None
+            refresh_cards_in_place()
+            QTimer.singleShot(0, lambda: (rebuild_editor(), QTimer.singleShot(15, scroll_to_editor) if opening else None))
+
+        def open_suboptions(idx: int):
+            self.selected_slot_index = idx
+            refresh_cards_in_place()
+            QTimer.singleShot(0, lambda: (rebuild_editor(), QTimer.singleShot(15, scroll_to_editor)))
 
         def move_slot(idx: int, delta: int):
             target = idx + delta
@@ -2374,7 +2564,7 @@ class SettingsDialog(QDialog):
                 self.selected_slot_index = target
             elif self.selected_slot_index == target:
                 self.selected_slot_index = idx
-            sync_slot_capacity(self.spin_slot_count.value())
+            QTimer.singleShot(0, lambda: sync_slot_capacity(self.spin_slot_count.value()))
 
         def delete_slot(idx: int):
             if idx < 0 or idx >= len(self.slot_items):
@@ -2385,13 +2575,16 @@ class SettingsDialog(QDialog):
                     self.selected_slot_index = None
                 elif self.selected_slot_index > idx:
                     self.selected_slot_index -= 1
-            if self.spin_slot_count.value() > len(self.slot_items) and len(self.slot_items) >= 4:
-                self.spin_slot_count.setValue(len(self.slot_items))
-            else:
-                sync_slot_capacity(self.spin_slot_count.value())
+            def apply_del():
+                if self.spin_slot_count.value() > len(self.slot_items) and len(self.slot_items) >= 4:
+                    self.spin_slot_count.setValue(len(self.slot_items))
+                else:
+                    sync_slot_capacity(self.spin_slot_count.value())
+            QTimer.singleShot(0, apply_del)
 
         def rebuild_cards():
             self._clear_layout(self.cards_grid)
+            self._card_widgets.clear()
             cap = self.spin_slot_count.value()
             active_count = min(cap, len(self.slot_items))
             is_dual = cap >= 13
@@ -2408,10 +2601,12 @@ class SettingsDialog(QDialog):
                     is_hidden=(idx >= cap),
                     is_dual=is_dual,
                     on_select=select_slot,
+                    on_open_suboptions=open_suboptions,
                     on_move_left=lambda i: move_slot(i, -1),
                     on_move_right=lambda i: move_slot(i, 1),
                     on_delete=delete_slot,
                 )
+                self._card_widgets.append(card)
                 self.cards_grid.addWidget(card, idx // cols, idx % cols)
 
             for c in range(cols):
@@ -2439,8 +2634,8 @@ class SettingsDialog(QDialog):
             btn_done.setCursor(Qt.CursorShape.PointingHandCursor)
             def close_drawer():
                 self.selected_slot_index = None
-                rebuild_cards()
-                rebuild_editor()
+                refresh_cards_in_place()
+                QTimer.singleShot(0, rebuild_editor)
             btn_done.clicked.connect(close_drawer)
             hdr.addWidget(btn_done)
             self.editor_drawer_layout.addLayout(hdr)
@@ -2512,6 +2707,16 @@ class SettingsDialog(QDialog):
             row2.addLayout(col_desc, 2)
             self.editor_drawer_layout.addLayout(row2)
 
+            # Live field bindings (in-place card update: never destroys widgets on keystroke)
+            def on_text_changed():
+                item["icon"] = ed_icon.text().strip() or "✦"
+                item["label"] = ed_label.text().strip() or f"Slot {idx + 1}"
+                item["shortcutKey"] = ed_key.text().strip().upper()
+                item["payload"] = ed_payload.text().strip()
+                item["description"] = ed_desc.text().strip()
+                lbl_ed.setText(f"Editing Slot {idx + 1} · {item['label']}")
+                refresh_cards_in_place()
+
             # Row 3: Quick Icon Presets + Accent Color Swatches
             row3 = QHBoxLayout()
             row3.setSpacing(6)
@@ -2524,13 +2729,17 @@ class SettingsDialog(QDialog):
                 b_sym.setFixedSize(28, 26)
                 b_sym.setStyleSheet("padding: 0px; font-size: 12px;")
                 b_sym.setCursor(Qt.CursorShape.PointingHandCursor)
-                b_sym.clicked.connect(lambda checked=False, s=sym, box=ed_icon: box.setText(s))
+                def apply_icon_preset(checked=False, s=sym):
+                    ed_icon.setText(s)
+                    on_text_changed()
+                b_sym.clicked.connect(apply_icon_preset)
                 row3.addWidget(b_sym)
 
             row3.addSpacing(12)
             lbl_cl = QLabel("Tint:")
             lbl_cl.setStyleSheet("font-size: 11px; color: #a1a1aa;")
             row3.addWidget(lbl_cl)
+            swatch_btns: List[Tuple[str, QPushButton]] = []
             for col_hex in SLOT_COLOR_PRESETS:
                 b_col = QPushButton()
                 b_col.setFixedSize(18, 18)
@@ -2540,28 +2749,20 @@ class SettingsDialog(QDialog):
                 b_col.setStyleSheet(
                     f"background-color: {col_hex}; border: 2px solid {border_col}; border-radius: 9px; padding: 0px;"
                 )
+                swatch_btns.append((col_hex, b_col))
                 def set_slot_color(checked=False, c=col_hex):
                     item["color"] = c
+                    for hx, sb in swatch_btns:
+                        bc = "#ffffff" if hx.lower() == c.lower() else "rgba(255,255,255,0.22)"
+                        sb.setStyleSheet(f"background-color: {hx}; border: 2px solid {bc}; border-radius: 9px; padding: 0px;")
                     self.wheel_preview.set_preview_state(self.spin_slot_count.value(), self.slot_items)
-                    rebuild_cards()
-                    rebuild_editor()
+                    refresh_cards_in_place()
                 b_col.clicked.connect(set_slot_color)
                 row3.addWidget(b_col)
             row3.addStretch()
             self.editor_drawer_layout.addLayout(row3)
 
-            # Live field bindings
-            def on_text_changed():
-                item["icon"] = ed_icon.text().strip() or "✦"
-                item["label"] = ed_label.text().strip() or f"Slot {idx + 1}"
-                item["shortcutKey"] = ed_key.text().strip().upper()
-                item["payload"] = ed_payload.text().strip()
-                item["description"] = ed_desc.text().strip()
-                lbl_ed.setText(f"Editing Slot {idx + 1} · {item['label']}")
-                rebuild_cards()
-
             ed_icon.textEdited.connect(lambda _: on_text_changed())
-            ed_icon.textChanged.connect(lambda _: on_text_changed())
             ed_label.textEdited.connect(lambda _: on_text_changed())
             ed_key.textEdited.connect(lambda _: on_text_changed())
             ed_payload.textEdited.connect(lambda _: on_text_changed())
@@ -2569,8 +2770,8 @@ class SettingsDialog(QDialog):
 
             def on_type_changed():
                 item["type"] = cb_type.currentData() or "command"
-                rebuild_cards()
-                rebuild_editor()
+                refresh_cards_in_place()
+                QTimer.singleShot(0, lambda: (rebuild_editor(), QTimer.singleShot(15, scroll_to_editor)))
 
             cb_type.currentIndexChanged.connect(lambda _: on_type_changed())
 
@@ -2622,8 +2823,8 @@ class SettingsDialog(QDialog):
                         "payload": ed_sub_pay.text().strip(),
                         "description": f"Inside {item.get('label', 'Folder')}",
                     })
-                    rebuild_cards()
-                    rebuild_editor()
+                    refresh_cards_in_place()
+                    QTimer.singleShot(0, lambda: (rebuild_editor(), QTimer.singleShot(15, scroll_to_editor)))
 
                 btn_add_sub.clicked.connect(add_suboption)
                 sub_add_row.addWidget(btn_add_sub)
@@ -2654,8 +2855,8 @@ class SettingsDialog(QDialog):
                     def remove_sub(checked=False, ci=c_idx):
                         if 0 <= ci < len(children):
                             children.pop(ci)
-                            rebuild_cards()
-                            rebuild_editor()
+                            refresh_cards_in_place()
+                            QTimer.singleShot(0, rebuild_editor)
                     btn_rm_sub.clicked.connect(remove_sub)
                     ch_h.addWidget(btn_rm_sub)
                     self.editor_drawer_layout.addWidget(ch_row)

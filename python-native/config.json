@@ -262,15 +262,15 @@
       "description": "Lock Windows Workstation"
     },
     {
-      "id": "radial_prefs",
+      "id": "clipboard_history",
       "slot": 15,
-      "label": "Preferences",
-      "icon": "🎛️",
-      "color": "#94a3b8",
+      "label": "Clipboard",
+      "icon": "📋",
+      "color": "#a855f7",
       "shortcutKey": "F",
-      "type": "custom",
-      "payload": "open_settings",
-      "description": "Open Radial Access Settings"
+      "type": "command",
+      "payload": "powershell -NoProfile -Command \"Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('^+{ESC}')\"",
+      "description": "Quick Clipboard & System Utilities"
     }
   ],
   "context_profiles": {
@@ -297,7 +297,7 @@
         {"id": "des_downloads", "label": "Downloads", "icon": "📥", "color": "#34d399", "shortcutKey": "5", "type": "folder_path", "payload": "%USERPROFILE%\\Downloads", "description": "Open Downloads Folder"},
         {"id": "des_browser", "label": "Browser", "icon": "🌐", "color": "#0284c7", "shortcutKey": "6", "type": "url", "payload": "https://figma.com", "description": "Open Figma in Browser"},
         {"id": "des_taskmgr", "label": "Task Mgr", "icon": "📊", "color": "#ef4444", "shortcutKey": "7", "type": "system", "payload": "taskmgr", "description": "Open Task Manager"},
-        {"id": "des_settings", "label": "Settings", "icon": "⚙️", "color": "#94a3b8", "shortcutKey": "8", "type": "custom", "payload": "open_settings", "description": "User Settings"}
+        {"id": "des_palette", "label": "Color Lab", "icon": "🎨", "color": "#f43f5e", "shortcutKey": "8", "type": "url", "payload": "https://coolors.co", "description": "Color Palette Generator"}
       ]
     }
   }

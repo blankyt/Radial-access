@@ -389,17 +389,17 @@ export const DEFAULT_ROOT_MENU: RadialItem[] = [
     description: 'Manage files, folders & uploads',
   },
   {
-    id: 'item-customize',
+    id: 'item-formatter-direct',
     slot: 7,
-    label: 'Radial Config',
-    shortLabel: 'Config',
-    icon: 'Settings',
-    color: '#94a3b8',
-    type: 'system',
-    systemAction: 'customize',
+    label: 'Text Lab',
+    shortLabel: 'Format',
+    icon: 'Braces',
+    color: '#a855f7',
+    type: 'tool',
+    toolId: 'formatter',
     shortcutKey: '8',
     directionHint: 'NW ↖',
-    description: 'Customize slots count, themes & gestures',
+    description: 'JSON prettify, case transforms, slugify & regex tools',
   },
   // Outer Concentric Ring Slots (8 through 15) - active when slotCount > 8
   {
@@ -504,6 +504,6 @@ export const DEFAULT_ROOT_MENU: RadialItem[] = [
     systemAction: 'toggle_theme',
     shortcutKey: 'F',
     directionHint: 'NW+ (Outer)',
-    description: 'Switch between Obsidian, Cyberpunk, Nord & High Contrast',
+    description: 'Cycle across 12 obsidian, neon, pastel & monochrome themes',
   },
 ];

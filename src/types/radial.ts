@@ -8,7 +8,19 @@ export type RadialItemType =
   | 'custom_command'
   | 'add_slot';
 
-export type RadialTheme = 'obsidian' | 'cyberpunk' | 'nord' | 'emerald' | 'amber' | 'high_contrast';
+export type RadialTheme =
+  | 'obsidian'
+  | 'cyberpunk'
+  | 'nord'
+  | 'emerald'
+  | 'amber'
+  | 'crimson'
+  | 'violet'
+  | 'cobalt'
+  | 'sakura'
+  | 'mint_slate'
+  | 'monolith'
+  | 'high_contrast';
 
 export type ActivationTrigger = 'middle_click' | 'right_click' | 'space_drag' | 'hotkey_only' | 'floating_button';
 

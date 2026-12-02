@@ -292,7 +292,13 @@ export default function App() {
         else if (item.systemAction === 'benchmark') setIsBenchmarkOpen(true);
         else if (item.systemAction === 'packs') setIsPacksOpen(true);
         else if (item.systemAction === 'open_native_modal') setIsWindowsNativeOpen(true);
-        else if (item.systemAction === 'clear_canvas') {
+        else if (item.systemAction === 'toggle_theme') {
+          const themeIds = Object.keys(THEME_CONFIG) as (keyof typeof THEME_CONFIG)[];
+          const currIdx = themeIds.indexOf(settings.theme);
+          const nextTheme = themeIds[(currIdx + 1) % themeIds.length];
+          setSettings((prev) => ({ ...prev, theme: nextTheme }));
+          showStatus(`Theme: ${nextTheme.replace('_', ' ')}`);
+        } else if (item.systemAction === 'clear_canvas') {
           setBufferText('');
           showStatus('Canvas cleared');
         }

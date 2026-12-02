@@ -44,10 +44,16 @@ interface RadialCustomizerModalProps {
 
 const THEMES: { id: RadialTheme; name: string; color: string; desc: string }[] = [
   { id: 'obsidian', name: 'Obsidian Sky', color: '#38bdf8', desc: 'Precision dark slate with electric cyan glow' },
-  { id: 'cyberpunk', name: 'Cyberpunk Neon', color: '#facc15', desc: 'High-voltage contrast with hot magenta & yellow' },
+  { id: 'monolith', name: 'Pure Monolith', color: '#ffffff', desc: 'Stark monochrome obsidian with crisp white contrast' },
+  { id: 'cobalt', name: 'Cobalt Steel', color: '#3b82f6', desc: 'Deep metallic navy with precision sapphire accents' },
+  { id: 'violet', name: 'Ultraviolet Dusk', color: '#a855f7', desc: 'Midnight amethyst with luminescent violet highlight' },
+  { id: 'crimson', name: 'Crimson Velvet', color: '#f43f5e', desc: 'Velvet obsidian with sharp ruby crimson ring' },
+  { id: 'sakura', name: 'Sakura Night', color: '#f472b6', desc: 'Soft nocturnal rose-pink over smoked glass' },
+  { id: 'mint_slate', name: 'Mint Slate', color: '#34d399', desc: 'Muted charcoal slate paired with fresh mint' },
   { id: 'nord', name: 'Nordic Frost', color: '#2dd4bf', desc: 'Arctic deep blue with mint aurora accents' },
   { id: 'emerald', name: 'Matrix Emerald', color: '#10b981', desc: 'Deep biome obsidian with cyber green glow' },
   { id: 'amber', name: 'Twilight Amber', color: '#f59e0b', desc: 'Warm stone dark with golden amber radiant glow' },
+  { id: 'cyberpunk', name: 'Cyberpunk Neon', color: '#facc15', desc: 'High-voltage contrast with hot magenta & yellow' },
   { id: 'high_contrast', name: 'High Contrast (Pure Black)', color: '#00ffff', desc: 'Maximum accessibility: stark pure black & electric cyan' },
 ];
 
@@ -928,7 +934,7 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
               {/* Theme Picker */}
               <div>
                 <label className="text-xs font-semibold text-zinc-300 block mb-2">Color Profile</label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                   {THEMES.map((th) => (
                     <button
                       key={th.id}
