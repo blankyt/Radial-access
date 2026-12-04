@@ -1,12 +1,12 @@
 import React from 'react';
 import { RadialSettings, ContextProfile } from '../../types/radial';
 import {
-  Compass,
   Volume2,
   VolumeX,
   Eye,
 } from 'lucide-react';
 import { soundManager } from '../../utils/audio';
+import { RadialBrandLogo } from '../common/RadialBrandLogo';
 
 interface TopBarProps {
   filesCount: number;
@@ -44,7 +44,6 @@ export const TopBar: React.FC<TopBarProps> = ({
     onUpdateSettings({
       ...settings,
       highContrastMode: nextMode,
-      theme: nextMode ? 'high_contrast' : 'obsidian',
     });
   };
 
@@ -53,16 +52,12 @@ export const TopBar: React.FC<TopBarProps> = ({
       <div className="max-w-6xl mx-auto px-6 sm:px-10 h-16 flex md:grid md:grid-cols-[1fr_auto_1fr] items-center justify-between gap-8">
         {/* Zone 1: Brand Wordmark */}
         <div className="flex items-center gap-3 min-w-0 justify-self-start">
-          <div className="w-8 h-8 rounded-xl bg-white/[0.12] border border-white/30 flex items-center justify-center text-white overflow-hidden shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.28)]">
-            {settings.customRadialLogoUrl ? (
-              <img
-                src={settings.customRadialLogoUrl}
-                alt="Radial Logo"
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <Compass className="w-4 h-4 text-zinc-100" />
-            )}
+          <div className="w-8 h-8 rounded-full bg-[#06060b] border border-white/25 flex items-center justify-center overflow-hidden shrink-0 shadow-[0_2px_10px_rgba(123,79,176,0.28)]">
+            <RadialBrandLogo
+              customLogoUrl={settings.customRadialLogoUrl}
+              size={30}
+              alt="Radial Access logo"
+            />
           </div>
           <span className="font-semibold text-sm text-white tracking-tight whitespace-nowrap shrink-0">
             {settings.customRadialName || 'Radial Access'}

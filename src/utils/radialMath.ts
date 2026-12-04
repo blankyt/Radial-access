@@ -67,7 +67,9 @@ export function hitTest(
   currentHover: number | null = null,
   layoutMode: 'auto' | 'single' | 'dual' = 'auto',
   infiniteDepth: boolean = true,
-  deadZone: number = DEAD_ZONE
+  deadZone: number = DEAD_ZONE,
+  innerRingMaxRadius: number = INNER_MAX,
+  outerMaxRadius?: number
 ): number | null {
   const dist = Math.hypot(dx, dy);
   if (dist < deadZone) {
@@ -77,7 +79,7 @@ export function hitTest(
   const isDual = layoutMode === 'dual' || (layoutMode === 'auto' && totalSlots > 12);
 
   if (!isDual) {
-    const maxR = ringRadius(totalSlots) + 45;
+    const maxR = outerMaxRadius ? outerMaxRadius + 36 : ringRadius(totalSlots) + 45;
     if (!infiniteDepth && dist > maxR) return null;
     const candidate = sectorIndex(dx, dy, totalSlots);
 
@@ -95,24 +97,25 @@ export function hitTest(
   }
 
   // Dual Concentric Ring (8 sectors x 2 depths)
-  if (!infiniteDepth && dist > OUTER_MAX + 45) {
+  const effectiveOuterMax = outerMaxRadius ?? OUTER_MAX;
+  if (!infiniteDepth && dist > effectiveOuterMax + 45) {
     return null; // Outside outer ring when infinite depth is disabled
   }
 
   const sectors = 8;
   const s = sectorIndex(dx, dy, sectors);
 
-  // Radial hysteresis around INNER_MAX (130px) so hovering near 130px never flickers
+  // Radial hysteresis scaled cleanly to the active circle's dual-ring divider
   let ring: 0 | 1;
   if (currentHover !== null) {
     const prevRing = currentHover >= 8 ? 1 : 0;
     if (prevRing === 0) {
-      ring = dist >= INNER_MAX + RADIAL_HYST ? 1 : 0;
+      ring = dist >= innerRingMaxRadius + RADIAL_HYST ? 1 : 0;
     } else {
-      ring = dist < INNER_MAX - RADIAL_HYST ? 0 : 1;
+      ring = dist < innerRingMaxRadius - RADIAL_HYST ? 0 : 1;
     }
   } else {
-    ring = dist < INNER_MAX ? 0 : 1;
+    ring = dist < innerRingMaxRadius ? 0 : 1;
   }
 
   const candidate = s + ring * sectors;

@@ -146,14 +146,14 @@ export const ArcaneInnerHubSigil: React.FC<ArcaneInnerHubSigilProps> = ({
     return ticks;
   }, []);
 
-  const highlightColor = mixHex(accentBright, '#ffffff', 0.58);
-  const silverEtched = mixHex('#e2e8f0', accentBright, 0.24);
-  const primaryStroke = isHovering ? accentBright : hexToRgba(silverEtched, 0.75);
+  const highlightColor = mixHex(accentBright, '#ffffff', 0.44);
+  const silverEtched = mixHex('#e2e8f0', accentBright, 0.42);
+  const primaryStroke = isHovering ? accentBright : hexToRgba(silverEtched, 0.86);
   const secondaryStroke = isPendingFolder
     ? highlightColor
     : isHovering
     ? accentBright
-    : hexToRgba(accentBright, 0.62);
+    : hexToRgba(accentBright, 0.78);
   const ringOpacity = dimCoreForLabel ? 0.85 : 1;
 
   return (
@@ -169,12 +169,12 @@ export const ArcaneInnerHubSigil: React.FC<ArcaneInnerHubSigilProps> = ({
           <stop
             offset="0%"
             stopColor={accentBright}
-            stopOpacity={isPendingFolder ? 0.52 : isHovering ? 0.42 : 0.24}
+            stopOpacity={isPendingFolder ? 0.62 : isHovering ? 0.5 : 0.34}
           />
           <stop
             offset="54%"
             stopColor={accentColor}
-            stopOpacity={isHovering ? 0.24 : 0.12}
+            stopOpacity={isHovering ? 0.3 : 0.16}
           />
           <stop offset="100%" stopColor={accentColor} stopOpacity="0" />
         </radialGradient>
@@ -259,7 +259,7 @@ export const ArcaneInnerHubSigil: React.FC<ArcaneInnerHubSigilProps> = ({
       <g
         ref={middleSealRef}
         className={isAnimating ? 'arcane-sigil-spin-ccw' : undefined}
-        style={{ ...RADIAL_ORIGIN_STYLE, opacity: dimCoreForLabel ? 0.42 : 0.94 }}
+        style={{ ...RADIAL_ORIGIN_STYLE, opacity: dimCoreForLabel ? 0.32 : 0.94 }}
       >
         {/* Upward Fire Triangle (Ignis) */}
         <polygon
@@ -329,20 +329,20 @@ export const ArcaneInnerHubSigil: React.FC<ArcaneInnerHubSigilProps> = ({
         </g>
       )}
 
-      {/* Subtle readability veil when foregrounding hovered item icon + text */}
+      {/* High-contrast OLED black veil when foregrounding hovered item icon/text or subfolder Back hub */}
       {dimCoreForLabel && (
         <circle
           cx="0"
           cy="0"
-          r="27"
-          fill="rgba(7, 6, 12, 0.72)"
+          r="33"
+          fill="rgba(0, 0, 0, 0.9)"
         />
       )}
 
       {/* Layers 3 & 4: Inner Tri-Prima Orbital Ring & Central Philosopher's Core */}
       <g
         style={{
-          opacity: dimCoreForLabel ? 0.16 : 1,
+          opacity: dimCoreForLabel ? 0.11 : 1,
           transition: reducedMotion ? 'none' : 'opacity 140ms ease-out',
         }}
       >

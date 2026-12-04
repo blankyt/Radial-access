@@ -7,7 +7,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { RadialItem, RadialSettings, UserFile, UserFolder } from './types/radial';
 import { storage } from './utils/storage';
 import { soundManager } from './utils/audio';
-import { THEME_CONFIG } from './utils/themeConfig';
+import { THEME_CONFIG, normalizeThemeId } from './utils/themeConfig';
 
 // Components
 import { TopBar } from './components/navigation/TopBar';
@@ -29,7 +29,7 @@ import { SpeedBenchmarkModal } from './components/tools/SpeedBenchmarkModal';
 import { WheelPacksModal } from './components/customizer/WheelPacksModal';
 import { WHEEL_PACKS } from './data/wheelPacks';
 import { ContextProfile, WheelPack } from './types/radial';
-import { Compass } from 'lucide-react';
+import { RadialBrandLogo } from './components/common/RadialBrandLogo';
 
 const INITIAL_BUFFER_TEXT = `// Radial Access Interactive Workspace
 // Right-click or Middle-click ANYWHERE on your screen to spawn the Radial Shortcut Wheel directly at your cursor!
@@ -352,10 +352,11 @@ export default function App() {
         else if (item.systemAction === 'open_native_modal') setIsWindowsNativeOpen(true);
         else if (item.systemAction === 'toggle_theme') {
           const themeIds = Object.keys(THEME_CONFIG) as (keyof typeof THEME_CONFIG)[];
-          const currIdx = themeIds.indexOf(settings.theme);
+          const currThemeId = normalizeThemeId(settings.theme);
+          const currIdx = themeIds.indexOf(currThemeId);
           const nextTheme = themeIds[(currIdx + 1) % themeIds.length];
           setSettings((prev) => ({ ...prev, theme: nextTheme }));
-          showStatus(`Theme: ${nextTheme.replace('_', ' ')}`);
+          showStatus(`Theme: ${THEME_CONFIG[nextTheme].name}`);
         } else if (item.systemAction === 'clear_canvas') {
           setBufferText('');
           showStatus('Canvas cleared');
@@ -575,7 +576,7 @@ export default function App() {
     });
   };
 
-  const theme = THEME_CONFIG[settings.theme] || THEME_CONFIG.obsidian;
+  const theme = THEME_CONFIG[normalizeThemeId(settings.theme)];
 
   return (
     <div className={`min-h-screen flex flex-col font-sans ${theme.bgApp} text-slate-100 overflow-x-hidden relative ${settings.reducedMotion ? 'radial-reduced-motion' : ''}`}>
@@ -748,10 +749,10 @@ export default function App() {
             const rect = e.currentTarget.getBoundingClientRect();
             openRadialAt(rect.left - 130, rect.top - 130);
           }}
-          className="group relative w-12 h-12 rounded-full bg-neutral-950/85 backdrop-blur-2xl border border-white/30 hover:border-white/65 flex items-center justify-center text-white shadow-[0_12px_36px_rgba(0,0,0,0.85)] hover:scale-105 active:scale-95 transition-all cursor-pointer"
+          className="group relative w-12 h-12 rounded-full bg-[#06060b]/95 backdrop-blur-2xl border border-white/30 hover:border-purple-300/70 flex items-center justify-center text-white shadow-[0_12px_36px_rgba(0,0,0,0.85)] hover:scale-105 active:scale-95 transition-all cursor-pointer overflow-hidden"
           title="Summon Radial Menu"
         >
-          <Compass className="w-5 h-5 text-white" />
+          <RadialBrandLogo customLogoUrl={settings.customRadialLogoUrl} size={40} />
           <span className="sr-only">Summon Radial Menu</span>
         </button>
       </div>

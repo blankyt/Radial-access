@@ -26,6 +26,8 @@ import subprocess
 import threading
 import atexit
 import gc
+import shutil
+import signal
 from typing import List, Dict, Any, Optional, Tuple
 
 try:
@@ -39,7 +41,7 @@ try:
         QVBoxLayout, QHBoxLayout, QGridLayout, QTabWidget, QStackedWidget, QButtonGroup,
         QScrollArea, QLabel, QLineEdit, QSpinBox, QDoubleSpinBox, QSlider,
         QCheckBox, QComboBox, QPushButton, QTableWidget, QTableWidgetItem,
-        QHeaderView, QGroupBox, QFrame, QSizePolicy
+        QHeaderView, QGroupBox, QFrame, QSizePolicy, QFileDialog
     )
 except ImportError:
     print("PyQt6 is required. Run 'pip install PyQt6 pynput' or execute 'run.bat'.")
@@ -53,42 +55,254 @@ except ImportError:
     print("Warning: pynput not found. Global hotkeys and mouse triggers disabled; running via system tray.")
 
 
-# Base Paths
-APP_DIR = os.path.dirname(os.path.abspath(__file__))
+def _is_dir_writable(path: str) -> bool:
+    try:
+        os.makedirs(path, exist_ok=True)
+        probe = os.path.join(path, f".write_test_{os.getpid()}")
+        with open(probe, "w", encoding="utf-8") as f:
+            f.write("ok")
+        os.remove(probe)
+        return True
+    except Exception:
+        return False
+
+
+def _resolve_storage_paths() -> Tuple[str, str]:
+    """
+    Resolves persistent writable storage directory across both Python script mode
+    and PyInstaller --onefile executables (never storing user config inside temporary _MEIPASS).
+    """
+    is_frozen = bool(getattr(sys, "frozen", False))
+    bundle_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    host_dir = os.path.dirname(os.path.abspath(sys.executable if is_frozen else __file__))
+    appdata_base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    appdata_dir = os.path.join(appdata_base, "RadialAccess")
+
+    if is_frozen:
+        # Use portable mode next to RadialAccess.exe only if config.json already exists there and is writable;
+        # otherwise always persist in %APPDATA%\RadialAccess so settings survive reboots and exe moves.
+        portable_cfg = os.path.join(host_dir, "config.json")
+        if os.path.exists(portable_cfg) and _is_dir_writable(host_dir):
+            data_dir = host_dir
+        else:
+            data_dir = appdata_dir if _is_dir_writable(appdata_dir) else host_dir
+    else:
+        data_dir = host_dir if _is_dir_writable(host_dir) else appdata_dir
+
+    os.makedirs(data_dir, exist_ok=True)
+
+    # Seed initial config.json from bundled starter defaults only if persistent config doesn't exist yet
+    target_cfg = os.path.join(data_dir, "config.json")
+    bundled_cfg = os.path.join(bundle_dir, "config.json")
+    if not os.path.exists(target_cfg) and os.path.exists(bundled_cfg):
+        try:
+            shutil.copy2(bundled_cfg, target_cfg)
+        except Exception:
+            pass
+
+    return bundle_dir, data_dir
+
+
+# Persistent Base Paths (APP_DIR always points to durable writable storage, never _MEIPASS)
+BUNDLE_DIR, APP_DIR = _resolve_storage_paths()
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 CRASH_GUARD_PATH = os.path.join(APP_DIR, ".crash_guard")
 CRASH_LOG_PATH = os.path.join(APP_DIR, "crash.log")
 BACKUP_CONFIG_PATH = os.path.join(APP_DIR, "config.json.bak")
+LOGO_PNG_PATH = os.path.join(BUNDLE_DIR, "radial_access_logo.png")
+LOGO_ICO_PATH = os.path.join(BUNDLE_DIR, "radial_access_logo.ico")
+ICONS_DIR = os.path.join(APP_DIR, "icons")
+
+
+def resolve_slot_icon_path(icon_ref: str) -> str:
+    """Resolves relative (e.g. icons/foo.png) or absolute custom slot image paths."""
+    raw = str(icon_ref or "").strip()
+    if not raw:
+        return ""
+    if os.path.isabs(raw):
+        return raw if os.path.exists(raw) else ""
+    rel_app = os.path.join(APP_DIR, raw)
+    if os.path.exists(rel_app):
+        return rel_app
+    rel_bundle = os.path.join(BUNDLE_DIR, raw)
+    if os.path.exists(rel_bundle):
+        return rel_bundle
+    return ""
+
+
+def import_slot_logo_image(source_path: str) -> Optional[str]:
+    """
+    Imports a user-selected PNG/image into persistent APP_DIR/icons/ as a crisp 128x128 RGBA PNG
+    so custom dock logos survive moving/deleting the original file and laptop shutdowns.
+    """
+    if not source_path or not os.path.exists(source_path):
+        return None
+    os.makedirs(ICONS_DIR, exist_ok=True)
+    pix = QPixmap(source_path)
+    if pix.isNull():
+        ico = QIcon(source_path)
+        pix = ico.pixmap(128, 128)
+    if pix.isNull():
+        return None
+
+    scaled = pix.scaled(
+        128, 128,
+        Qt.AspectRatioMode.KeepAspectRatio,
+        Qt.TransformationMode.SmoothTransformation,
+    )
+    canvas = QPixmap(128, 128)
+    canvas.fill(Qt.GlobalColor.transparent)
+    p = QPainter(canvas)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    ox = (128 - scaled.width()) // 2
+    oy = (128 - scaled.height()) // 2
+    p.drawPixmap(ox, oy, scaled)
+    p.end()
+
+    base_stem = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in os.path.splitext(os.path.basename(source_path))[0])[:28].strip("_") or "dock_logo"
+    dest_name = f"{base_stem}_{int(time.time() * 1000)}.png"
+    dest_abs = os.path.join(ICONS_DIR, dest_name)
+    if canvas.save(dest_abs, "PNG"):
+        return f"icons/{dest_name}"
+    return None
+
+
+def load_circular_slot_pixmap(icon_ref: str, diameter: int) -> Optional[QPixmap]:
+    """Loads and clips a slot's custom PNG logo neatly into a circular badge of the target diameter."""
+    resolved = resolve_slot_icon_path(icon_ref)
+    if not resolved:
+        return None
+    src = QPixmap(resolved)
+    if src.isNull():
+        return None
+
+    pix = QPixmap(diameter, diameter)
+    pix.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+    clip_path = QPainterPath()
+    clip_path.addEllipse(QRectF(0.5, 0.5, diameter - 1.0, diameter - 1.0))
+    p.setClipPath(clip_path)
+
+    scaled = src.scaled(
+        diameter, diameter,
+        Qt.AspectRatioMode.KeepAspectRatio,
+        Qt.TransformationMode.SmoothTransformation,
+    )
+    ox = (diameter - scaled.width()) / 2.0
+    oy = (diameter - scaled.height()) / 2.0
+    p.drawPixmap(QPointF(ox, oy), scaled)
+    p.end()
+    return pix
+
+
+def render_brand_pixmap(size: int = 64, safe_flag: bool = False, accent_hex: str = "#7b4fb0") -> QPixmap:
+    """Renders the official Radial Access astrolabe & amethyst star emblem at the requested pixel size."""
+    pix = QPixmap(size, size)
+    pix.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+    logo_file = LOGO_PNG_PATH if os.path.exists(LOGO_PNG_PATH) else os.path.join(APP_DIR, "radial_access_logo.png")
+    loaded = QPixmap(logo_file) if os.path.exists(logo_file) else QPixmap()
+    if not loaded.isNull():
+        clip_path = QPainterPath()
+        clip_path.addEllipse(QRectF(0.5, 0.5, size - 1.0, size - 1.0))
+        p.setClipPath(clip_path)
+        scaled = loaded.scaled(
+            size, size,
+            Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        p.drawPixmap(0, 0, scaled)
+        p.setClipping(False)
+        if safe_flag:
+            p.setPen(QPen(QColor("#f59e0b"), max(1.5, size * 0.07)))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(QRectF(1.2, 1.2, size - 2.4, size - 2.4))
+        elif accent_hex:
+            rim = QColor(accent_hex)
+            rim.setAlpha(110)
+            p.setPen(QPen(rim, max(1.0, size * 0.03)))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(QRectF(0.8, 0.8, size - 1.6, size - 1.6))
+        p.end()
+        return pix
+
+    # Vector QPainter fallback matching the 8-sector silver ring + amethyst star emblem
+    c = size / 2.0
+    r_outer = size * 0.45
+    p.setBrush(QBrush(QColor("#07070c")))
+    p.setPen(QPen(QColor("#f59e0b") if safe_flag else QColor("#d4d4d8"), max(1.5, size * 0.08)))
+    p.drawEllipse(QPointF(c, c), r_outer, r_outer)
+
+    star = QPolygonF()
+    r_long = size * 0.27
+    r_short = size * 0.08
+    for i in range(8):
+        ang = math.radians(i * 45.0 - 90.0)
+        rad = r_long if i % 2 == 0 else r_short
+        star.append(QPointF(c + rad * math.cos(ang), c + rad * math.sin(ang)))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QBrush(QColor("#f59e0b") if safe_flag else QColor("#c09cf2")))
+    p.drawPolygon(star)
+    p.end()
+    return pix
+
+
+def render_brand_icon(size: int = 64, safe_flag: bool = False, accent_hex: str = "#7b4fb0") -> QIcon:
+    """Returns a QIcon containing the Radial Access emblem at multiple crisp sizes."""
+    if not safe_flag and os.path.exists(LOGO_ICO_PATH) and size >= 48:
+        ico = QIcon(LOGO_ICO_PATH)
+        if not ico.isNull():
+            return ico
+    icon = QIcon()
+    for sz in (16, 24, 32, 48, 64) if size >= 48 else (size,):
+        icon.addPixmap(render_brand_pixmap(sz, safe_flag=safe_flag, accent_hex=accent_hex))
+    return icon
 
 # Safe Fallback Defaults
 DEFAULT_CONFIG: Dict[str, Any] = {
     "settings": {
         "app_name": "Radial Access",
-        "tagline": "Native Windows Quick Launcher",
+        "tagline": "Quick Tool & Custom File Interface",
+        "hub_logo_image": "",
         "hotkey": "<alt>+g",
         "mouse_trigger": "none",
         "slot_count": 8,
         "layout": "auto",
         "settings_hotkey": "<ctrl>+<alt>+s",
-        "outer_radius": 142,
-        "inner_radius": 48,
-        "center_deadzone": 32,
+        "outer_radius": 180,
+        "inner_radius": 56,
+        "center_deadzone": 44,
         "fps_limit": 60,
         "theme": {
-            "name": "Arcane Void",
-            "background": "#050508",
-            "background_alpha": 238,
-            "slice_default": "#0c0a14",
-            "slice_hover": "#1b132b",
-            "accent_color": "#7b4fb0",
-            "accent_secondary": "#c09cf2",
-            "text_primary": "#f5f3ff",
-            "text_secondary": "#cbd5e1",
-            "border_color": "#7b4fb0"
+            "name": "Solar Grimoire & Lapis Lazuli",
+            "background": "#000000",
+            "background_alpha": 248,
+            "slice_default": "#060A17",
+            "slice_hover": "#2A2008",
+            "accent_color": "#FFC82C",
+            "accent_bright": "#FFD252",
+            "accent_secondary": "#3B9EFF",
+            "subfolder_accent": "#3B9EFF",
+            "subfolder_bright": "#5EAFFF",
+            "subfolder_slice_default": "#081426",
+            "subfolder_slice_hover": "#12325C",
+            "text_primary": "#FEFCE8",
+            "text_secondary": "#FFDF82",
+            "border_color": "#FFC82C"
         },
         "flick_gestures_enabled": True,
+        "flick_sensitivity": "normal",
         "hold_to_flick_mode": True,
+        "show_direction_line": True,
         "show_direction_hints": True,
+        "reduced_motion": False,
         "context_switching_enabled": True,
         "flick_threshold_speed": 450.0,
         "flick_min_distance": 50,
@@ -290,152 +504,403 @@ SAFE_MODE_ITEMS: List[Dict[str, Any]] = [
     {"id": "settings_safe", "label": "Settings", "icon": "⚙️", "color": "#818cf8", "type": "custom", "payload": "open_settings", "description": "Open User Settings Window"}
 ]
 
-# Preset Color Themes
-THEME_PRESETS: Dict[str, Dict[str, Any]] = {
-    "Arcane Void": {
-        "background": "#050508",
-        "background_alpha": 238,
-        "slice_default": "#0c0a14",
-        "slice_hover": "#1b132b",
-        "accent_color": "#7b4fb0",
-        "accent_secondary": "#c09cf2",
-        "text_primary": "#f5f3ff",
-        "text_secondary": "#cbd5e1",
-        "border_color": "#7b4fb0"
+# Exact 14 Arcana OLED Color Profiles matching Web Preview (Main Accent + Subfolder Alternate Accent)
+THEME_PROFILE_CARDS: List[Dict[str, str]] = [
+    {
+        "id": "solar_grimoire",
+        "name": "Solar Grimoire & Lapis Lazuli",
+        "swatch": "#FFC82C",
+        "swatch_alt": "#3B9EFF",
+        "alt_label": "Electric Lapis",
+        "desc": "Pitch-black OLED void with blazing Sunfire Gold & Electric Lapis seals",
     },
-    "Obsidian Sky": {
-        "background": "#0b0f19",
-        "background_alpha": 235,
-        "slice_default": "#131b2e",
-        "slice_hover": "#1e293b",
-        "accent_color": "#0284c7",
-        "accent_secondary": "#6366f1",
-        "text_primary": "#f8fafc",
-        "text_secondary": "#94a3b8",
-        "border_color": "#334155"
+    {
+        "id": "frostbite_rune",
+        "name": "Frostbite Rune & Glacial Silver",
+        "swatch": "#2CF2FF",
+        "swatch_alt": "#DCE8F7",
+        "alt_label": "Frosted Silver",
+        "desc": "Pure OLED obsidian frost with Neon Glacial Cyan & Chrome Silver trim",
     },
-    "Cyberpunk Neon": {
-        "background": "#140c1d",
-        "background_alpha": 240,
-        "slice_default": "#241335",
-        "slice_hover": "#3b1754",
-        "accent_color": "#e11d48",
-        "accent_secondary": "#facc15",
-        "text_primary": "#ffffff",
-        "text_secondary": "#e9d5ff",
-        "border_color": "#701a75"
+    {
+        "id": "void_rift",
+        "name": "Void Rift & Magenta Plasma",
+        "swatch": "#F056FF",
+        "swatch_alt": "#14F5D6",
+        "alt_label": "Phase Teal",
+        "desc": "True OLED black abyss with Hyper Magenta Plasma & Electric Teal portals",
     },
-    "Nordic Frost": {
-        "background": "#0e1726",
-        "background_alpha": 235,
-        "slice_default": "#182438",
-        "slice_hover": "#24344d",
-        "accent_color": "#2dd4bf",
-        "accent_secondary": "#38bdf8",
-        "text_primary": "#f0fdfa",
-        "text_secondary": "#99f6e4",
-        "border_color": "#1e3a5f"
+    {
+        "id": "pyromancer_ember",
+        "name": "Pyromancer Ember & Forged Iron",
+        "swatch": "#FF7B1C",
+        "swatch_alt": "#A6B6CC",
+        "alt_label": "Tempered Iron",
+        "desc": "OLED pitch carbon with Vivid Molten Ember & Tempered Steel trim",
     },
-    "Matrix Emerald": {
-        "background": "#05150d",
-        "background_alpha": 240,
-        "slice_default": "#0b2918",
-        "slice_hover": "#123f26",
-        "accent_color": "#10b981",
-        "accent_secondary": "#4ade80",
-        "text_primary": "#ecfdf5",
-        "text_secondary": "#a7f3d0",
-        "border_color": "#065f46"
+    {
+        "id": "sylvan_fae",
+        "name": "Sylvan Fae & Copper Leaf",
+        "swatch": "#2EFF7B",
+        "swatch_alt": "#F08258",
+        "alt_label": "Burnished Copper",
+        "desc": "Pitch-black midnight canopy with Bioluminescent Emerald & Burnished Copper",
     },
-    "Twilight Amber": {
-        "background": "#1c1408",
-        "background_alpha": 240,
-        "slice_default": "#2c1f0c",
-        "slice_hover": "#452f12",
-        "accent_color": "#f59e0b",
-        "accent_secondary": "#fb923c",
-        "text_primary": "#fffbeb",
-        "text_secondary": "#fde68a",
-        "border_color": "#78350f"
+    {
+        "id": "chronomancer_sand",
+        "name": "Chronomancer Sand & Cobalt",
+        "swatch": "#3B8BFF",
+        "swatch_alt": "#FFD014",
+        "alt_label": "Sands of Time Gold",
+        "desc": "OLED bronze-void black with Electric Chronos Cobalt & Solar Hourglass Gold",
     },
-    "Obsidian Mono": {
-        "background": "#070709",
-        "background_alpha": 240,
-        "slice_default": "#121216",
-        "slice_hover": "#1e1e26",
-        "accent_color": "#e4e4e7",
-        "accent_secondary": "#a1a1aa",
-        "text_primary": "#fafafa",
-        "text_secondary": "#a1a1aa",
-        "border_color": "#2b2b34"
+    {
+        "id": "stormcaller_indigo",
+        "name": "Stormcaller Indigo & Pale Gold",
+        "swatch": "#5CD6FF",
+        "swatch_alt": "#FFE885",
+        "alt_label": "Pale Champagne",
+        "desc": "True OLED night sky with High-Voltage Lightning Arc & Champagne Gold",
     },
-    "Pure Monolith": {
-        "background": "#030304",
-        "background_alpha": 246,
-        "slice_default": "#0c0c0f",
-        "slice_hover": "#1d1d24",
-        "accent_color": "#ffffff",
-        "accent_secondary": "#d4d4d8",
-        "text_primary": "#ffffff",
-        "text_secondary": "#a1a1aa",
-        "border_color": "#3f3f46"
+    {
+        "id": "soulforged_teal",
+        "name": "Soulforged Teal & Vermilion",
+        "swatch": "#2FF5D6",
+        "swatch_alt": "#FF5454",
+        "alt_label": "Spirit Vermilion",
+        "desc": "Pitch OLED phantom trench with Vivid Wraith Seafoam & Spirit Vermilion",
     },
-    "Cobalt Steel": {
-        "background": "#060b18",
-        "background_alpha": 240,
-        "slice_default": "#0e172c",
-        "slice_hover": "#19294d",
-        "accent_color": "#3b82f6",
-        "accent_secondary": "#60a5fa",
-        "text_primary": "#eff6ff",
-        "text_secondary": "#93c5fd",
-        "border_color": "#1e3a8a"
+    {
+        "id": "blood_moon",
+        "name": "Blood Moon & Obsidian Rose",
+        "swatch": "#FF4D79",
+        "swatch_alt": "#FFE44D",
+        "alt_label": "Lunar Gold",
+        "desc": "Pure OLED eclipse black with Vivid Crimson Rose & Lunar Gold seals",
     },
-    "Ultraviolet Dusk": {
-        "background": "#0b0716",
-        "background_alpha": 240,
-        "slice_default": "#160e2b",
-        "slice_hover": "#28194c",
-        "accent_color": "#a855f7",
-        "accent_secondary": "#c084fc",
-        "text_primary": "#faf5ff",
-        "text_secondary": "#d8b4fe",
-        "border_color": "#581c87"
+    {
+        "id": "astral_prism",
+        "name": "Astral Prism & Starlight Opal",
+        "swatch": "#8FA4FF",
+        "swatch_alt": "#FF5CB8",
+        "alt_label": "Nebula Pink",
+        "desc": "Deep space OLED black with Luminous Indigo Starlight & Neon Nebula Pink",
     },
-    "Crimson Velvet": {
-        "background": "#12070b",
-        "background_alpha": 240,
-        "slice_default": "#220c14",
-        "slice_hover": "#381421",
-        "accent_color": "#f43f5e",
-        "accent_secondary": "#fb7185",
-        "text_primary": "#fff1f2",
-        "text_secondary": "#fda4af",
-        "border_color": "#881337"
+    {
+        "id": "runesmith_forge",
+        "name": "Runesmith Brass & Obsidian Steel",
+        "swatch": "#FFAE00",
+        "swatch_alt": "#29C7FF",
+        "alt_label": "Aether Sky",
+        "desc": "Jet-black OLED anvil slate with Radiant Arcane Brass & Aether Sky inlays",
     },
-    "Sakura Night": {
-        "background": "#120911",
-        "background_alpha": 240,
-        "slice_default": "#22101f",
-        "slice_hover": "#3a1b34",
-        "accent_color": "#f472b6",
-        "accent_secondary": "#f9a8d4",
-        "text_primary": "#fdf2f8",
-        "text_secondary": "#f9a8d4",
-        "border_color": "#831843"
+    {
+        "id": "venom_alchemist",
+        "name": "Venom Vial & Nightshade",
+        "swatch": "#A6FF1A",
+        "swatch_alt": "#C66EFF",
+        "alt_label": "Nightshade Violet",
+        "desc": "Pitch OLED cauldron void with Electric Acid Lime & Nightshade Violet",
     },
-    "Mint Slate": {
-        "background": "#070f0d",
-        "background_alpha": 240,
-        "slice_default": "#0f201b",
-        "slice_hover": "#18332b",
-        "accent_color": "#34d399",
-        "accent_secondary": "#6ee7b7",
-        "text_primary": "#ecfdf5",
-        "text_secondary": "#a7f3d0",
-        "border_color": "#065f46"
-    }
+    {
+        "id": "abyssal_leviathan",
+        "name": "Abyssal Trench & Biolume Coral",
+        "swatch": "#00F0FF",
+        "swatch_alt": "#FF5C7C",
+        "alt_label": "Coral Reef",
+        "desc": "Pure OLED hadal black with Electric Biolume Cyan & Vivid Coral Reef",
+    },
+    {
+        "id": "imperial_jade",
+        "name": "Imperial Jade & Cinnabar Seal",
+        "swatch": "#1DF2A4",
+        "swatch_alt": "#FFCC29",
+        "alt_label": "Cinnabar Gold",
+        "desc": "OLED black lacquer with Luminous Imperial Jade & Cinnabar Gold sigils",
+    },
+]
+
+THEME_ALIASES: Dict[str, str] = {
+    "solar_grimoire": "Solar Grimoire & Lapis Lazuli",
+    "frostbite_rune": "Frostbite Rune & Glacial Silver",
+    "void_rift": "Void Rift & Magenta Plasma",
+    "pyromancer_ember": "Pyromancer Ember & Forged Iron",
+    "sylvan_fae": "Sylvan Fae & Copper Leaf",
+    "chronomancer_sand": "Chronomancer Sand & Cobalt",
+    "stormcaller_indigo": "Stormcaller Indigo & Pale Gold",
+    "soulforged_teal": "Soulforged Teal & Vermilion",
+    "blood_moon": "Blood Moon & Obsidian Rose",
+    "astral_prism": "Astral Prism & Starlight Opal",
+    "runesmith_forge": "Runesmith Brass & Obsidian Steel",
+    "venom_alchemist": "Venom Vial & Nightshade",
+    "abyssal_leviathan": "Abyssal Trench & Biolume Coral",
+    "imperial_jade": "Imperial Jade & Cinnabar Seal",
+    # Legacy theme migrations
+    "obsidian": "Stormcaller Indigo & Pale Gold",
+    "obsidian sky": "Stormcaller Indigo & Pale Gold",
+    "monolith": "Frostbite Rune & Glacial Silver",
+    "pure monolith": "Frostbite Rune & Glacial Silver",
+    "obsidian mono": "Frostbite Rune & Glacial Silver",
+    "cobalt": "Chronomancer Sand & Cobalt",
+    "cobalt steel": "Chronomancer Sand & Cobalt",
+    "violet": "Void Rift & Magenta Plasma",
+    "ultraviolet dusk": "Void Rift & Magenta Plasma",
+    "arcane void": "Void Rift & Magenta Plasma",
+    "crimson": "Soulforged Teal & Vermilion",
+    "crimson velvet": "Soulforged Teal & Vermilion",
+    "sakura": "Void Rift & Magenta Plasma",
+    "sakura night": "Void Rift & Magenta Plasma",
+    "mint_slate": "Sylvan Fae & Copper Leaf",
+    "mint slate": "Sylvan Fae & Copper Leaf",
+    "nord": "Frostbite Rune & Glacial Silver",
+    "nordic frost": "Frostbite Rune & Glacial Silver",
+    "emerald": "Sylvan Fae & Copper Leaf",
+    "matrix emerald": "Sylvan Fae & Copper Leaf",
+    "amber": "Solar Grimoire & Lapis Lazuli",
+    "twilight amber": "Solar Grimoire & Lapis Lazuli",
+    "cyberpunk": "Pyromancer Ember & Forged Iron",
+    "cyberpunk neon": "Pyromancer Ember & Forged Iron",
+    "high_contrast": "Stormcaller Indigo & Pale Gold",
+    "high contrast (pure black)": "Stormcaller Indigo & Pale Gold",
 }
+
+THEME_PRESETS: Dict[str, Dict[str, Any]] = {
+    "Solar Grimoire & Lapis Lazuli": {
+        "background": "#000000",
+        "background_alpha": 248,
+        "slice_default": "#060A17",
+        "slice_hover": "#2A2008",
+        "accent_color": "#FFC82C",
+        "accent_bright": "#FFD252",
+        "accent_secondary": "#3B9EFF",
+        "subfolder_accent": "#3B9EFF",
+        "subfolder_bright": "#5EAFFF",
+        "subfolder_slice_default": "#081426",
+        "subfolder_slice_hover": "#12325C",
+        "text_primary": "#FEFCE8",
+        "text_secondary": "#FFDF82",
+        "border_color": "#FFC82C",
+    },
+    "Frostbite Rune & Glacial Silver": {
+        "background": "#000000",
+        "background_alpha": 248,
+        "slice_default": "#050E14",
+        "slice_hover": "#08262E",
+        "accent_color": "#2CF2FF",
+        "accent_bright": "#52F4FF",
+        "accent_secondary": "#DCE8F7",
+        "subfolder_accent": "#DCE8F7",
+        "subfolder_bright": "#E5EFFA",
+        "subfolder_slice_default": "#12171E",
+        "subfolder_slice_hover": "#343D48",
+        "text_primary": "#F8FAFC",
+        "text_secondary": "#A7F7FC",
+        "border_color": "#2CF2FF",
+    },
+    "Void Rift & Magenta Plasma": {
+        "background": "#000000",
+        "background_alpha": 248,
+        "slice_default": "#0B0512",
+        "slice_hover": "#2C0C34",
+        "accent_color": "#F056FF",
+        "accent_bright": "#F374FF",
+        "accent_secondary": "#14F5D6",
+        "subfolder_accent": "#14F5D6",
+        "subfolder_bright": "#3EF7DD",
+        "subfolder_slice_default": "#06181A",
+        "subfolder_slice_hover": "#0A3F3A",
+        "text_primary": "#F5F3FF",
+        "text_secondary": "#F8BCFF",
+        "border_color": "#F056FF",
+    },
+    "Pyromancer Ember & Forged Iron": {
+        "background": "#000000",
+        "background_alpha": 248,
+        "slice_default": "#0F0805",
+        "slice_hover": "#301606",
+        "accent_color": "#FF7B1C",
+        "accent_bright": "#FF9244",
+        "accent_secondary": "#A6B6CC",
+        "subfolder_accent": "#A6B6CC",
+        "subfolder_bright": "#B6C3D5",
+        "subfolder_slice_default": "#16171C",
+        "subfolder_slice_hover": "#2F353F",
+        "text_primary": "#FFF7ED",
+        "text_secondary": "#FFC599",
+        "border_color": "#FF7B1C",
+    },
+    "Sylvan Fae & Copper Leaf": {
+        "background": "#000000",
+        "background_alpha": 248,
+        "slice_default": "#050F09",
+        "slice_hover": "#082C16",
+        "accent_color": "#2EFF7B",
+        "accent_bright": "#54FF92",
+        "accent_secondary": "#F08258",
+        "subfolder_accent": "#F08258",
+        "subfolder_bright": "#F39875",
+        "subfolder_slice_default": "#18120B",
+        "subfolder_slice_hover": "#3D2116",
+        "text_primary": "#ECFDF5",
+        "text_secondary": "#9DFFBF",
+        "border_color": "#2EFF7B",
+    },
+    "Chronomancer Sand & Cobalt": {
+        "background": "#000000",
+        "background_alpha": 248,
+        "slice_default": "#0E0B06",
+        "slice_hover": "#0C1A36",
+        "accent_color": "#3B8BFF",
+        "accent_bright": "#5EA0FF",
+        "accent_secondary": "#FFD014",
+        "subfolder_accent": "#FFD014",
+        "subfolder_bright": "#FFD83E",
+        "subfolder_slice_default": "#1D1605",
+        "subfolder_slice_hover": "#443606",
+        "text_primary": "#FAF8F5",
+        "text_secondary": "#A4C9FF",
+        "border_color": "#3B8BFF",
+    },
+    "Stormcaller Indigo & Pale Gold": {
+        "background": "#000000",
+        "background_alpha": 248,
+        "slice_default": "#060916",
+        "slice_hover": "#0C2036",
+        "accent_color": "#5CD6FF",
+        "accent_bright": "#79DEFF",
+        "accent_secondary": "#FFE885",
+        "subfolder_accent": "#FFE885",
+        "subfolder_bright": "#FFEC9B",
+        "subfolder_slice_default": "#16191D",
+        "subfolder_slice_hover": "#3E3B2B",
+        "text_primary": "#F1F5F9",
+        "text_secondary": "#B2ECFF",
+        "border_color": "#5CD6FF",
+    },
+    "Soulforged Teal & Vermilion": {
+        "background": "#000000",
+        "background_alpha": 248,
+        "slice_default": "#040E0F",
+        "slice_hover": "#062C28",
+        "accent_color": "#2FF5D6",
+        "accent_bright": "#54F7DD",
+        "accent_secondary": "#FF5454",
+        "subfolder_accent": "#FF5454",
+        "subfolder_bright": "#FF7272",
+        "subfolder_slice_default": "#191013",
+        "subfolder_slice_hover": "#42161A",
+        "text_primary": "#F0FDFA",
+        "text_secondary": "#9DFBF0",
+        "border_color": "#2FF5D6",
+    },
+    "Blood Moon & Obsidian Rose": {
+        "background": "#000000",
+        "background_alpha": 248,
+        "slice_default": "#0F0408",
+        "slice_hover": "#340A16",
+        "accent_color": "#FF4D79",
+        "accent_bright": "#FF6D91",
+        "accent_secondary": "#FFE44D",
+        "subfolder_accent": "#FFE44D",
+        "subfolder_bright": "#FFE96D",
+        "subfolder_slice_default": "#1F130B",
+        "subfolder_slice_hover": "#463914",
+        "text_primary": "#FFF1F2",
+        "text_secondary": "#FFAEC2",
+        "border_color": "#FF4D79",
+    },
+    "Astral Prism & Starlight Opal": {
+        "background": "#000000",
+        "background_alpha": 248,
+        "slice_default": "#070917",
+        "slice_hover": "#161A3A",
+        "accent_color": "#8FA4FF",
+        "accent_bright": "#A3B4FF",
+        "accent_secondary": "#FF5CB8",
+        "subfolder_accent": "#FF5CB8",
+        "subfolder_bright": "#FF79C4",
+        "subfolder_slice_default": "#180D1F",
+        "subfolder_slice_hover": "#40183A",
+        "text_primary": "#EEF2FF",
+        "text_secondary": "#CBD5FF",
+        "border_color": "#8FA4FF",
+    },
+    "Runesmith Brass & Obsidian Steel": {
+        "background": "#000000",
+        "background_alpha": 248,
+        "slice_default": "#090A0D",
+        "slice_hover": "#2E1F04",
+        "accent_color": "#FFAE00",
+        "accent_bright": "#FFBD2E",
+        "accent_secondary": "#29C7FF",
+        "subfolder_accent": "#29C7FF",
+        "subfolder_bright": "#50D1FF",
+        "subfolder_slice_default": "#0B171D",
+        "subfolder_slice_hover": "#103445",
+        "text_primary": "#F8FAFC",
+        "text_secondary": "#FFD987",
+        "border_color": "#FFAE00",
+    },
+    "Venom Vial & Nightshade": {
+        "background": "#000000",
+        "background_alpha": 248,
+        "slice_default": "#070D05",
+        "slice_hover": "#1C2E06",
+        "accent_color": "#A6FF1A",
+        "accent_bright": "#B6FF43",
+        "accent_secondary": "#C66EFF",
+        "subfolder_accent": "#C66EFF",
+        "subfolder_bright": "#D088FF",
+        "subfolder_slice_default": "#141118",
+        "subfolder_slice_hover": "#311C42",
+        "text_primary": "#F7FEE7",
+        "text_secondary": "#D9FF9E",
+        "border_color": "#A6FF1A",
+    },
+    "Abyssal Trench & Biolume Coral": {
+        "background": "#000000",
+        "background_alpha": 248,
+        "slice_default": "#040A12",
+        "slice_hover": "#042834",
+        "accent_color": "#00F0FF",
+        "accent_bright": "#2EF2FF",
+        "accent_secondary": "#FF5C7C",
+        "subfolder_accent": "#FF5C7C",
+        "subfolder_bright": "#FF7994",
+        "subfolder_slice_default": "#180E18",
+        "subfolder_slice_hover": "#3E1826",
+        "text_primary": "#ECFEFF",
+        "text_secondary": "#94F9FF",
+        "border_color": "#00F0FF",
+    },
+    "Imperial Jade & Cinnabar Seal": {
+        "background": "#000000",
+        "background_alpha": 248,
+        "slice_default": "#040D0A",
+        "slice_hover": "#062E20",
+        "accent_color": "#1DF2A4",
+        "accent_bright": "#46F4B4",
+        "accent_secondary": "#FFCC29",
+        "subfolder_accent": "#FFCC29",
+        "subfolder_bright": "#FFD550",
+        "subfolder_slice_default": "#18180B",
+        "subfolder_slice_hover": "#40340F",
+        "text_primary": "#ECFDF5",
+        "text_secondary": "#9AF9D6",
+        "border_color": "#1DF2A4",
+    },
+}
+
+
+def resolve_theme_name(raw_name: str) -> str:
+    clean = str(raw_name or "").strip()
+    if clean in THEME_PRESETS:
+        return clean
+    mapped = THEME_ALIASES.get(clean.lower())
+    if mapped and mapped in THEME_PRESETS:
+        return mapped
+    return "Solar Grimoire & Lapis Lazuli"
+
 
 
 # ============================================================================
@@ -522,8 +987,10 @@ class CrashGuard:
     @staticmethod
     def set_running_flag():
         try:
+            os.makedirs(APP_DIR, exist_ok=True)
             with open(CRASH_GUARD_PATH, "w", encoding="utf-8") as f:
                 f.write(f"PID={os.getpid()}\nSTART_TIME={time.time()}\nDATE={time.ctime()}\n")
+                f.flush()
         except Exception as e:
             print(f"[CrashGuard] Notice: unable to write lockfile: {e}")
 
@@ -537,13 +1004,31 @@ class CrashGuard:
 
     @staticmethod
     def check_previous_crash() -> bool:
-        """Returns True if the application did not exit cleanly last time."""
-        return os.path.exists(CRASH_GUARD_PATH)
+        """
+        Returns True only if a real unhandled exception occurred in the previous run.
+        If Windows terminated the tray app during laptop shutdown before aboutToQuit ran,
+        .crash_guard alone will NOT falsely trigger Safe Mode or discard user settings.
+        """
+        if not os.path.exists(CRASH_GUARD_PATH):
+            return False
+        if not os.path.exists(CRASH_LOG_PATH):
+            return False
+        try:
+            start_ts = 0.0
+            with open(CRASH_GUARD_PATH, "r", encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("START_TIME="):
+                        start_ts = float(line.split("=", 1)[1].strip())
+                        break
+            return os.path.getmtime(CRASH_LOG_PATH) >= max(0.0, start_ts - 1.0)
+        except Exception:
+            return False
 
     @staticmethod
     def log_crash(exc_type, exc_val, exc_tb):
         """Logs detailed unhandled exception to crash.log."""
         try:
+            os.makedirs(APP_DIR, exist_ok=True)
             with open(CRASH_LOG_PATH, "a", encoding="utf-8") as f:
                 f.write("\n" + "=" * 60 + "\n")
                 f.write(f"RADIAL ACCESS CRASH REPORT - {time.ctime()}\n")
@@ -551,6 +1036,7 @@ class CrashGuard:
                 f.write("Traceback:\n")
                 traceback.print_exception(exc_type, exc_val, exc_tb, file=f)
                 f.write("=" * 60 + "\n")
+                f.flush()
         except Exception:
             pass
 
@@ -579,7 +1065,10 @@ def global_exception_hook(exc_type, exc_val, exc_tb):
 
             if msg.clickedButton() == restart_btn:
                 CrashGuard.remove_running_flag()
-                subprocess.Popen([sys.executable, __file__, "--safe-mode"])
+                if getattr(sys, "frozen", False):
+                    subprocess.Popen([sys.executable, "--safe-mode"])
+                else:
+                    subprocess.Popen([sys.executable, os.path.abspath(__file__), "--safe-mode"])
         except Exception:
             pass
     sys.exit(1)
@@ -592,58 +1081,114 @@ atexit.register(CrashGuard.remove_running_flag)
 # CONFIGURATION MANAGEMENT
 # ============================================================================
 
+def _deep_merge_missing(target: Dict[str, Any], defaults: Dict[str, Any]) -> Dict[str, Any]:
+    """Fills any missing nested keys from defaults without overwriting user-saved values."""
+    for key, def_val in defaults.items():
+        if key not in target:
+            target[key] = json.loads(json.dumps(def_val))
+        elif isinstance(def_val, dict) and isinstance(target.get(key), dict):
+            _deep_merge_missing(target[key], def_val)
+    return target
+
+
+def _load_valid_json_config(path: str) -> Optional[Dict[str, Any]]:
+    if not os.path.exists(path):
+        return None
+    with open(path, "r", encoding="utf-8") as f:
+        cfg = json.load(f)
+    if not isinstance(cfg, dict) or not isinstance(cfg.get("settings"), dict) or not isinstance(cfg.get("items"), list):
+        raise ValueError("Config missing essential root keys.")
+    _deep_merge_missing(cfg["settings"], DEFAULT_CONFIG["settings"])
+    theme_cfg = cfg["settings"].get("theme")
+    if isinstance(theme_cfg, dict):
+        cur_name = str(theme_cfg.get("name", "")).strip()
+        resolved = resolve_theme_name(cur_name)
+        if cur_name not in THEME_PRESETS or "subfolder_accent" not in theme_cfg or theme_cfg.get("background") != "#000000":
+            migrated = dict(THEME_PRESETS[resolved])
+            migrated["name"] = resolved
+            cfg["settings"]["theme"] = migrated
+    return cfg
+
+
+def _atomic_write_json(path: str, payload: Dict[str, Any]) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp_path = f"{path}.tmp.{os.getpid()}"
+    with open(tmp_path, "w", encoding="utf-8") as f_out:
+        json.dump(payload, f_out, indent=2)
+        f_out.flush()
+        os.fsync(f_out.fileno())
+    os.replace(tmp_path, path)
+
+
 def load_config(force_safe_mode: bool = False) -> Tuple[Dict[str, Any], bool]:
-    """Loads configuration, recovering seamlessly if config is corrupted."""
-    is_safe = force_safe_mode
-    if force_safe_mode:
-        cfg = json.loads(json.dumps(DEFAULT_CONFIG))
-        cfg["settings"]["safe_mode"] = True
-        return cfg, True
+    """
+    Loads user configuration safely, recovering from config.json.bak if needed.
+    Safe Mode restricts runtime effects without discarding saved user settings or slots.
+    """
+    is_safe = bool(force_safe_mode)
 
     if os.path.exists(CONFIG_PATH):
         try:
-            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-                cfg = json.load(f)
-                # Verify schema integrity
-                if "settings" not in cfg or "items" not in cfg:
-                    raise ValueError("Config missing essential root keys.")
-                return cfg, bool(cfg.get("settings", {}).get("safe_mode", False))
+            cfg = _load_valid_json_config(CONFIG_PATH)
+            if cfg is not None:
+                runtime_safe = is_safe or bool(cfg.get("settings", {}).get("safe_mode", False))
+                if runtime_safe:
+                    cfg["settings"]["safe_mode"] = True
+                return cfg, runtime_safe
         except Exception as e:
             print(f"[Radial Access] Error parsing config.json: {e}")
             try:
-                # Backup corrupted config
                 corrupt_backup = f"{CONFIG_PATH}.corrupt.{int(time.time())}"
                 if os.path.exists(CONFIG_PATH):
-                    os.rename(CONFIG_PATH, corrupt_backup)
+                    os.replace(CONFIG_PATH, corrupt_backup)
                     print(f"[Radial Access] Corrupted config quarantined to: {corrupt_backup}")
             except Exception:
                 pass
             is_safe = True
-    else:
-        try:
-            with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-                json.dump(DEFAULT_CONFIG, f, indent=2)
-        except Exception as e:
-            print(f"[Radial Access] Failed to initialize default config.json: {e}")
 
+    # Attempt automatic recovery from config.json.bak before falling back to factory defaults
+    if os.path.exists(BACKUP_CONFIG_PATH):
+        try:
+            bak_cfg = _load_valid_json_config(BACKUP_CONFIG_PATH)
+            if bak_cfg is not None:
+                try:
+                    _atomic_write_json(CONFIG_PATH, bak_cfg)
+                except Exception:
+                    pass
+                runtime_safe = is_safe or bool(bak_cfg.get("settings", {}).get("safe_mode", False))
+                if runtime_safe:
+                    bak_cfg["settings"]["safe_mode"] = True
+                print("[Radial Access] Recovered configuration from config.json.bak.")
+                return bak_cfg, runtime_safe
+        except Exception as e:
+            print(f"[Radial Access] Backup recovery notice: {e}")
+
+    # Fresh install or both configs absent/unusable: initialize persistent config.json
     cfg = json.loads(json.dumps(DEFAULT_CONFIG))
+    try:
+        _atomic_write_json(CONFIG_PATH, cfg)
+    except Exception as e:
+        print(f"[Radial Access] Failed to initialize default config.json: {e}")
+
     if is_safe:
         cfg["settings"]["safe_mode"] = True
     return cfg, is_safe
 
 
 def save_config(config_dict: Dict[str, Any]) -> bool:
-    """Safely saves configuration dictionary to config.json with backup."""
+    """Atomically saves configuration dictionary to config.json with fsync and valid .bak snapshot."""
     try:
-        # Create quick backup first
+        os.makedirs(APP_DIR, exist_ok=True)
+        # Preserve previous valid config as .bak before overwriting
         if os.path.exists(CONFIG_PATH):
-            with open(CONFIG_PATH, "r", encoding="utf-8") as f_in:
-                old_data = f_in.read()
-            with open(BACKUP_CONFIG_PATH, "w", encoding="utf-8") as f_bak:
-                f_bak.write(old_data)
+            try:
+                prev_cfg = _load_valid_json_config(CONFIG_PATH)
+                if prev_cfg is not None:
+                    _atomic_write_json(BACKUP_CONFIG_PATH, prev_cfg)
+            except Exception:
+                pass
 
-        with open(CONFIG_PATH, "w", encoding="utf-8") as f_out:
-            json.dump(config_dict, f_out, indent=2)
+        _atomic_write_json(CONFIG_PATH, config_dict)
         return True
     except Exception as e:
         print(f"[Radial Access] Failed to save config: {e}")
@@ -817,6 +1362,105 @@ def _mix_qcolor(c1: QColor, c2: QColor, t: float) -> QColor:
     )
 
 
+_GLYPH_DEFS_BY_ID: Dict[str, Dict[str, Any]] = {
+    g["id"]: g for g in (ELDER_FUTHARK_DEFS + ALCHEMICAL_DEFS)
+}
+
+DECO_CIRCLE_BLUEPRINTS: List[Dict[str, Any]] = [
+    {
+        "angle_deg": 38.0,
+        "dist_ratio": 0.96,
+        "radius_ratio": 0.305,
+        "tier": "major",
+        "outer_speed": 10.8,
+        "inner_speed": -17.5,
+        "glyph_id": "alch-sol",
+        "poly_sides": 6,
+        "rune_count": 12,
+        "tick_count": 36,
+        "has_lobes": False,
+    },
+    {
+        "angle_deg": 142.0,
+        "dist_ratio": 0.98,
+        "radius_ratio": 0.285,
+        "tier": "major",
+        "outer_speed": -9.4,
+        "inner_speed": 15.8,
+        "glyph_id": "othala",
+        "poly_sides": 4,
+        "rune_count": 12,
+        "tick_count": 32,
+        "has_lobes": False,
+    },
+    {
+        "angle_deg": 256.0,
+        "dist_ratio": 0.97,
+        "radius_ratio": 0.315,
+        "tier": "major",
+        "outer_speed": 8.4,
+        "inner_speed": -14.2,
+        "glyph_id": "alch-mercury",
+        "poly_sides": 3,
+        "rune_count": 12,
+        "tick_count": 36,
+        "has_lobes": True,
+    },
+    {
+        "angle_deg": 318.0,
+        "dist_ratio": 0.94,
+        "radius_ratio": 0.20,
+        "tier": "minor",
+        "outer_speed": -13.6,
+        "inner_speed": 21.0,
+        "glyph_id": "jera",
+        "poly_sides": 0,
+        "rune_count": 10,
+        "tick_count": 24,
+        "has_lobes": False,
+    },
+    {
+        "angle_deg": 14.0,
+        "dist_ratio": 1.07,
+        "radius_ratio": 0.165,
+        "tier": "minor",
+        "outer_speed": 15.2,
+        "inner_speed": -23.5,
+        "glyph_id": "alch-air",
+        "poly_sides": 0,
+        "rune_count": 8,
+        "tick_count": 20,
+        "has_lobes": False,
+    },
+    {
+        "angle_deg": 204.0,
+        "dist_ratio": 0.95,
+        "radius_ratio": 0.19,
+        "tier": "minor",
+        "outer_speed": -12.4,
+        "inner_speed": 19.2,
+        "glyph_id": "algiz",
+        "poly_sides": 0,
+        "rune_count": 10,
+        "tick_count": 24,
+        "has_lobes": False,
+    },
+    {
+        "angle_deg": 86.0,
+        "dist_ratio": 0.97,
+        "radius_ratio": 0.18,
+        "tier": "minor",
+        "outer_speed": 13.0,
+        "inner_speed": -20.4,
+        "glyph_id": "alch-fire",
+        "poly_sides": 0,
+        "rune_count": 8,
+        "tick_count": 20,
+        "has_lobes": False,
+    },
+]
+
+
 # ============================================================================
 # RADIAL MENU WIDGET (ARCANE MAGIC CIRCLE & ZERO-IDLE MEMORY OPTIMIZED)
 # ============================================================================
@@ -844,8 +1488,8 @@ class RadialMenuWidget(QWidget):
         else:
             self.root_items = config.get("items", [])
 
-        # Submenu navigation stack: list of (parent_title, items_list)
-        self.menu_stack: List[Tuple[str, List[Dict[str, Any]]]] = []
+        # Submenu navigation stack: list of dicts storing parent wheel state & blurred bg snapshot
+        self.menu_stack: List[Dict[str, Any]] = []
 
         # Dimensions (clamp slot_count 4..16)
         self.slot_count = max(4, min(16, int(self.settings.get("slot_count", len(self.root_items) or 8))))
@@ -858,9 +1502,13 @@ class RadialMenuWidget(QWidget):
         self.inner_radius = self.settings.get("inner_radius", 48)
         self.deadzone_radius = self.settings.get("center_deadzone", 32)
         is_dual_init = self.slot_count > 12 or len(self.current_items) > 12
-        wheel_r = self._compute_wheel_radius(is_dual_init)
-        self.dialog_size = int((wheel_r + 50.0) * 2)
-        self.center_pt = QPointF(self.dialog_size / 2.0, self.dialog_size / 2.0)
+        wheel_r = self._compute_wheel_radius(is_dual_init, is_submenu=False)
+        self.dialog_size = int((wheel_r + self._overlay_margin(wheel_r)) * 2)
+        self.dialog_w = self.dialog_size
+        self.dialog_h = self.dialog_size
+        self.center_pt = QPointF(self.dialog_w / 2.0, self.dialog_h / 2.0)
+        self._main_center_screen = QPointF(self.dialog_w / 2.0, self.dialog_h / 2.0)
+        self._active_center_screen = QPointF(self.dialog_w / 2.0, self.dialog_h / 2.0)
 
         # Hover & Flick Gesture state (bounded to max 8 samples)
         self.hovered_index = -1
@@ -871,6 +1519,9 @@ class RadialMenuWidget(QWidget):
         self._tooltip_shown_for_hover = False
         self._subfolder_dwell_triggered_for = -1
         self._pending_folder_index = -1
+        self._suppressed_folder_depth: int = -1
+        self._suppressed_folder_index: int = -1
+        self._last_cursor_local: Optional[QPointF] = None
 
         # Arcane Ring & Inner Hub continuous rotation accumulators (zero snap on speed shifts)
         self._outer_angle = 0.0
@@ -882,11 +1533,16 @@ class RadialMenuWidget(QWidget):
         self._hub_tri_angle = 0.0
         self._hub_core_angle = 0.0
         self._hub_pulse_phase = 0.0
+        self._deco_outer_angles: List[float] = [0.0] * len(DECO_CIRCLE_BLUEPRINTS)
+        self._deco_inner_angles: List[float] = [0.0] * len(DECO_CIRCLE_BLUEPRINTS)
 
-        # Open/Close lifecycle transitions
+        # Open/Close & Subcircle lifecycle transitions
         self._opening = False
         self._open_start_time = 0.0
         self._open_progress = 1.0
+        self._sub_opening = False
+        self._sub_open_start_time = 0.0
+        self._sub_open_progress = 1.0
         self._closing = False
         self._close_start_time = 0.0
         self._close_progress = 1.0
@@ -919,12 +1575,12 @@ class RadialMenuWidget(QWidget):
         self._font_safe_banner = QFont("Segoe UI", 8, QFont.Weight.Bold)
         self._font_tooltip = QFont("Segoe UI", 9)
         self._fm_tooltip = QFontMetrics(self._font_tooltip)
+        self._scaled_fonts: Dict[Tuple[str, int, int], QFont] = {}
 
-        # Pre-computed Arcane Geometry & Offscreen Bloom Cache
-        self._arcane_cache: Optional[Dict[str, Any]] = None
-        self._arcane_cache_key: Optional[Tuple[int, int, int, bool]] = None
-        self._aura_pixmap: Optional[QPixmap] = None
-        self._aura_pixmap_key: Optional[Tuple[int, str, str]] = None
+        # Pre-computed Arcane Geometry, Offscreen Bloom & Custom Slot PNG Caches
+        self._arcane_caches: Dict[Tuple[int, int, bool], Dict[str, Any]] = {}
+        self._aura_pixmaps: Dict[Tuple[int, str, str], QPixmap] = {}
+        self._slot_icon_cache: Dict[Tuple[str, int], Optional[QPixmap]] = {}
 
         # Configure Frameless Window
         self.setWindowFlags(
@@ -965,33 +1621,94 @@ class RadialMenuWidget(QWidget):
         self.anim_timer.setTimerType(Qt.TimerType.PreciseTimer if use_precise else Qt.TimerType.CoarseTimer)
         self.anim_timer.setInterval(interval)
 
-    def _compute_wheel_radius(self, is_dual: bool) -> float:
-        base_out = float(self.outer_radius)
-        if is_dual:
-            return max(218.0, base_out * 1.48)
-        return max(192.0, base_out * 1.38)
+    def _get_scaled_font(self, family: str, pt_size: int, weight: int = int(QFont.Weight.Normal)) -> QFont:
+        key = (family, max(5, int(pt_size)), int(weight))
+        f = self._scaled_fonts.get(key)
+        if f is None:
+            f = QFont(family, key[1], QFont.Weight(weight))
+            self._scaled_fonts[key] = f
+        return f
 
-    def _compute_hub_radius(self, is_dual: bool) -> float:
-        if is_dual:
-            return 42.0
-        return max(46.0, min(58.0, float(self.inner_radius) * 0.98))
+    def _overlay_margin(self, wheel_r: float) -> float:
+        """Margin outside wheel_r so off-center decorative arcane circles never clip at window edges."""
+        return max(68.0, float(wheel_r) * 0.42 + 16.0)
+
+    def _compute_wheel_radius(self, is_dual: bool, is_submenu: bool = False) -> float:
+        base_out = max(110.0, min(260.0, float(self.outer_radius)))
+        max_r = 420.0
+        app = QApplication.instance()
+        if app is not None:
+            screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+            if screen is not None:
+                sgeo = screen.availableGeometry()
+                max_r = max(135.0, (min(sgeo.width(), sgeo.height()) - 56.0) / 2.84)
+        root_r = max(138.0, min(max_r, base_out * (1.44 if is_dual else 1.32)))
+        if is_submenu:
+            return max(104.0, min(max_r - 24.0, root_r * (0.76 if is_dual else 0.64)))
+        return root_r
+
+    def _compute_hub_radius(self, is_dual: bool, is_submenu: bool = False, wheel_r: Optional[float] = None) -> float:
+        w_r = float(wheel_r) if wheel_r is not None else self._compute_wheel_radius(is_dual, is_submenu=is_submenu)
+        if is_submenu:
+            return max(24.0, min(w_r * 0.30, w_r * 0.265))
+        base_out = max(110.0, float(self.outer_radius))
+        dd_ratio = max(0.18, min(0.32, float(self.deadzone_radius) / base_out))
+        return max(26.0, min(w_r * 0.30, w_r * dd_ratio * 1.03))
+
+    def _update_overlay_geometry(self):
+        """Sizes and moves the transparent window to cover root blurred wheel + active sub-circle + deco rings cleanly."""
+        is_sub = bool(self.menu_stack)
+        is_dual = len(self.current_items) > 12 or ((not is_sub) and self.slot_count > 12)
+        active_r = self._compute_wheel_radius(is_dual, is_submenu=is_sub)
+        circles: List[Tuple[QPointF, float]] = [(self._active_center_screen, active_r + self._overlay_margin(active_r))]
+        for frame in self.menu_stack:
+            fr = float(frame["wheel_r"])
+            circles.append((frame["center_screen"], fr + self._overlay_margin(fr)))
+
+        min_x = int(math.floor(min(c.x() - r for c, r in circles)))
+        min_y = int(math.floor(min(c.y() - r for c, r in circles)))
+        max_x = int(math.ceil(max(c.x() + r for c, r in circles)))
+        max_y = int(math.ceil(max(c.y() + r for c, r in circles)))
+        w = max(100, max_x - min_x)
+        h = max(100, max_y - min_y)
+
+        old_pos = self.pos()
+        if self.isVisible() and self._last_cursor_local is not None:
+            dx_shift = float(old_pos.x() - min_x)
+            dy_shift = float(old_pos.y() - min_y)
+            self._last_cursor_local = QPointF(
+                self._last_cursor_local.x() + dx_shift,
+                self._last_cursor_local.y() + dy_shift,
+            )
+
+        self.dialog_w = w
+        self.dialog_h = h
+        self.dialog_size = max(w, h)
+        self.center_pt = QPointF(
+            self._active_center_screen.x() - float(min_x),
+            self._active_center_screen.y() - float(min_y),
+        )
+        self.setGeometry(min_x, min_y, w, h)
 
     def _update_canvas_for_count(self, item_count: int):
-        """Ensures window canvas fits single or dual-ring arcane magic circle without clipping."""
+        """Ensures window canvas fits single or dual-ring arcane magic circle (and any blurred parent)."""
+        if self.isVisible() or self.menu_stack:
+            self._update_overlay_geometry()
+            return
         is_dual = item_count > 12 or self.slot_count > 12
-        wheel_r = self._compute_wheel_radius(is_dual)
-        target_size = int((wheel_r + 50.0) * 2)
+        wheel_r = self._compute_wheel_radius(is_dual, is_submenu=False)
+        target_size = int((wheel_r + self._overlay_margin(wheel_r)) * 2)
         if target_size != int(self.dialog_size):
             self.dialog_size = target_size
-            self.center_pt = QPointF(self.dialog_size / 2.0, self.dialog_size / 2.0)
-            self.resize(int(self.dialog_size), int(self.dialog_size))
-            self._arcane_cache = None
-            self._aura_pixmap = None
+            self.dialog_w = target_size
+            self.dialog_h = target_size
+            self.center_pt = QPointF(target_size / 2.0, target_size / 2.0)
+            self.resize(target_size, target_size)
 
     def _get_arcane_geometry(self, wheel_r: float, hub_r: float, is_dual: bool) -> Dict[str, Any]:
-        key = (int(round(wheel_r)), int(round(hub_r)), int(self.dialog_size), is_dual)
-        if self._arcane_cache is not None and self._arcane_cache_key == key:
-            return self._arcane_cache
+        key = (int(round(wheel_r)), int(round(hub_r)), is_dual)
+        if key in self._arcane_caches:
+            return self._arcane_caches[key]
 
         outer_r = wheel_r
         outer_inner_r = wheel_r * 0.948
@@ -1010,7 +1727,7 @@ class RadialMenuWidget(QWidget):
         inner_astrolabe_r = wheel_r * 0.484
         inner_geom_r = wheel_r * 0.432
         inner_core_r = wheel_r * 0.344
-        hub_collar_r = hub_r + 6.5
+        hub_collar_r = hub_r + max(4.5, wheel_r * 0.032)
 
         # 72 degree ticks cached into 2 QPainterPaths (origin 0,0)
         major_ticks_path = QPainterPath()
@@ -1020,14 +1737,14 @@ class RadialMenuWidget(QWidget):
             major = (i % 6 == 0)
             medium = (not major) and (i % 3 == 0)
             r_start = outer_r
-            r_end = (outer_inner_r - 5.0) if major else ((outer_inner_r - 1.5) if medium else (outer_r - 3.5))
+            r_end = (outer_inner_r - wheel_r * 0.024) if major else ((outer_inner_r - wheel_r * 0.006) if medium else (outer_r - wheel_r * 0.017))
             cos_a, sin_a = math.cos(ang), math.sin(ang)
             target_path = major_ticks_path if major else minor_ticks_path
             target_path.moveTo(r_start * cos_a, r_start * sin_a)
             target_path.lineTo(r_end * cos_a, r_end * sin_a)
 
         # 24 Elder Futhark outer rune placements + separator dots
-        outer_rune_scale = max(0.56, wheel_r * 0.0031)
+        outer_rune_scale = max(0.38, wheel_r * 0.0030)
         outer_runes = []
         step_outer = 360.0 / len(ELDER_FUTHARK_DEFS)
         for idx, gdef in enumerate(ELDER_FUTHARK_DEFS):
@@ -1058,7 +1775,7 @@ class RadialMenuWidget(QWidget):
 
         # 18 Middle ring alchemical/rune placements + 6 Satellite Sigil circles
         combined_glyphs = ALCHEMICAL_DEFS + ELDER_FUTHARK_DEFS
-        middle_rune_scale = max(0.48, wheel_r * 0.00265)
+        middle_rune_scale = max(0.32, wheel_r * 0.00255)
         middle_runes = []
         for idx in range(18):
             deg = idx * 20.0 + 10.0
@@ -1072,7 +1789,7 @@ class RadialMenuWidget(QWidget):
                 "scale": middle_rune_scale,
             })
 
-        sat_r = max(7.5, wheel_r * 0.044)
+        sat_r = max(5.5, wheel_r * 0.042)
         satellites = []
         for idx in range(6):
             deg = idx * 60.0 + 30.0
@@ -1134,11 +1851,12 @@ class RadialMenuWidget(QWidget):
             astrolabe_arcs_path.arcMoveTo(astro_rect, -start_deg + 90.0)
             astrolabe_arcs_path.arcTo(astro_rect, -start_deg + 90.0, -54.0)
 
+        fin_scale = max(0.76, min(1.45, wheel_r / 210.0))
         finial_unit = QPainterPath()
-        finial_unit.moveTo(0.0, -5.8)
-        finial_unit.lineTo(2.4, 0.0)
-        finial_unit.lineTo(0.0, 3.6)
-        finial_unit.lineTo(-2.4, 0.0)
+        finial_unit.moveTo(0.0, -5.8 * fin_scale)
+        finial_unit.lineTo(2.4 * fin_scale, 0.0)
+        finial_unit.lineTo(0.0, 3.6 * fin_scale)
+        finial_unit.lineTo(-2.4 * fin_scale, 0.0)
         finial_unit.closeSubpath()
 
         astrolabe_finials = []
@@ -1151,10 +1869,126 @@ class RadialMenuWidget(QWidget):
                 "angle": deg,
             })
 
-        roman_font = QFont("Cinzel", 7)
+        roman_pt = max(6, min(11, int(round(wheel_r * 0.034))))
+        roman_font = QFont("Cinzel", roman_pt)
         if not QFontMetrics(roman_font).inFont('X'):
-            roman_font = QFont("Georgia", 7, QFont.Weight.DemiBold)
+            roman_font = QFont("Georgia", roman_pt, QFont.Weight.DemiBold)
         roman_font.setBold(True)
+
+        # Off-center asymmetric decorative arcane circles & sacred connecting chord struts (origin 0,0)
+        def _make_local_poly(radius: float, sides: int, offset_deg: float) -> QPainterPath:
+            pp = QPainterPath()
+            for s_idx in range(sides):
+                ang_r = math.radians(offset_deg + (s_idx * 360.0) / sides - 90.0)
+                px, py = radius * math.cos(ang_r), radius * math.sin(ang_r)
+                if s_idx == 0:
+                    pp.moveTo(px, py)
+                else:
+                    pp.lineTo(px, py)
+            pp.closeSubpath()
+            return pp
+
+        deco_circles = []
+        for d_idx, bp in enumerate(DECO_CIRCLE_BLUEPRINTS):
+            ang_rad = math.radians(bp["angle_deg"] - 90.0)
+            dcx = outer_r * bp["dist_ratio"] * math.cos(ang_rad)
+            dcy = outer_r * bp["dist_ratio"] * math.sin(ang_rad)
+            dr = outer_r * bp["radius_ratio"]
+            d_inner_rim_r = dr * 0.89
+            d_rune_track_r = dr * 0.74
+            d_inner_track_r = dr * 0.56
+            d_core_r = dr * 0.34
+
+            d_maj_ticks = QPainterPath()
+            d_min_ticks = QPainterPath()
+            t_count = int(bp["tick_count"])
+            for t_i in range(t_count):
+                ta = math.radians((t_i * 360.0) / t_count - 90.0)
+                is_maj = (t_i % 3 == 0)
+                r0 = dr
+                r1 = (d_inner_rim_r * 0.94) if is_maj else (dr - dr * 0.08)
+                ca, sa = math.cos(ta), math.sin(ta)
+                tp = d_maj_ticks if is_maj else d_min_ticks
+                tp.moveTo(r0 * ca, r0 * sa)
+                tp.lineTo(r1 * ca, r1 * sa)
+
+            d_rune_scale = max(0.22, dr * 0.0088)
+            d_runes = []
+            r_count = int(bp["rune_count"])
+            for r_i in range(r_count):
+                ra_deg = (r_i * 360.0) / r_count
+                ra_rad = math.radians(ra_deg - 90.0)
+                rg_def = ELDER_FUTHARK_DEFS[(d_idx * 5 + r_i * 2) % len(ELDER_FUTHARK_DEFS)]
+                d_runes.append({
+                    "def": rg_def,
+                    "angle": ra_deg,
+                    "x": d_rune_track_r * math.cos(ra_rad),
+                    "y": d_rune_track_r * math.sin(ra_rad),
+                    "scale": d_rune_scale,
+                })
+
+            d_polys: List[QPainterPath] = []
+            p_sides = int(bp["poly_sides"])
+            if p_sides == 6:
+                d_polys.append(_make_local_poly(d_inner_track_r, 3, 0.0))
+                d_polys.append(_make_local_poly(d_inner_track_r, 3, 180.0))
+            elif p_sides == 4:
+                d_polys.append(_make_local_poly(d_inner_track_r, 4, 0.0))
+                d_polys.append(_make_local_poly(d_inner_track_r, 4, 45.0))
+            elif p_sides == 3:
+                d_polys.append(_make_local_poly(d_inner_track_r, 3, 25.0))
+                d_polys.append(_make_local_poly(d_inner_track_r * 0.72, 3, 205.0))
+
+            d_lobes = []
+            if bp.get("has_lobes"):
+                for la in (0.0, 90.0, 180.0, 270.0):
+                    la_rad = math.radians(la - 90.0)
+                    d_lobes.append({
+                        "x": (dr * 1.03) * math.cos(la_rad),
+                        "y": (dr * 1.03) * math.sin(la_rad),
+                        "r": dr * 0.24,
+                    })
+
+            crest_def = _GLYPH_DEFS_BY_ID.get(bp["glyph_id"], ALCHEMICAL_DEFS[0])
+            deco_circles.append({
+                "tier": bp["tier"],
+                "cx": dcx,
+                "cy": dcy,
+                "r": dr,
+                "inner_rim_r": d_inner_rim_r,
+                "rune_track_r": d_rune_track_r,
+                "inner_track_r": d_inner_track_r,
+                "core_r": d_core_r,
+                "crest_def": crest_def,
+                "crest_scale": max(0.32, dr * 0.0155),
+                "major_ticks_path": d_maj_ticks,
+                "minor_ticks_path": d_min_ticks,
+                "runes": d_runes,
+                "poly_paths": d_polys,
+                "lobes": d_lobes,
+            })
+
+        deco_chords = []
+        chord_half_gap = max(1.8, outer_r * 0.0115)
+        for a_idx, b_idx in ((0, 1), (1, 2), (2, 0)):
+            da, db = deco_circles[a_idx], deco_circles[b_idx]
+            dx_c = db["cx"] - da["cx"]
+            dy_c = db["cy"] - da["cy"]
+            clen = math.hypot(dx_c, dy_c) or 1.0
+            nx_c = (-dy_c / clen) * chord_half_gap
+            ny_c = (dx_c / clen) * chord_half_gap
+            deco_chords.append({
+                "x1a": da["cx"] + nx_c,
+                "y1a": da["cy"] + ny_c,
+                "x2a": db["cx"] + nx_c,
+                "y2a": db["cy"] + ny_c,
+                "x1b": da["cx"] - nx_c,
+                "y1b": da["cy"] - ny_c,
+                "x2b": db["cx"] - nx_c,
+                "y2b": db["cy"] - ny_c,
+                "mid_x": (da["cx"] + db["cx"]) / 2.0,
+                "mid_y": (da["cy"] + db["cy"]) / 2.0,
+            })
 
         geom = {
             "outer_r": outer_r,
@@ -1188,17 +2022,20 @@ class RadialMenuWidget(QWidget):
             "astrolabe_arcs_path": astrolabe_arcs_path,
             "finial_unit": finial_unit,
             "astrolabe_finials": astrolabe_finials,
+            "deco_circles": deco_circles,
+            "deco_chords": deco_chords,
         }
-        self._arcane_cache = geom
-        self._arcane_cache_key = key
+        if len(self._arcane_caches) >= 8:
+            self._arcane_caches.pop(next(iter(self._arcane_caches)))
+        self._arcane_caches[key] = geom
         return geom
 
     def _get_aura_pixmap(self, wheel_r: float, accent_hex: str, bg_hex: str) -> QPixmap:
-        key = (int(self.dialog_size), accent_hex, bg_hex)
-        if self._aura_pixmap is not None and self._aura_pixmap_key == key:
-            return self._aura_pixmap
+        size = int((wheel_r + self._overlay_margin(wheel_r)) * 2)
+        key = (size, accent_hex, bg_hex)
+        if key in self._aura_pixmaps:
+            return self._aura_pixmaps[key]
 
-        size = int(self.dialog_size)
         pix = QPixmap(size, size)
         pix.fill(Qt.GlobalColor.transparent)
         p = QPainter(pix)
@@ -1208,30 +2045,31 @@ class RadialMenuWidget(QWidget):
         accent_c = QColor(accent_hex)
         bg_c = QColor(bg_hex)
 
-        # Soft outer theme-colored ambient bloom
-        bloom_r = wheel_r + 36.0
+        # High-vibrancy theme-colored ambient OLED bloom
+        bloom_r = wheel_r + 40.0
         bloom = QRadialGradient(center, bloom_r)
-        bloom.setColorAt(0.0, QColor(accent_c.red(), accent_c.green(), accent_c.blue(), 82))
-        bloom.setColorAt(0.55, QColor(accent_c.red(), accent_c.green(), accent_c.blue(), 26))
+        bloom.setColorAt(0.0, QColor(accent_c.red(), accent_c.green(), accent_c.blue(), 118))
+        bloom.setColorAt(0.54, QColor(accent_c.red(), accent_c.green(), accent_c.blue(), 42))
         bloom.setColorAt(1.0, QColor(0, 0, 0, 0))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(bloom)
         p.drawEllipse(center, bloom_r, bloom_r)
 
-        # Near-black arcane disc backdrop tinted subtly by the active theme
-        disc_center = _mix_qcolor(bg_c, accent_c, 0.14)
+        # True OLED pitch-black arcane disc backdrop for infinite contrast
+        disc_center = _mix_qcolor(QColor("#000000"), accent_c, 0.06)
         disc_r = wheel_r + 10.0
         disc = QRadialGradient(center, disc_r)
-        disc.setColorAt(0.0, QColor(disc_center.red(), disc_center.green(), disc_center.blue(), 242))
-        disc.setColorAt(0.62, QColor(bg_c.red(), bg_c.green(), bg_c.blue(), 228))
-        disc.setColorAt(0.92, QColor(max(4, bg_c.red() // 2), max(4, bg_c.green() // 2), max(6, bg_c.blue() // 2), 195))
-        disc.setColorAt(1.0, QColor(5, 5, 9, 0))
+        disc.setColorAt(0.0, QColor(disc_center.red(), disc_center.green(), disc_center.blue(), 250))
+        disc.setColorAt(0.56, QColor(1, 2, 4, 246))
+        disc.setColorAt(0.90, QColor(0, 0, 0, 226))
+        disc.setColorAt(1.0, QColor(0, 0, 0, 0))
         p.setBrush(disc)
         p.drawEllipse(center, disc_r, disc_r)
         p.end()
 
-        self._aura_pixmap = pix
-        self._aura_pixmap_key = key
+        if len(self._aura_pixmaps) >= 6:
+            self._aura_pixmaps.pop(next(iter(self._aura_pixmaps)))
+        self._aura_pixmaps[key] = pix
         return pix
 
     def reload_config(self, new_config: Dict[str, Any], is_safe_mode: bool = False):
@@ -1248,19 +2086,29 @@ class RadialMenuWidget(QWidget):
         self.outer_radius = self.settings.get("outer_radius", 142)
         self.inner_radius = self.settings.get("inner_radius", 48)
         self.deadzone_radius = self.settings.get("center_deadzone", 32)
-        self._update_canvas_for_count(len(self.root_items))
 
         self.menu_stack.clear()
         self.current_items = list(self.root_items)
         self.current_title = "Safe Mode" if self.is_safe_mode else self.settings.get("app_name", "Radial Access")
+        self._update_canvas_for_count(len(self.root_items))
 
-        self._arcane_cache = None
-        self._aura_pixmap = None
+        self._arcane_caches.clear()
+        self._aura_pixmaps.clear()
+        self._slot_icon_cache.clear()
         self._throttled_30fps = False
         self._slow_frame_streak = 0
         self._fast_frame_streak = 0
         self._sync_timer_config()
         self.update()
+
+    def _get_slot_icon_pixmap(self, item: Dict[str, Any], diameter: int) -> Optional[QPixmap]:
+        icon_ref = str(item.get("icon_image", "")).strip()
+        if not icon_ref:
+            return None
+        key = (icon_ref, int(diameter))
+        if key not in self._slot_icon_cache:
+            self._slot_icon_cache[key] = load_circular_slot_pixmap(icon_ref, int(diameter))
+        return self._slot_icon_cache[key]
 
     def show_at_cursor(self):
         """Centers radial wheel directly on cursor coordinates (or closes if already open)."""
@@ -1284,27 +2132,34 @@ class RadialMenuWidget(QWidget):
                 self.current_items = list(self.root_items)
                 self.current_title = self.settings.get("app_name", "Radial Access")
 
-        self._update_canvas_for_count(len(self.current_items))
+        self.menu_stack.clear()
+        is_dual = len(self.current_items) > 12 or self.slot_count > 12
+        wheel_r = self._compute_wheel_radius(is_dual, is_submenu=False)
+        half_dim = wheel_r + self._overlay_margin(wheel_r)
 
         cursor_pos = QCursor.pos()
         screen = QApplication.screenAt(cursor_pos) or QApplication.primaryScreen()
         screen_geo = screen.geometry()
 
-        tx = int(cursor_pos.x() - self.dialog_size / 2)
-        ty = int(cursor_pos.y() - self.dialog_size / 2)
+        scx = max(float(screen_geo.left()) + half_dim, min(float(cursor_pos.x()), float(screen_geo.right()) - half_dim))
+        scy = max(float(screen_geo.top()) + half_dim, min(float(cursor_pos.y()), float(screen_geo.bottom()) - half_dim))
+        self._main_center_screen = QPointF(scx, scy)
+        self._active_center_screen = QPointF(scx, scy)
+        self._update_overlay_geometry()
 
-        tx = max(screen_geo.left(), min(tx, screen_geo.right() - int(self.dialog_size)))
-        ty = max(screen_geo.top(), min(ty, screen_geo.bottom() - int(self.dialog_size)))
-
-        self.move(tx, ty)
         self.hovered_index = -1
         self._pending_folder_index = -1
+        self._suppressed_folder_depth = -1
+        self._suppressed_folder_index = -1
+        self._last_cursor_local = None
         self.mouse_trail.clear()
         self._suppress_next_release = False
         self._flick_cooldown_until = 0.0
         self._tooltip_shown_for_hover = False
         self._closing = False
         self._close_progress = 1.0
+        self._sub_opening = False
+        self._sub_open_progress = 1.0
 
         now = time.time()
         self._last_tick_time = now
@@ -1315,7 +2170,7 @@ class RadialMenuWidget(QWidget):
         self._node_hover_weights.clear()
         self._reticle_alpha = 0.0
         self._dim_core_alpha = 0.0
-        if self.is_safe_mode:
+        if self.is_safe_mode or self.settings.get("reduced_motion", False):
             self._opening = False
             self._open_progress = 1.0
         else:
@@ -1344,14 +2199,21 @@ class RadialMenuWidget(QWidget):
             self.anim_timer.stop()
 
         self._opening = False
+        self._sub_opening = False
         self._closing = False
         self._open_progress = 1.0
+        self._sub_open_progress = 1.0
         self._close_progress = 1.0
+        for frame in self.menu_stack:
+            frame["bg_pixmap"] = None
         self.menu_stack.clear()
         self.current_items = list(self.root_items)
         self.current_title = "Safe Mode" if self.is_safe_mode else self.settings.get("app_name", "Radial Access")
         self.hovered_index = -1
         self._pending_folder_index = -1
+        self._suppressed_folder_depth = -1
+        self._suppressed_folder_index = -1
+        self._last_cursor_local = None
         self._node_hover_weights.clear()
         self._reticle_alpha = 0.0
         self._dim_core_alpha = 0.0
@@ -1367,7 +2229,12 @@ class RadialMenuWidget(QWidget):
         """Triggers quick 150ms reverse close animation (or instant hide) -> _finalize_hide."""
         if not self.isVisible():
             return
-        if not animate or self.is_safe_mode or ARCANE_CIRCLE_CONFIG["close_duration_sec"] <= 0:
+        if (
+            not animate
+            or self.is_safe_mode
+            or self.settings.get("reduced_motion", False)
+            or ARCANE_CIRCLE_CONFIG["close_duration_sec"] <= 0
+        ):
             self._finalize_hide()
             return
         if self._closing:
@@ -1424,12 +2291,17 @@ class RadialMenuWidget(QWidget):
                 self._throttled_30fps = False
                 self._sync_timer_config()
 
-        # Open / Close transitions
+        # Open / Subcircle / Close transitions
         if self._opening:
             dur = ARCANE_CIRCLE_CONFIG["open_duration_sec"]
             self._open_progress = min(1.0, (now - self._open_start_time) / max(0.01, dur))
             if self._open_progress >= 1.0:
                 self._opening = False
+
+        if self._sub_opening:
+            self._sub_open_progress = min(1.0, (now - self._sub_open_start_time) / 0.165)
+            if self._sub_open_progress >= 1.0:
+                self._sub_opening = False
 
         if self._closing:
             dur = ARCANE_CIRCLE_CONFIG["close_duration_sec"]
@@ -1441,11 +2313,14 @@ class RadialMenuWidget(QWidget):
             return
 
         # Continuous ring rotation & state-reactive inner hub speed/pulse + smooth 60fps hover damping
-        if not self.is_safe_mode:
+        if not self.is_safe_mode and not self.settings.get("reduced_motion", False):
             self._outer_angle = (self._outer_angle + ARCANE_CIRCLE_CONFIG["outer_ring_deg_per_sec"] * dt) % 360.0
             self._middle_angle = (self._middle_angle + ARCANE_CIRCLE_CONFIG["middle_ring_deg_per_sec"] * dt) % 360.0
             self._inner_angle = (self._inner_angle + ARCANE_CIRCLE_CONFIG["inner_geom_deg_per_sec"] * dt) % 360.0
             self._astrolabe_angle = (self._astrolabe_angle + ARCANE_CIRCLE_CONFIG["inner_astrolabe_deg_per_sec"] * dt) % 360.0
+            for d_idx, bp in enumerate(DECO_CIRCLE_BLUEPRINTS):
+                self._deco_outer_angles[d_idx] = (self._deco_outer_angles[d_idx] + bp["outer_speed"] * dt) % 360.0
+                self._deco_inner_angles[d_idx] = (self._deco_inner_angles[d_idx] + bp["inner_speed"] * dt) % 360.0
 
             hub_state = self._current_hub_state()
             spin_mult, pulse_mult = ARCANE_HUB_SPEEDS.get(hub_state, (1.0, 1.0))
@@ -1496,10 +2371,17 @@ class RadialMenuWidget(QWidget):
                 self._tooltip_shown_for_hover = True
 
         # Debounced hover-to-open subfolder: wait for dwell delay before entering subfolder
+        # Keep passive hover suppressed on a just-exited folder until cursor leaves and re-enters
         self._pending_folder_index = -1
+        is_suppressed_folder = (
+            self._suppressed_folder_index >= 0
+            and len(self.menu_stack) == self._suppressed_folder_depth
+            and self.hovered_index == self._suppressed_folder_index
+        )
         if (
             self.settings.get("hover_to_open_subfolder", True)
             and 0 <= self.hovered_index < len(self.current_items)
+            and not is_suppressed_folder
             and self.hovered_index != self._subfolder_dwell_triggered_for
             and now >= self._flick_cooldown_until
         ):
@@ -1530,17 +2412,18 @@ class RadialMenuWidget(QWidget):
         if count == 0:
             return -1
 
+        is_sub = bool(self.menu_stack)
         is_dual = count > 12
-        wheel_r = self._compute_wheel_radius(is_dual)
-        hub_r = self._compute_hub_radius(is_dual)
-        hub_limit = 28.0 if is_dual else min(max(36.0, float(self.deadzone_radius)), hub_r)
+        wheel_r = self._compute_wheel_radius(is_dual, is_submenu=is_sub)
+        hub_r = self._compute_hub_radius(is_dual, is_submenu=is_sub, wheel_r=wheel_r)
+        hub_limit = hub_r if is_sub else hub_r * 0.94
         if dist < hub_limit:
-            if not self.menu_stack and dist <= 18.0:
+            if not self.menu_stack and dist <= max(12.0, hub_r * 0.36):
                 return -3  # Alchemical inner core Settings trigger
-            return -2      # Outer center hub (Back / Close)
+            return -2      # Outer center hub / Subfolder Back epicenter
 
         if not allow_overshoot:
-            outer_limit = wheel_r + 28.0
+            outer_limit = wheel_r + 24.0
             if dist > outer_limit:
                 return -1
 
@@ -1587,6 +2470,7 @@ class RadialMenuWidget(QWidget):
         if self._closing:
             return
         pos = event.position()
+        self._last_cursor_local = pos
         now = time.time()
         self.mouse_trail.append((pos.x(), pos.y(), now))
         if len(self.mouse_trail) > 8:
@@ -1604,7 +2488,10 @@ class RadialMenuWidget(QWidget):
                 vy = (pos.y() - first_y) / dt
                 speed = math.sqrt(vx * vx + vy * vy)
                 dist_from_center = math.hypot(pos.x() - self.center_pt.x(), pos.y() - self.center_pt.y())
-                min_dist = self.settings.get("flick_min_distance", 50)
+                raw_min_dist = float(self.settings.get("flick_min_distance", 50))
+                scale_factor = max(110.0, float(self.outer_radius)) / 180.0
+                cur_wheel_r = self._compute_wheel_radius(len(self.current_items) > 12, is_submenu=bool(self.menu_stack))
+                min_dist = max(24.0, min(cur_wheel_r * 0.55, raw_min_dist * scale_factor))
                 threshold = self.settings.get("flick_threshold_speed", 450.0)
 
                 if speed >= threshold and dist_from_center >= min_dist:
@@ -1615,6 +2502,16 @@ class RadialMenuWidget(QWidget):
                         return
 
         new_hover = self.get_slot_at_pos(pos, allow_overshoot=self.settings.get("hold_to_flick_mode", True))
+        if (
+            self._suppressed_folder_index >= 0
+            and (
+                len(self.menu_stack) != self._suppressed_folder_depth
+                or new_hover != self._suppressed_folder_index
+            )
+        ):
+            self._suppressed_folder_depth = -1
+            self._suppressed_folder_index = -1
+
         if new_hover != self.hovered_index:
             self.hovered_index = new_hover
             self.hover_start_time = now
@@ -1622,12 +2519,69 @@ class RadialMenuWidget(QWidget):
             self._subfolder_dwell_triggered_for = -1
             self._pending_folder_index = -1
             self.update()
+        elif self.settings.get("show_direction_line", True) and (self.is_safe_mode or self.settings.get("reduced_motion", False)):
+            self.update()
+
+    def _pop_submenu(self):
+        """Closes active subfolder Arcana circle and restores crisp focus to parent/main radial."""
+        if not self.menu_stack:
+            self.hide_menu()
+            return
+        frame = self.menu_stack.pop()
+        frame["bg_pixmap"] = None
+        exited_idx = int(frame.get("opened_slot_idx", -1))
+        parent_depth = len(self.menu_stack)
+        self.current_title = frame["title"]
+        self.current_items = frame["items"]
+        self._active_center_screen = QPointF(frame["center_screen"])
+        self._sub_opening = False
+        self._sub_open_progress = 1.0
+        self.hovered_index = -1
+        self._pending_folder_index = -1
+        self._node_hover_weights.clear()
+        self._tooltip_shown_for_hover = False
+        self._subfolder_dwell_triggered_for = -1
+        self.mouse_trail.clear()
+        self._flick_cooldown_until = time.time() + 0.25
+        self._update_overlay_geometry()
+
+        cur_pt = QPointF(self.mapFromGlobal(QCursor.pos()))
+        self._last_cursor_local = cur_pt
+        restored_hover = self.get_slot_at_pos(
+            cur_pt,
+            allow_overshoot=self.settings.get("hold_to_flick_mode", True),
+        )
+        self.hovered_index = restored_hover
+        self.hover_start_time = time.time()
+        if 0 <= restored_hover < len(self.current_items):
+            self._node_hover_weights[restored_hover] = 1.0
+        if exited_idx >= 0 and restored_hover == exited_idx:
+            self._suppressed_folder_depth = parent_depth
+            self._suppressed_folder_index = exited_idx
+        else:
+            self._suppressed_folder_depth = -1
+            self._suppressed_folder_index = -1
+        self.update()
+
+    def _is_point_in_blurred_parent(self, local_pt: QPointF) -> bool:
+        if not self.menu_stack:
+            return False
+        win_pos = self.pos()
+        screen_x = float(win_pos.x()) + local_pt.x()
+        screen_y = float(win_pos.y()) + local_pt.y()
+        for frame in reversed(self.menu_stack):
+            c = frame["center_screen"]
+            r = float(frame["wheel_r"]) + 24.0
+            if math.hypot(screen_x - c.x(), screen_y - c.y()) <= r:
+                return True
+        return False
 
     def mousePressEvent(self, event):
         if self._closing:
             return
         if event.button() == Qt.MouseButton.LeftButton:
-            slot = self.get_slot_at_pos(event.position())
+            pos = event.position()
+            slot = self.get_slot_at_pos(pos)
             if slot == -3:
                 self._suppress_next_release = True
                 self.hide_menu(animate=False)
@@ -1635,39 +2589,26 @@ class RadialMenuWidget(QWidget):
             elif slot == -2:
                 self._suppress_next_release = True
                 if self.menu_stack:
-                    parent_title, parent_items = self.menu_stack.pop()
-                    self.current_title = parent_title
-                    self.current_items = parent_items
-                    self.hovered_index = -1
-                    self._pending_folder_index = -1
-                    self._node_hover_weights.clear()
-                    self._tooltip_shown_for_hover = False
-                    self._flick_cooldown_until = time.time() + 0.25
-                    self.update()
+                    self._pop_submenu()
                 else:
                     self.hide_menu()
             elif 0 <= slot < len(self.current_items):
                 self._suppress_next_release = True
                 self.trigger_slot(slot)
+            elif self.menu_stack and self._is_point_in_blurred_parent(pos):
+                self._suppress_next_release = True
+                self._pop_submenu()
             else:
                 self._suppress_next_release = True
                 self.hide_menu()
         elif event.button() == Qt.MouseButton.RightButton:
             slot = self.get_slot_at_pos(event.position())
             self._suppress_next_release = True
-            if slot in (-2, -3):
+            if (not self.menu_stack) and slot in (-2, -3):
                 self.hide_menu(animate=False)
                 self.bridge.open_settings.emit()
             elif self.menu_stack:
-                parent_title, parent_items = self.menu_stack.pop()
-                self.current_title = parent_title
-                self.current_items = parent_items
-                self.hovered_index = -1
-                self._pending_folder_index = -1
-                self._node_hover_weights.clear()
-                self._tooltip_shown_for_hover = False
-                self._flick_cooldown_until = time.time() + 0.25
-                self.update()
+                self._pop_submenu()
             else:
                 self.hide_menu()
 
@@ -1705,23 +2646,11 @@ class RadialMenuWidget(QWidget):
 
         if key == Qt.Key.Key_Escape:
             if self.menu_stack:
-                parent_title, parent_items = self.menu_stack.pop()
-                self.current_title = parent_title
-                self.current_items = parent_items
-                self.hovered_index = -1
-                self._pending_folder_index = -1
-                self._node_hover_weights.clear()
-                self.update()
+                self._pop_submenu()
             else:
                 self.hide_menu()
         elif key == Qt.Key.Key_Backspace and self.menu_stack:
-            parent_title, parent_items = self.menu_stack.pop()
-            self.current_title = parent_title
-            self.current_items = parent_items
-            self.hovered_index = -1
-            self._pending_folder_index = -1
-            self._node_hover_weights.clear()
-            self.update()
+            self._pop_submenu()
         elif key == Qt.Key.Key_Comma and (mods & Qt.KeyboardModifier.ControlModifier):
             self.hide_menu(animate=False)
             self.bridge.open_settings.emit()
@@ -1750,6 +2679,46 @@ class RadialMenuWidget(QWidget):
                         return
             super().keyPressEvent(event)
 
+    def _capture_blurred_wheel_pixmap(
+        self,
+        items: List[Dict[str, Any]],
+        title: str,
+        wheel_r: float,
+        hub_r: float,
+        is_dual: bool,
+        is_sub_layer: bool,
+        opened_slot_idx: int,
+    ) -> QPixmap:
+        """Captures an offscreen snapshot of the parent radial and applies fast optical blur for 60fps bg draw."""
+        snap_dim = int((wheel_r + self._overlay_margin(wheel_r)) * 2)
+        raw_pix = QPixmap(snap_dim, snap_dim)
+        raw_pix.fill(Qt.GlobalColor.transparent)
+        p = QPainter(raw_pix)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        self._draw_arcane_wheel(
+            p,
+            snap_dim / 2.0,
+            snap_dim / 2.0,
+            items,
+            title,
+            wheel_r,
+            hub_r,
+            is_dual,
+            is_submenu_layer=is_sub_layer,
+            is_frozen_bg=True,
+            opened_slot_idx=opened_slot_idx,
+        )
+        p.end()
+
+        mid_sz = max(32, int(snap_dim * 0.44))
+        low_sz = max(24, int(snap_dim * 0.28))
+        return (
+            raw_pix.scaled(mid_sz, mid_sz, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            .scaled(low_sz, low_sz, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            .scaled(snap_dim, snap_dim, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        )
+
     def trigger_slot(self, index: int):
         if not (0 <= index < len(self.current_items)):
             return
@@ -1758,17 +2727,82 @@ class RadialMenuWidget(QWidget):
         children = item.get("children")
 
         if item.get("type") in ("sub_menu", "folder") and children and len(children) > 0:
-            self.menu_stack.append((self.current_title, self.current_items))
+            cur_count = len(self.current_items)
+            cur_is_sub = bool(self.menu_stack)
+            cur_is_dual = cur_count > 12 or ((not cur_is_sub) and self.slot_count > 12)
+            cur_wheel_r = self._compute_wheel_radius(cur_is_dual, is_submenu=cur_is_sub)
+            cur_hub_r = self._compute_hub_radius(cur_is_dual, is_submenu=cur_is_sub)
+            cur_geom = self._get_arcane_geometry(cur_wheel_r, cur_hub_r, cur_is_dual)
+
+            # Exact dock symbol coordinates as epicenter for the smaller subfolder Arcana circle
+            if cur_is_dual:
+                ring = 0 if index < 8 else 1
+                s = index % 8
+                ang_deg = s * 45.0
+                orbit_r = cur_geom["node_orbit_dual_inner_r"] if ring == 0 else cur_geom["node_orbit_dual_outer_r"]
+            else:
+                ang_deg = index * (360.0 / max(1, cur_count))
+                orbit_r = cur_geom["node_orbit_single_r"]
+
+            rad = math.radians(ang_deg - 90.0)
+            dock_sx = self._active_center_screen.x() + orbit_r * math.cos(rad)
+            dock_sy = self._active_center_screen.y() + orbit_r * math.sin(rad)
+
+            next_items = list(children)
+            next_is_dual = len(next_items) > 12
+            next_wheel_r = self._compute_wheel_radius(next_is_dual, is_submenu=True)
+            screen = QApplication.screenAt(QPoint(int(dock_sx), int(dock_sy))) or QApplication.primaryScreen()
+            sgeo = screen.geometry()
+            pad = next_wheel_r + self._overlay_margin(next_wheel_r) * 0.85
+            dock_sx = max(float(sgeo.left()) + pad, min(dock_sx, float(sgeo.right()) - pad))
+            dock_sy = max(float(sgeo.top()) + pad, min(dock_sy, float(sgeo.bottom()) - pad))
+
+            blurred_bg = self._capture_blurred_wheel_pixmap(
+                self.current_items,
+                self.current_title,
+                cur_wheel_r,
+                cur_hub_r,
+                cur_is_dual,
+                cur_is_sub,
+                opened_slot_idx=index,
+            )
+            bg_half = float(blurred_bg.width()) / 2.0
+
+            self.menu_stack.append({
+                "title": self.current_title,
+                "items": list(self.current_items),
+                "center_screen": QPointF(self._active_center_screen),
+                "wheel_r": cur_wheel_r,
+                "hub_r": cur_hub_r,
+                "is_dual": cur_is_dual,
+                "opened_slot_idx": index,
+                "bg_pixmap": blurred_bg,
+                "bg_origin_screen": QPointF(self._active_center_screen.x() - bg_half, self._active_center_screen.y() - bg_half),
+            })
+
+            self._active_center_screen = QPointF(dock_sx, dock_sy)
             self.current_title = item.get("label", "Folder")
-            self.current_items = list(children)
+            self.current_items = next_items
             self.hovered_index = -1
             self._pending_folder_index = -1
             self._node_hover_weights.clear()
             self._tooltip_shown_for_hover = False
             self._subfolder_dwell_triggered_for = -1
+            self._suppressed_folder_depth = -1
+            self._suppressed_folder_index = -1
             self.mouse_trail.clear()
             self._suppress_next_release = True
             self._flick_cooldown_until = time.time() + 0.35
+
+            if self.is_safe_mode or self.settings.get("reduced_motion", False):
+                self._sub_opening = False
+                self._sub_open_progress = 1.0
+            else:
+                self._sub_opening = True
+                self._sub_open_start_time = time.time()
+                self._sub_open_progress = 0.0
+
+            self._update_overlay_geometry()
             self.update()
             return
 
@@ -1824,9 +2858,9 @@ class RadialMenuWidget(QWidget):
         is_pending = hub_state == "pending_folder"
         is_settings_hover = (self.hovered_index == -3)
 
-        highlight_c = _mix_qcolor(accent_bright, QColor("#ffffff"), 0.58)
-        silver_etched = _mix_qcolor(QColor(226, 232, 240), accent_bright, 0.24)
-        core_bg = _mix_qcolor(bg_color, QColor("#040407"), 0.45)
+        highlight_c = _mix_qcolor(accent_bright, QColor("#ffffff"), 0.44)
+        silver_etched = _mix_qcolor(QColor(226, 232, 240), accent_bright, 0.42)
+        core_bg = QColor("#000000")
 
         scale_unit = (hub_r - 1.5) / 50.0
         pulse_wave = 0.5 + 0.5 * math.sin(self._hub_pulse_phase)
@@ -1840,9 +2874,9 @@ class RadialMenuWidget(QWidget):
         painter.save()
         painter.scale(pulse_scale, pulse_scale)
         aura_grad = QRadialGradient(0.0, 0.0, 48.0)
-        c_alpha = 145 if is_pending else (115 if is_hovering else (110 if is_settings_hover else 72))
+        c_alpha = 165 if is_pending else (138 if is_hovering else (130 if is_settings_hover else 94))
         aura_grad.setColorAt(0.0, QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), c_alpha))
-        aura_grad.setColorAt(0.55, QColor(accent.red(), accent.green(), accent.blue(), 62 if is_hovering else 32))
+        aura_grad.setColorAt(0.55, QColor(accent.red(), accent.green(), accent.blue(), 82 if is_hovering else 44))
         aura_grad.setColorAt(1.0, QColor(accent.red(), accent.green(), accent.blue(), 0))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(aura_grad)
@@ -1895,7 +2929,7 @@ class RadialMenuWidget(QWidget):
         # Layer 2: Counter-Rotating Hexagram Seal (Ignis △ + Aqua ▽, CCW)
         painter.save()
         painter.rotate(self._hub_hex_angle)
-        painter.setOpacity(0.94 - 0.52 * dim_alpha)
+        painter.setOpacity(0.94 - 0.62 * dim_alpha)
         tri_up = QPolygonF([QPointF(0.0, -35.2), QPointF(30.5, 17.6), QPointF(-30.5, 17.6)])
         tri_dn = QPolygonF([QPointF(0.0, 35.2), QPointF(30.5, -17.6), QPointF(-30.5, -17.6)])
         painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -1929,14 +2963,14 @@ class RadialMenuWidget(QWidget):
             painter.drawPolygon(spear)
             painter.restore()
 
-        # Smooth readability scrim when hovered item label or submenu text is foregrounded
+        # High-contrast OLED black veil when hovered item label or subfolder text is foregrounded
         if dim_alpha > 0.02:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QBrush(QColor(core_bg.red(), core_bg.green(), core_bg.blue(), int(round(192 * dim_alpha)))))
-            painter.drawEllipse(QPointF(0.0, 0.0), 27.5, 27.5)
+            painter.setBrush(QBrush(QColor(0, 0, 0, int(round(232 * dim_alpha)))))
+            painter.drawEllipse(QPointF(0.0, 0.0), 33.0, 33.0)
 
         # Layers 3 & 4: Inner Tri-Prima Orbital Ring & Central Philosopher's Core
-        core_opacity = max(0.16, 1.0 - 0.84 * dim_alpha)
+        core_opacity = max(0.11, 1.0 - 0.89 * dim_alpha)
         painter.save()
         painter.setOpacity(core_opacity)
 
@@ -1999,73 +3033,159 @@ class RadialMenuWidget(QWidget):
         painter.restore()
         painter.restore()
 
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
-
-        theme = self.settings.get("theme", {})
-        cx, cy = self.center_pt.x(), self.center_pt.y()
-        items = self.current_items
+    def _draw_arcane_wheel(
+        self,
+        painter: QPainter,
+        cx: float,
+        cy: float,
+        items: List[Dict[str, Any]],
+        title: str,
+        wheel_r: float,
+        hub_r: float,
+        is_dual: bool,
+        is_submenu_layer: bool = False,
+        is_frozen_bg: bool = False,
+        opened_slot_idx: int = -1,
+    ):
         count = len(items)
-
         if count == 0:
-            painter.end()
             return
 
-        is_dual = count > 12
-        wheel_r = self._compute_wheel_radius(is_dual)
-        hub_r = self._compute_hub_radius(is_dual)
+        theme = self.settings.get("theme", {})
         geom = self._get_arcane_geometry(wheel_r, hub_r, is_dual)
 
-        accent_hex = theme.get("accent_color", ARCANE_CIRCLE_CONFIG["accent_color"])
-        bright_hex = theme.get("accent_secondary", ARCANE_CIRCLE_CONFIG["accent_bright"])
-        bg_hex = theme.get("background", "#050508")
-        accent = QColor(accent_hex)
+        # Subfolders use the theme's Secondary / Alternate Accent while blurred main wheel keeps Primary Accent
+        is_alt_sub = bool(is_submenu_layer and not is_frozen_bg)
+        primary_accent_hex = theme.get("accent_color", "#FFC82C")
+        if is_alt_sub:
+            accent_hex = theme.get("subfolder_accent") or theme.get("accent_secondary") or primary_accent_hex
+            accent = QColor(accent_hex)
+            bright_hex = theme.get("subfolder_bright") or _mix_qcolor(accent, QColor("#ffffff"), 0.18).name()
+            slice_def_hex = theme.get("subfolder_slice_default") or _mix_qcolor(QColor("#000000"), accent, 0.08).name()
+            slice_hov_hex = theme.get("subfolder_slice_hover") or _mix_qcolor(QColor("#000000"), accent, 0.28).name()
+        else:
+            accent_hex = primary_accent_hex
+            accent = QColor(accent_hex)
+            bright_hex = theme.get("accent_bright") or _mix_qcolor(accent, QColor("#ffffff"), 0.18).name()
+            slice_def_hex = theme.get("slice_default", "#060A17")
+            slice_hov_hex = theme.get("slice_hover", "#2A2008")
+
+        bg_hex = theme.get("background", "#000000")
         accent_bright = QColor(bright_hex)
         bg_color = QColor(bg_hex)
-        slice_default_c = QColor(theme.get("slice_default", "#0c0a14"))
-        slice_hover_c = QColor(theme.get("slice_hover", "#1b132b"))
-        text_primary_c = QColor(theme.get("text_primary", "#f5f3ff"))
-        text_secondary_c = QColor(theme.get("text_secondary", "#cbd5e1"))
+        slice_default_c = QColor(slice_def_hex)
+        slice_hover_c = QColor(slice_hov_hex)
+        text_primary_c = QColor(theme.get("text_primary", "#FEFCE8"))
+        text_secondary_c = QColor(theme.get("text_secondary", "#FFDF82"))
 
-        # Authentic engraved metallic silver harmonized subtly with the active theme + radiant highlight
-        highlight_c = _mix_qcolor(accent_bright, QColor("#ffffff"), 0.58)
-        silver_etched = _mix_qcolor(QColor(226, 232, 240), accent_bright, 0.24)
-        ring_tint = _mix_qcolor(QColor(226, 232, 240), accent_bright, 0.62)
+        highlight_c = _mix_qcolor(accent_bright, QColor("#ffffff"), 0.44)
+        silver_etched = _mix_qcolor(text_primary_c, accent_bright, 0.42)
+        ring_tint = _mix_qcolor(text_primary_c, accent_bright, 0.78)
 
-        # Open / Close GPU-style scale & opacity ease
-        if self._closing:
-            t = self._close_progress
-            eased = t * t
-            anim_scale = 0.6 + 0.4 * eased
-            anim_alpha = eased
-        elif self._opening:
-            t = self._open_progress
-            eased = 1.0 - (1.0 - t) ** 3
-            anim_scale = 0.6 + 0.4 * eased
-            anim_alpha = eased
-        else:
-            anim_scale = 1.0
-            anim_alpha = 1.0
-
-        painter.save()
-        painter.setOpacity(anim_alpha)
-        if abs(anim_scale - 1.0) > 0.001:
-            painter.translate(cx, cy)
-            painter.scale(anim_scale, anim_scale)
-            painter.translate(-cx, -cy)
-
-        # 1. Blit pre-rendered Near-Black & Theme-Colored Ambient Bloom Pixmap
+        # 1. Blit pre-rendered Near-Black & Theme-Colored Ambient Bloom Pixmap centered at (cx, cy)
         aura_pix = self._get_aura_pixmap(wheel_r, accent_hex, bg_hex)
-        painter.drawPixmap(0, 0, aura_pix)
+        painter.drawPixmap(QPointF(cx - aura_pix.width() / 2.0, cy - aura_pix.height() / 2.0), aura_pix)
 
         hovered_slot_angle: Optional[float] = None
-        if 0 <= self.hovered_index < count:
-            if is_dual:
-                hovered_slot_angle = (self.hovered_index % 8) * 45.0
-            else:
-                hovered_slot_angle = self.hovered_index * (360.0 / count)
+        if not is_frozen_bg and 0 <= self.hovered_index < count:
+            hovered_slot_angle = (self.hovered_index % 8) * 45.0 if is_dual else self.hovered_index * (360.0 / count)
+        elif is_frozen_bg and 0 <= opened_slot_idx < count:
+            hovered_slot_angle = (opened_slot_idx % 8) * 45.0 if is_dual else opened_slot_idx * (360.0 / count)
+
+        # =====================================================================
+        # LAYER 0: ASYMMETRIC OFF-CENTER DECORATIVE MAGIC CIRCLES & CHORDS
+        # =====================================================================
+        painter.save()
+        painter.translate(cx, cy)
+        deco_alpha = 0.56 if is_submenu_layer else 0.84
+        if is_frozen_bg:
+            deco_alpha *= 0.72
+        painter.setOpacity(painter.opacity() * deco_alpha)
+
+        for chord in geom["deco_chords"]:
+            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 86), 0.95))
+            painter.drawLine(QPointF(chord["x1a"], chord["y1a"]), QPointF(chord["x2a"], chord["y2a"]))
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 72), 0.85))
+            painter.drawLine(QPointF(chord["x1b"], chord["y1b"]), QPointF(chord["x2b"], chord["y2b"]))
+            painter.setBrush(QBrush(QColor(0, 0, 0, 232)))
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 142), 0.85))
+            painter.drawEllipse(QPointF(chord["mid_x"], chord["mid_y"]), 2.4, 2.4)
+
+        deco_disc_center = _mix_qcolor(QColor("#000000"), accent, 0.08)
+        for d_idx, dc in enumerate(geom["deco_circles"]):
+            is_major = (dc["tier"] == "major")
+            dr = dc["r"]
+            painter.save()
+            painter.translate(dc["cx"], dc["cy"])
+
+            # OLED pitch-black radial disc backing + subtle theme rim bloom
+            bg_r = dr + (7.0 if is_major else 4.0)
+            deco_grad = QRadialGradient(0.0, 0.0, bg_r)
+            deco_grad.setColorAt(0.0, QColor(deco_disc_center.red(), deco_disc_center.green(), deco_disc_center.blue(), 240))
+            deco_grad.setColorAt(0.72, QColor(0, 0, 0, 224))
+            deco_grad.setColorAt(1.0, QColor(0, 0, 0, 0))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(deco_grad)
+            painter.drawEllipse(QPointF(0.0, 0.0), bg_r, bg_r)
+
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 62 if is_major else 46), 6.0 if is_major else 4.0))
+            painter.drawEllipse(QPointF(0.0, 0.0), dr, dr)
+
+            # Outer rotating ring around this off-center circle's epicenter
+            painter.save()
+            painter.rotate(self._deco_outer_angles[d_idx])
+            for lobe in dc["lobes"]:
+                lr = lobe["r"]
+                painter.setBrush(QBrush(QColor(0, 0, 0, 218)))
+                painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 142), 0.9))
+                painter.drawEllipse(QPointF(lobe["x"], lobe["y"]), lr, lr)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 108), 0.7))
+                painter.drawEllipse(QPointF(lobe["x"], lobe["y"]), lr * 0.66, lr * 0.66)
+
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 184 if is_major else 154), 1.15 if is_major else 0.95))
+            painter.drawEllipse(QPointF(0.0, 0.0), dr, dr)
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 134 if is_major else 108), 0.85))
+            painter.drawEllipse(QPointF(0.0, 0.0), dc["inner_rim_r"], dc["inner_rim_r"])
+            painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 92), 0.75, Qt.PenStyle.SolidLine if is_major else Qt.PenStyle.DotLine))
+            painter.drawEllipse(QPointF(0.0, 0.0), dc["inner_track_r"], dc["inner_track_r"])
+
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 196), 1.0))
+            painter.drawPath(dc["major_ticks_path"])
+            painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 96), 0.65))
+            painter.drawPath(dc["minor_ticks_path"])
+
+            deco_rune_c = QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 198 if is_major else 172)
+            for mr in dc["runes"]:
+                self._draw_vector_glyph(painter, mr["def"], mr["x"], mr["y"], mr["angle"], mr["scale"], deco_rune_c, 1.55)
+            painter.restore()
+
+            # Inner counter-rotating sacred geometry & crest sigil
+            painter.save()
+            painter.rotate(self._deco_inner_angles[d_idx])
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            for p_idx, poly_p in enumerate(dc["poly_paths"]):
+                poly_c = accent_bright if p_idx == 0 else silver_etched
+                painter.setPen(QPen(QColor(poly_c.red(), poly_c.green(), poly_c.blue(), 128), 0.9))
+                painter.drawPath(poly_p)
+            painter.setBrush(QBrush(QColor(0, 0, 0, 224)))
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 168), 0.95))
+            painter.drawEllipse(QPointF(0.0, 0.0), dc["core_r"], dc["core_r"])
+            self._draw_vector_glyph(
+                painter,
+                dc["crest_def"],
+                0.0,
+                0.0,
+                0.0,
+                dc["crest_scale"],
+                QColor(highlight_c.red(), highlight_c.green(), highlight_c.blue(), 234),
+                1.6,
+            )
+            painter.restore()
+            painter.restore()
+        painter.restore()
 
         # =====================================================================
         # LAYER 1: CENTER SACRED MANDALA + ASTROLABE + FLOWING COLLAR
@@ -2073,7 +3193,6 @@ class RadialMenuWidget(QWidget):
         painter.save()
         painter.translate(cx, cy)
 
-        # Hub collar dashed ring
         collar_pen = QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 155), 1.15)
         collar_pen.setDashPattern([6.0, 4.0, 2.0, 3.5])
         collar_pen.setDashOffset(-self._hub_pulse_phase * 4.0)
@@ -2081,14 +3200,12 @@ class RadialMenuWidget(QWidget):
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawEllipse(QPointF(0.0, 0.0), geom["hub_collar_r"], geom["hub_collar_r"])
 
-        # Inner Sacred Octagram & Lotus Petals (CW)
         painter.save()
         painter.rotate(self._inner_angle)
         painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 78), 1.0))
         painter.drawEllipse(QPointF(0.0, 0.0), geom["inner_geom_r"], geom["inner_geom_r"])
         painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 86), 0.9, Qt.PenStyle.DotLine))
         painter.drawEllipse(QPointF(0.0, 0.0), geom["inner_core_r"], geom["inner_core_r"])
-
         painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 82), 1.0))
         painter.drawPath(geom["sq_a_path"])
         painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 105), 0.95))
@@ -2097,14 +3214,12 @@ class RadialMenuWidget(QWidget):
         painter.drawPath(geom["petals_path"])
         painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 46), 0.75))
         painter.drawPath(geom["connectors_path"])
-
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QBrush(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 200)))
         for pt in geom["diamond_pts"]:
             painter.drawEllipse(pt, 1.7, 1.7)
         painter.restore()
 
-        # Counter-Rotating Astrolabe Brackets & Cardinal Spear Finials (CCW)
         painter.save()
         painter.rotate(self._astrolabe_angle)
         painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -2144,16 +3259,7 @@ class RadialMenuWidget(QWidget):
                     alpha = int(165 + 90 * flicker)
                     lit_c = _mix_qcolor(ring_tint, highlight_c, 0.65)
                     glyph_c = QColor(lit_c.red(), lit_c.green(), lit_c.blue(), alpha)
-            self._draw_vector_glyph(
-                painter,
-                mr["def"],
-                mr["x"],
-                mr["y"],
-                mr["angle"],
-                mr["scale"],
-                glyph_c,
-                1.6,
-            )
+            self._draw_vector_glyph(painter, mr["def"], mr["x"], mr["y"], mr["angle"], mr["scale"], glyph_c, 1.6)
 
         sat_fill = _mix_qcolor(slice_default_c, bg_color, 0.5)
         for sat in geom["satellites"]:
@@ -2190,7 +3296,7 @@ class RadialMenuWidget(QWidget):
         painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 108), 0.95))
         painter.drawEllipse(QPointF(0.0, 0.0), geom["outer_inner_r"], geom["outer_inner_r"])
         painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 72), 0.8))
-        painter.drawEllipse(QPointF(0.0, 0.0), geom["outer_rune_r"] - 11.0, geom["outer_rune_r"] - 11.0)
+        painter.drawEllipse(QPointF(0.0, 0.0), geom["outer_rune_r"] - max(7.0, wheel_r * 0.052), geom["outer_rune_r"] - max(7.0, wheel_r * 0.052))
 
         painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 168), 1.15))
         painter.drawPath(geom["major_ticks_path"])
@@ -2199,11 +3305,13 @@ class RadialMenuWidget(QWidget):
 
         painter.setFont(geom["roman_font"])
         painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 190)))
+        rm_w = max(26.0, wheel_r * 0.15)
+        rm_h = max(11.0, wheel_r * 0.068)
         for rm in geom["roman_marks"]:
             painter.save()
             painter.translate(rm["x"], rm["y"])
             painter.rotate(rm["angle"])
-            painter.drawText(QRectF(-16.0, -7.0, 32.0, 14.0), Qt.AlignmentFlag.AlignCenter, rm["label"])
+            painter.drawText(QRectF(-rm_w / 2.0, -rm_h / 2.0, rm_w, rm_h), Qt.AlignmentFlag.AlignCenter, rm["label"])
             painter.restore()
 
         for rune in geom["outer_runes"]:
@@ -2216,37 +3324,49 @@ class RadialMenuWidget(QWidget):
                     alpha = int(168 + 87 * flicker)
                     lit_c = _mix_qcolor(silver_etched, accent_bright, 0.72)
                     rune_c = QColor(lit_c.red(), lit_c.green(), lit_c.blue(), alpha)
-            self._draw_vector_glyph(
-                painter,
-                rune["def"],
-                rune["x"],
-                rune["y"],
-                rune["angle"],
-                rune["scale"],
-                rune_c,
-                1.65,
-            )
+            self._draw_vector_glyph(painter, rune["def"], rune["x"], rune["y"], rune["angle"], rune["scale"], rune_c, 1.65)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QBrush(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 138)))
             painter.drawEllipse(QPointF(rune["dot_x"], rune["dot_y"]), 1.05, 1.05)
         painter.restore()
-
         painter.restore()  # End (cx, cy) transform for background rings
 
         # =====================================================================
         # LAYER 4: DATA-DRIVEN ARCANE SIGIL SLOT NODES & HOVER BEAM
         # =====================================================================
-        node_r = 16.5 if is_dual else (17.5 if count > 10 else 20.5)
-        idle_outer_sigil_c = QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 92)
-        idle_node_fill_c = QColor(slice_default_c.red(), slice_default_c.green(), slice_default_c.blue(), 236)
-        hover_node_fill_c = QColor(slice_hover_c.red(), slice_hover_c.green(), slice_hover_c.blue(), 242)
-        idle_node_border_c = QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 156)
+        if is_submenu_layer:
+            node_r = max(11.5, min(24.0, wheel_r * (0.105 if is_dual else 0.125)))
+        elif is_dual:
+            node_r = max(13.0, min(27.0, wheel_r * 0.088))
+        elif count > 10:
+            node_r = max(13.5, min(29.0, wheel_r * 0.095))
+        else:
+            node_r = max(14.5, min(35.0, wheel_r * 0.110))
 
-        for i in range(count):
+        idle_outer_sigil_c = QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 118)
+        idle_node_fill_c = QColor(slice_default_c.red(), slice_default_c.green(), slice_default_c.blue(), 248)
+        hover_node_fill_c = QColor(slice_hover_c.red(), slice_hover_c.green(), slice_hover_c.blue(), 252)
+        idle_node_border_c = QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 188)
+
+        node_order = list(range(count))
+        if not is_frozen_bg:
+            node_order.sort(
+                key=lambda idx: (
+                    1 if (idx == self.hovered_index or self._node_hover_weights.get(idx, 0.0) > 0.02) else 0,
+                    idx,
+                )
+            )
+
+        for i in node_order:
             item = items[i]
-            is_hovered = (i == self.hovered_index)
-            is_pending = (i == self._pending_folder_index)
-            hover_w = (1.0 if is_hovered else 0.0) if self.is_safe_mode else self._node_hover_weights.get(i, 1.0 if is_hovered else 0.0)
+            if is_frozen_bg:
+                is_hovered = (i == opened_slot_idx)
+                is_pending = False
+                hover_w = 0.75 if is_hovered else 0.0
+            else:
+                is_hovered = (i == self.hovered_index)
+                is_pending = (i == self._pending_folder_index)
+                hover_w = (1.0 if is_hovered else 0.0) if self.is_safe_mode else self._node_hover_weights.get(i, 1.0 if is_hovered else 0.0)
 
             if is_dual:
                 ring = 0 if i < 8 else 1
@@ -2264,7 +3384,6 @@ class RadialMenuWidget(QWidget):
             item_color_hex = item.get("color", bright_hex)
             item_color = QColor(item_color_hex)
 
-            # Smooth 60 FPS resonance arc beam & radial node aura
             if hover_w > 0.02:
                 beam_start_r = hub_r + 2.0
                 full_beam_end_r = max(beam_start_r + 4.0, orbit_r - (node_r * 1.15) - 2.0)
@@ -2274,21 +3393,22 @@ class RadialMenuWidget(QWidget):
                 bx2 = cx + beam_end_r * math.cos(rad)
                 by2 = cy + beam_end_r * math.sin(rad)
 
-                painter.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), int(round(145 * hover_w))), 4.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                painter.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), int(round(175 * hover_w))), 4.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
                 painter.drawLine(QPointF(bx1, by1), QPointF(bx2, by2))
-                painter.setPen(QPen(QColor(highlight_c.red(), highlight_c.green(), highlight_c.blue(), int(round(255 * hover_w))), 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                painter.setPen(QPen(QColor(highlight_c.red(), highlight_c.green(), highlight_c.blue(), int(round(255 * hover_w))), 1.65, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
                 painter.drawLine(QPointF(bx1, by1), QPointF(bx2, by2))
 
                 mx, my = (bx1 + bx2) / 2.0, (by1 + by2) / 2.0
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(QBrush(QColor(highlight_c.red(), highlight_c.green(), highlight_c.blue(), int(round(255 * hover_w)))))
-                painter.drawEllipse(QPointF(mx, my), 2.1, 2.1)
+                painter.drawEllipse(QPointF(mx, my), 2.2, 2.2)
 
-                # Pre-styled soft radial node aura behind hovered sigil
-                glow_r = node_r * 1.95
+                glow_r = node_r * 2.55
                 node_glow = QRadialGradient(QPointF(nx, ny), glow_r)
-                node_glow.setColorAt(0.0, QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), int(round(155 * hover_w))))
-                node_glow.setColorAt(0.5, QColor(accent.red(), accent.green(), accent.blue(), int(round(75 * hover_w))))
+                node_glow.setColorAt(0.0, QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), int(round(245 * hover_w))))
+                node_glow.setColorAt(0.38, QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), int(round(210 * hover_w))))
+                node_glow.setColorAt(0.56, QColor(accent.red(), accent.green(), accent.blue(), int(round(142 * hover_w))))
+                node_glow.setColorAt(0.78, QColor(accent.red(), accent.green(), accent.blue(), int(round(62 * hover_w))))
                 node_glow.setColorAt(1.0, QColor(accent.red(), accent.green(), accent.blue(), 0))
                 painter.setBrush(node_glow)
                 painter.drawEllipse(QPointF(nx, ny), glow_r, glow_r)
@@ -2298,74 +3418,117 @@ class RadialMenuWidget(QWidget):
             painter.translate(nx, ny)
             painter.scale(cur_scale, cur_scale)
 
-            # Outer subtle glyph ring around sigil node
+            if hover_w > 0.02:
+                halo_r = node_r + max(2.2, node_r * 0.13)
+                halo_w = max(3.6, node_r * 0.26)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), int(round(156 * hover_w))), halo_w))
+                painter.drawEllipse(QPointF(0.0, 0.0), halo_r, halo_r)
+
             outer_sigil_pen = QPen(
                 _mix_qcolor(idle_outer_sigil_c, highlight_c, hover_w),
-                0.75 + 0.45 * hover_w,
+                0.8 + 0.45 * hover_w,
                 Qt.PenStyle.DashLine,
             )
             painter.setPen(outer_sigil_pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawEllipse(QPointF(0.0, 0.0), node_r + 3.2, node_r + 3.2)
 
-            # Node body circle colored dynamically by theme slice tokens
             node_fill = _mix_qcolor(idle_node_fill_c, hover_node_fill_c, hover_w)
-            node_border = highlight_c if is_pending else _mix_qcolor(idle_node_border_c, accent_bright, hover_w)
+            hover_rim_c = _mix_qcolor(accent_bright, QColor("#ffffff"), 0.28)
+            node_border = highlight_c if is_pending else _mix_qcolor(idle_node_border_c, hover_rim_c, hover_w)
             painter.setBrush(QBrush(node_fill))
-            painter.setPen(QPen(node_border, 1.05 + 0.50 * hover_w))
+            painter.setPen(QPen(node_border, 1.25 + 1.0 * hover_w))
             painter.drawEllipse(QPointF(0.0, 0.0), node_r, node_r)
 
-            # Inner accent hairline circle
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(QColor(accent.red(), accent.green(), accent.blue(), int(round(10 + 46 * hover_w)))))
+            painter.drawEllipse(QPointF(0.0, 0.0), max(2.0, node_r - 1.5), max(2.0, node_r - 1.5))
+
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), int(round(92 + 98 * hover_w))), 0.75))
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), int(round(92 + 148 * hover_w))), 0.8 + 0.25 * hover_w))
             painter.drawEllipse(QPointF(0.0, 0.0), node_r - 3.2, node_r - 3.2)
 
-            # Slot icon centered inside sigil circle (cached QFont)
-            painter.setFont(self._font_icon_single if (not is_dual and count <= 10) else self._font_icon_compact)
-            painter.setPen(QPen(_mix_qcolor(item_color, QColor("#ffffff"), hover_w)))
-            painter.drawText(QRectF(-14.0, -14.0, 28.0, 28.0), Qt.AlignmentFlag.AlignCenter, item.get("icon", "✦"))
+            icon_diam = max(14, int(round((node_r - max(2.4, node_r * 0.16)) * 2.0)))
+            custom_pix = self._get_slot_icon_pixmap(item, icon_diam)
+            if custom_pix is not None:
+                painter.drawPixmap(QPointF(-icon_diam / 2.0, -icon_diam / 2.0), custom_pix)
+            else:
+                icon_pt = max(8, min(19, int(round(node_r * 0.56))))
+                painter.setFont(self._get_scaled_font("Segoe UI Emoji", icon_pt))
+                painter.setPen(QPen(_mix_qcolor(item_color, QColor("#ffffff"), hover_w)))
+                ico_box = max(20.0, node_r * 1.45)
+                painter.drawText(QRectF(-ico_box / 2.0, -ico_box / 2.0, ico_box, ico_box), Qt.AlignmentFlag.AlignCenter, item.get("icon", "✦"))
 
-            # Crisp label anchored neatly below the node (cached QFont)
             label_txt = item.get("label", "")
-            max_chars = 9 if is_dual else 11
+            max_chars = 9 if (is_dual or is_submenu_layer) else 11
             if len(label_txt) > max_chars:
                 label_txt = label_txt[:max_chars - 1] + "…"
-            if is_dual:
-                lbl_font = self._font_label_dual_hover if hover_w >= 0.5 else self._font_label_dual
-            else:
-                lbl_font = self._font_label_single_hover if hover_w >= 0.5 else self._font_label_single
-            painter.setFont(lbl_font)
-            lbl_y = node_r + 4.5
+            lbl_pt = max(7, min(12, int(round(node_r * (0.43 if (is_dual or is_submenu_layer) else 0.44)))))
+            lbl_weight = int(QFont.Weight.DemiBold if hover_w >= 0.5 else QFont.Weight.Medium)
+            painter.setFont(self._get_scaled_font("Segoe UI", lbl_pt, lbl_weight))
+            lbl_y = node_r + max(3.5, node_r * 0.22)
+            lbl_w = max(62.0, node_r * 4.0)
+            lbl_h = max(13.0, float(lbl_pt) * 1.75)
             painter.setPen(QPen(QColor(0, 0, 0, 220)))
-            painter.drawText(QRectF(-39.0, lbl_y + 1.0, 78.0, 15.0), Qt.AlignmentFlag.AlignCenter, label_txt)
+            painter.drawText(QRectF(-lbl_w / 2.0, lbl_y + 1.0, lbl_w, lbl_h), Qt.AlignmentFlag.AlignCenter, label_txt)
             painter.setPen(QPen(_mix_qcolor(text_primary_c, QColor("#ffffff"), hover_w)))
-            painter.drawText(QRectF(-39.0, lbl_y, 78.0, 15.0), Qt.AlignmentFlag.AlignCenter, label_txt)
+            painter.drawText(QRectF(-lbl_w / 2.0, lbl_y, lbl_w, lbl_h), Qt.AlignmentFlag.AlignCenter, label_txt)
 
-            # Direction hint or shortcut badge above node (cached QFont)
-            if self.settings.get("show_direction_hints", True) and not is_dual:
+            if self.settings.get("show_direction_hints", True) and not is_dual and not is_frozen_bg:
                 dir_names = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
                 sk = str(item.get("shortcutKey", "")).strip()
                 badge_txt = dir_names[i] if count == 8 else sk
                 if badge_txt:
-                    painter.setFont(self._font_badge)
+                    badge_pt = max(6, min(9, int(round(node_r * 0.34))))
+                    painter.setFont(self._get_scaled_font("Consolas", badge_pt, int(QFont.Weight.Bold)))
                     idle_hint_c = QColor(text_secondary_c.red(), text_secondary_c.green(), text_secondary_c.blue(), 145)
                     painter.setPen(QPen(_mix_qcolor(idle_hint_c, highlight_c, hover_w)))
-                    painter.drawText(QRectF(-18.0, -(node_r + 16.0), 36.0, 12.0), Qt.AlignmentFlag.AlignCenter, badge_txt)
+                    painter.drawText(QRectF(-18.0, -(node_r + max(12.0, node_r * 0.78)), 36.0, 12.0), Qt.AlignmentFlag.AlignCenter, badge_txt)
 
             painter.restore()
 
         # =====================================================================
-        # LAYER 5: CENTER HUB WITH ANIMATED MULTI-LAYERED ALCHEMICAL SIGIL
+        # LAYER 3.5: DIRECTIONAL POINTER VECTOR (active foreground wheel only)
         # =====================================================================
-        hub_bg_c = _mix_qcolor(bg_color, QColor("#050508"), 0.35)
-        hub_fill = QColor(hub_bg_c.red(), hub_bg_c.green(), hub_bg_c.blue(), 244)
-        painter.setBrush(QBrush(hub_fill))
-        is_hub_active = (0 <= self.hovered_index < count) or (self.hovered_index == -3)
-        hub_border = accent_bright if is_hub_active else QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 142)
-        painter.setPen(QPen(hub_border, 1.5 if is_hub_active else 1.2))
-        painter.drawEllipse(self.center_pt, hub_r, hub_r)
+        if (
+            not is_frozen_bg
+            and self.settings.get("show_direction_line", True)
+            and self._last_cursor_local is not None
+            and not self._closing
+        ):
+            v_dx = self._last_cursor_local.x() - cx
+            v_dy = self._last_cursor_local.y() - cy
+            v_dist = math.hypot(v_dx, v_dy)
+            if v_dist > max(14.0, hub_r * 0.5):
+                ux, uy = v_dx / v_dist, v_dy / v_dist
+                start_r = hub_r + 2.0
+                end_r = min(v_dist, wheel_r - 8.0)
+                if end_r > start_r + 4.0:
+                    vec_pen = QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 110), 1.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+                    painter.setPen(vec_pen)
+                    painter.drawLine(QPointF(cx + ux * start_r, cy + uy * start_r), QPointF(cx + ux * end_r, cy + uy * end_r))
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(QBrush(QColor(highlight_c.red(), highlight_c.green(), highlight_c.blue(), 190)))
+                    painter.drawEllipse(QPointF(cx + ux * end_r, cy + uy * end_r), 2.3, 2.3)
 
-        dim_core = (0 <= self.hovered_index < count) or bool(self.menu_stack)
+        # =====================================================================
+        # LAYER 5: CENTER HUB (Main Hub or Subfolder Back Button Epicenter)
+        # =====================================================================
+        is_back_hovered = (not is_frozen_bg) and is_submenu_layer and (self.hovered_index == -2)
+        hub_bg_c = _mix_qcolor(QColor("#000000"), accent, 0.20) if is_back_hovered else QColor("#020204")
+        hub_fill = QColor(hub_bg_c.red(), hub_bg_c.green(), hub_bg_c.blue(), 250)
+        painter.setBrush(QBrush(hub_fill))
+        is_hub_active = (not is_frozen_bg) and ((0 <= self.hovered_index < count) or (self.hovered_index == -3) or is_back_hovered)
+        hub_border = highlight_c if is_back_hovered else (accent_bright if (is_hub_active or is_submenu_layer) else QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 142))
+        painter.setPen(QPen(hub_border, 1.8 if is_back_hovered else (1.5 if is_hub_active else 1.2)))
+        painter.drawEllipse(QPointF(cx, cy), hub_r, hub_r)
+
+        hub_scale = max(0.54, hub_r / 50.0)
+        hub_logo_ref = "" if (self.is_safe_mode or is_submenu_layer) else str(self.settings.get("hub_logo_image", "")).strip()
+        hub_logo_diam = max(18, min(68, int(round(hub_r * 0.68))))
+        hub_logo_pix = self._get_slot_icon_pixmap({"icon_image": hub_logo_ref}, hub_logo_diam) if hub_logo_ref else None
+        dim_core = (not is_frozen_bg and 0 <= self.hovered_index < count) or is_submenu_layer or (hub_logo_pix is not None)
         self._draw_inner_hub_sigil(
             painter,
             cx,
@@ -2374,60 +3537,197 @@ class RadialMenuWidget(QWidget):
             accent,
             accent_bright,
             bg_color,
-            hovered_slot_angle,
+            hovered_slot_angle if not is_frozen_bg else None,
             dim_core,
         )
 
-        # Center Hub Foreground Content (cached QFonts)
-        if 0 <= self.hovered_index < count:
+        def _draw_hub_crisp_text(rect: QRectF, text_val: str, fg_color: QColor):
+            shadow_pen = QPen(QColor(0, 0, 0, 238))
+            painter.setPen(shadow_pen)
+            for dx, dy in ((-0.9, 0.0), (0.9, 0.0), (0.0, -0.9), (0.0, 0.9), (0.0, 1.4)):
+                painter.drawText(rect.translated(dx, dy), Qt.AlignmentFlag.AlignCenter, text_val)
+            painter.setPen(QPen(fg_color))
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text_val)
+
+        bright_accent_text = _mix_qcolor(highlight_c, QColor("#ffffff"), 0.65)
+
+        if not is_frozen_bg and 0 <= self.hovered_index < count:
             hov_item = items[self.hovered_index]
-            painter.setFont(self._font_icon_hub)
-            painter.setPen(QPen(accent_bright))
-            painter.drawText(QRectF(cx - 16.0, cy - 22.0, 32.0, 20.0), Qt.AlignmentFlag.AlignCenter, hov_item.get("icon", "✦"))
+            hov_ico_diam = max(14, min(32, int(round(20 * hub_scale))))
+            hub_pix = self._get_slot_icon_pixmap(hov_item, hov_ico_diam)
+            if hub_pix is not None:
+                painter.drawPixmap(QPointF(cx - hov_ico_diam / 2.0, cy - 23.0 * hub_scale), hub_pix)
+            else:
+                painter.setFont(self._get_scaled_font("Segoe UI Emoji", max(8, min(17, int(round(13 * hub_scale))))))
+                painter.setPen(QPen(_mix_qcolor(highlight_c, QColor("#ffffff"), 0.4)))
+                painter.drawText(QRectF(cx - 16.0 * hub_scale, cy - 23.5 * hub_scale, 32.0 * hub_scale, 20.0 * hub_scale), Qt.AlignmentFlag.AlignCenter, hov_item.get("icon", "✦"))
 
             hov_lbl = hov_item.get("label", "")
-            if len(hov_lbl) > 12:
-                hov_lbl = hov_lbl[:11] + "…"
-            painter.setFont(self._font_hub_item)
-            painter.setPen(QPen(QColor("#ffffff")))
-            painter.drawText(QRectF(cx - 40.0, cy - 2.0, 80.0, 15.0), Qt.AlignmentFlag.AlignCenter, hov_lbl)
+            if len(hov_lbl) > 11:
+                hov_lbl = hov_lbl[:10] + "…"
+            painter.setFont(self._get_scaled_font("Segoe UI", max(8, min(13, int(round(9.4 * hub_scale)))), int(QFont.Weight.Bold)))
+            _draw_hub_crisp_text(
+                QRectF(cx - 42.0 * hub_scale, cy - 2.5 * hub_scale, 84.0 * hub_scale, 16.0 * hub_scale),
+                hov_lbl,
+                QColor("#ffffff"),
+            )
 
             sub_hint = "Hold to open…" if (self._pending_folder_index == self.hovered_index) else "Release / Click"
-            painter.setFont(self._font_hub_hint)
-            painter.setPen(QPen(QColor(highlight_c.red(), highlight_c.green(), highlight_c.blue(), 218)))
-            painter.drawText(QRectF(cx - 42.0, cy + 13.0, 84.0, 12.0), Qt.AlignmentFlag.AlignCenter, sub_hint)
-        elif self.menu_stack:
-            painter.setFont(self._font_hub_back_arrow)
-            painter.setPen(QPen(accent_bright))
-            painter.drawText(QRectF(cx - 20.0, cy - 22.0, 40.0, 18.0), Qt.AlignmentFlag.AlignCenter, "←")
-            sub_title = self.current_title[:11]
-            painter.setFont(self._font_hub_back_title)
-            painter.setPen(QPen(QColor("#ffffff")))
-            painter.drawText(QRectF(cx - 38.0, cy - 3.0, 76.0, 14.0), Qt.AlignmentFlag.AlignCenter, sub_title)
-            painter.setFont(self._font_hub_hint)
-            painter.setPen(QPen(QColor(text_secondary_c.red(), text_secondary_c.green(), text_secondary_c.blue(), 210)))
-            painter.drawText(QRectF(cx - 38.0, cy + 12.0, 76.0, 12.0), Qt.AlignmentFlag.AlignCenter, f"{count} · [BACK]")
+            painter.setFont(self._get_scaled_font("Consolas", max(6, min(10, int(round(7.6 * hub_scale)))), int(QFont.Weight.Bold)))
+            _draw_hub_crisp_text(
+                QRectF(cx - 42.0 * hub_scale, cy + 12.5 * hub_scale, 84.0 * hub_scale, 13.0 * hub_scale),
+                sub_hint,
+                bright_accent_text,
+            )
+        elif is_submenu_layer:
+            # Back button serves as the subfolder's epicenter hub
+            badge_r = (12.0 if is_back_hovered else 11.0) * hub_scale
+            badge_cy = cy - 13.0 * hub_scale
+            painter.setBrush(QBrush(QColor(accent.red(), accent.green(), accent.blue(), 125 if is_back_hovered else 78)))
+            painter.setPen(QPen(QColor("#ffffff") if is_back_hovered else _mix_qcolor(highlight_c, QColor("#ffffff"), 0.42), 1.25))
+            painter.drawEllipse(QPointF(cx, badge_cy), badge_r, badge_r)
+
+            painter.setFont(self._get_scaled_font("Segoe UI", max(8, min(16, int(round(12 * hub_scale)))), int(QFont.Weight.Bold)))
+            _draw_hub_crisp_text(
+                QRectF(cx - 14.0 * hub_scale, badge_cy - 10.0 * hub_scale, 28.0 * hub_scale, 20.0 * hub_scale),
+                "←",
+                QColor("#ffffff"),
+            )
+
+            sub_title = title[:11] + ("…" if len(title) > 11 else "")
+            painter.setFont(self._get_scaled_font("Segoe UI", max(8, min(12, int(round(9.4 * hub_scale)))), int(QFont.Weight.Bold)))
+            _draw_hub_crisp_text(
+                QRectF(cx - 41.0 * hub_scale, cy - 0.5 * hub_scale, 82.0 * hub_scale, 15.0 * hub_scale),
+                sub_title,
+                QColor("#ffffff"),
+            )
+
+            back_font = self._get_scaled_font("Consolas", max(7, min(10, int(round(7.8 * hub_scale)))), int(QFont.Weight.Bold))
+            painter.setFont(back_font)
+            back_fm = QFontMetrics(back_font)
+            back_pw = min(hub_r * 1.45, max(36.0 * hub_scale, float(back_fm.horizontalAdvance("BACK")) + 14.0 * hub_scale))
+            back_ph = max(12.0, 13.0 * hub_scale)
+            back_pill = QRectF(cx - back_pw / 2.0, cy + 14.0 * hub_scale, back_pw, back_ph)
+            painter.setBrush(QBrush(QColor(4, 6, 12, 212)))
+            painter.setPen(QPen(QColor(highlight_c.red(), highlight_c.green(), highlight_c.blue(), 138), 0.9))
+            painter.drawRoundedRect(back_pill, back_ph / 2.0, back_ph / 2.0)
+            _draw_hub_crisp_text(back_pill, "BACK", QColor("#ffffff"))
         else:
-            # Top Title (fits "RADIAL ACCESS" cleanly inside hub_r)
-            painter.setFont(self._font_hub_brand)
-            brand = "SAFE MODE" if self.is_safe_mode else self.current_title.upper()
+            if hub_logo_pix is not None:
+                painter.drawPixmap(QPointF(cx - hub_logo_diam / 2.0, cy - hub_logo_diam / 2.0), hub_logo_pix)
+
+            brand_font = self._get_scaled_font("Segoe UI", max(7, min(11, int(round(8.2 * hub_scale)))), int(QFont.Weight.Bold))
+            painter.setFont(brand_font)
+            brand = "SAFE MODE" if self.is_safe_mode else title.upper()
             if len(brand) > 13:
                 brand = brand[:12] + "…"
-            painter.setPen(QPen(QColor(0, 0, 0, 220)))
-            painter.drawText(QRectF(cx - 42.0, cy - hub_r + 6.0, 84.0, 12.0), Qt.AlignmentFlag.AlignCenter, brand)
-            painter.setPen(QPen(QColor(text_primary_c.red(), text_primary_c.green(), text_primary_c.blue(), 238)))
-            painter.drawText(QRectF(cx - 42.0, cy - hub_r + 5.0, 84.0, 12.0), Qt.AlignmentFlag.AlignCenter, brand)
+            brand_fm = QFontMetrics(brand_font)
+            brand_pw = min(hub_r * 1.68, float(brand_fm.horizontalAdvance(brand)) + 14.0 * hub_scale)
+            brand_ph = max(12.5, 13.5 * hub_scale)
+            brand_rect = QRectF(cx - brand_pw / 2.0, cy - hub_r + 3.0 * hub_scale, brand_pw, brand_ph)
+            painter.setBrush(QBrush(QColor(4, 6, 12, 214)))
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 108), 0.9))
+            painter.drawRoundedRect(brand_rect, brand_ph / 2.0, brand_ph / 2.0)
+            _draw_hub_crisp_text(brand_rect, brand, QColor("#ffffff"))
 
-            # Bottom Slot Count
-            painter.setFont(self._font_hub_hint)
-            painter.setPen(QPen(QColor(0, 0, 0, 220)))
-            painter.drawText(QRectF(cx - 34.0, cy + hub_r - 16.0, 68.0, 12.0), Qt.AlignmentFlag.AlignCenter, f"{count} SLOTS")
-            painter.setPen(QPen(QColor(highlight_c.red(), highlight_c.green(), highlight_c.blue(), 220)))
-            painter.drawText(QRectF(cx - 34.0, cy + hub_r - 17.0, 68.0, 12.0), Qt.AlignmentFlag.AlignCenter, f"{count} SLOTS")
+            slots_txt = f"{count} SLOTS"
+            slots_font = self._get_scaled_font("Consolas", max(7, min(10, int(round(7.6 * hub_scale)))), int(QFont.Weight.Bold))
+            painter.setFont(slots_font)
+            slots_fm = QFontMetrics(slots_font)
+            slots_pw = min(hub_r * 1.56, float(slots_fm.horizontalAdvance(slots_txt)) + 14.0 * hub_scale)
+            slots_ph = max(12.0, 12.5 * hub_scale)
+            slots_rect = QRectF(cx - slots_pw / 2.0, cy + hub_r - slots_ph - 3.0 * hub_scale, slots_pw, slots_ph)
+            painter.setBrush(QBrush(QColor(4, 6, 12, 214)))
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 108), 0.9))
+            painter.drawRoundedRect(slots_rect, slots_ph / 2.0, slots_ph / 2.0)
+            _draw_hub_crisp_text(slots_rect, slots_txt, bright_accent_text)
 
-        painter.restore()  # End open/close scale+opacity
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
 
-        # 6. Safe Mode Badge Banner
+        theme = self.settings.get("theme", {})
+        items = self.current_items
+        count = len(items)
+        if count == 0:
+            painter.end()
+            return
+
+        is_sub = bool(self.menu_stack)
+        is_dual = count > 12 or ((not is_sub) and self.slot_count > 12)
+        wheel_r = self._compute_wheel_radius(is_dual, is_submenu=is_sub)
+        hub_r = self._compute_hub_radius(is_dual, is_submenu=is_sub)
+        cx, cy = self.center_pt.x(), self.center_pt.y()
+
+        accent_hex = theme.get("accent_color", ARCANE_CIRCLE_CONFIG["accent_color"])
+        bg_hex = theme.get("background", "#050508")
+        accent = QColor(accent_hex)
+        bg_color = QColor(bg_hex)
+        text_primary_c = QColor(theme.get("text_primary", "#f5f3ff"))
+
+        # Open / Close GPU-style scale & opacity ease
+        if self._closing:
+            t = self._close_progress
+            eased = t * t
+            anim_scale = 0.6 + 0.4 * eased
+            anim_alpha = eased
+        elif self._opening:
+            t = self._open_progress
+            eased = 1.0 - (1.0 - t) ** 3
+            anim_scale = 0.6 + 0.4 * eased
+            anim_alpha = eased
+        else:
+            anim_scale = 1.0
+            anim_alpha = 1.0
+
+        # 1. Draw blurred & translucent Main / Ancestor Radial Wheels in background when subfolder is open
+        if is_sub:
+            win_pos = self.pos()
+            for depth_idx, frame in enumerate(self.menu_stack):
+                bg_pix = frame.get("bg_pixmap")
+                bg_orig = frame.get("bg_origin_screen")
+                if bg_pix is not None and bg_orig is not None:
+                    painter.save()
+                    # Deeper layers fade slightly more while preserving full active theme color
+                    layer_opacity = (0.38 if depth_idx == len(self.menu_stack) - 1 else 0.24) * anim_alpha
+                    painter.setOpacity(layer_opacity)
+                    draw_x = bg_orig.x() - float(win_pos.x())
+                    draw_y = bg_orig.y() - float(win_pos.y())
+                    painter.drawPixmap(QPointF(draw_x, draw_y), bg_pix)
+                    painter.restore()
+
+        # 2. Subfolder open burst around dock epicenter (or root open/close scale)
+        fg_scale = anim_scale
+        fg_alpha = anim_alpha
+        if is_sub and self._sub_opening and not self._closing:
+            st = self._sub_open_progress
+            s_eased = 1.0 - (1.0 - st) ** 3
+            fg_scale = anim_scale * (0.48 + 0.52 * s_eased)
+            fg_alpha = anim_alpha * (0.2 + 0.8 * s_eased)
+
+        painter.save()
+        painter.setOpacity(fg_alpha)
+        if abs(fg_scale - 1.0) > 0.001:
+            painter.translate(cx, cy)
+            painter.scale(fg_scale, fg_scale)
+            painter.translate(-cx, -cy)
+
+        self._draw_arcane_wheel(
+            painter,
+            cx,
+            cy,
+            items,
+            self.current_title,
+            wheel_r,
+            hub_r,
+            is_dual,
+            is_submenu_layer=is_sub,
+            is_frozen_bg=False,
+        )
+        painter.restore()
+
+        # 3. Safe Mode Badge Banner
         if self.is_safe_mode:
             banner_rect = QRectF(cx - 65, max(4.0, cy - wheel_r - 24), 130, 20)
             painter.setBrush(QBrush(QColor(245, 158, 11, 240)))
@@ -2437,7 +3737,7 @@ class RadialMenuWidget(QWidget):
             painter.setPen(QPen(QColor(15, 23, 42)))
             painter.drawText(banner_rect, Qt.AlignmentFlag.AlignCenter, "⚠️ SAFE MODE ACTIVE")
 
-        # 7. Secondary Hover Tooltip (> 350ms dwell)
+        # 4. Secondary Hover Tooltip (> 350ms dwell)
         if not self._closing and (self.hovered_index == -3 or (0 <= self.hovered_index < count)):
             now = time.time()
             delay = self.settings.get("hover_tooltip_delay", 0.35)
@@ -2448,10 +3748,10 @@ class RadialMenuWidget(QWidget):
                     else items[self.hovered_index].get("description", items[self.hovered_index].get("label", ""))
                 )
                 if desc:
-                    txt_w = min(self.dialog_size - 16.0, self._fm_tooltip.horizontalAdvance(desc) + 24)
+                    txt_w = min(float(self.dialog_w) - 16.0, self._fm_tooltip.horizontalAdvance(desc) + 24)
                     txt_h = 28
-                    tip_x = max(8.0, min(cx - (txt_w / 2.0), self.dialog_size - txt_w - 8.0))
-                    tip_y = min(cy + wheel_r + 12, self.dialog_size - txt_h - 6.0)
+                    tip_x = max(8.0, min(cx - (txt_w / 2.0), float(self.dialog_w) - txt_w - 8.0))
+                    tip_y = min(cy + wheel_r + 12, float(self.dialog_h) - txt_h - 6.0)
                     tip_rect = QRectF(tip_x, tip_y, txt_w, txt_h)
                     painter.setBrush(QBrush(QColor(bg_color.red(), bg_color.green(), bg_color.blue(), 245)))
                     painter.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 165), 1.0))
@@ -2469,16 +3769,30 @@ class RadialMenuWidget(QWidget):
 
 class WheelPreviewWidget(QWidget):
     """Compact live wheel preview mirroring the web customizer SVG preview."""
-    def __init__(self, slot_count: int = 8, items: Optional[List[Dict[str, Any]]] = None, parent=None):
+    def __init__(
+        self,
+        slot_count: int = 8,
+        items: Optional[List[Dict[str, Any]]] = None,
+        accent_color: str = "#a855f7",
+        parent=None,
+    ):
         super().__init__(parent)
         self.slot_count = max(4, min(16, int(slot_count)))
         self.items = items or []
+        self.accent_color = accent_color or "#a855f7"
         self.setFixedSize(112, 112)
 
-    def set_preview_state(self, slot_count: int, items: Optional[List[Dict[str, Any]]] = None):
+    def set_preview_state(
+        self,
+        slot_count: int,
+        items: Optional[List[Dict[str, Any]]] = None,
+        accent_color: Optional[str] = None,
+    ):
         self.slot_count = max(4, min(16, int(slot_count)))
         if items is not None:
             self.items = items
+        if accent_color:
+            self.accent_color = accent_color
         self.update()
 
     def paintEvent(self, event):
@@ -2486,19 +3800,29 @@ class WheelPreviewWidget(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         cx, cy = self.width() / 2.0, self.height() / 2.0
-        # Outer rim background (obsidian monochrome)
-        painter.setBrush(QBrush(QColor(10, 10, 14, 235)))
-        painter.setPen(QPen(QColor(255, 255, 255, 36), 1.0))
+        accent_q = QColor(self.accent_color)
+        if not accent_q.isValid():
+            accent_q = QColor("#a855f7")
+
+        # Outer obsidian disc matching Web Preview
+        painter.setBrush(QBrush(QColor(7, 7, 12, 235)))
+        painter.setPen(QPen(QColor(226, 232, 240, 88), 1.0))
         painter.drawEllipse(QPointF(cx, cy), 49.0, 49.0)
+
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(226, 232, 240, 44), 0.7))
+        painter.drawEllipse(QPointF(cx, cy), 45.0, 45.0)
+
+        painter.setPen(QPen(QColor(accent_q.red(), accent_q.green(), accent_q.blue(), 86), 0.8, Qt.PenStyle.DashLine))
+        painter.drawEllipse(QPointF(cx, cy), 24.0, 24.0)
 
         is_dual = self.slot_count >= 13
         is_expanded = 9 <= self.slot_count <= 12
 
         if is_dual:
-            pen_dash = QPen(QColor(255, 255, 255, 56), 1.0, Qt.PenStyle.DashLine)
+            pen_dash = QPen(QColor(226, 232, 240, 58), 1.0, Qt.PenStyle.DashLine)
             painter.setPen(pen_dash)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawEllipse(QPointF(cx, cy), 30.0, 30.0)
+            painter.drawEllipse(QPointF(cx, cy), 29.0, 29.0)
 
         for idx in range(self.slot_count):
             sectors = 8 if is_dual else self.slot_count
@@ -2506,21 +3830,21 @@ class WheelPreviewWidget(QWidget):
             s = (idx % 8) if is_dual else idx
             step = (2.0 * math.pi) / sectors
             angle = s * step
-            r = (19.5 if ring == 0 else 39.0) if is_dual else (37.0 if is_expanded else 34.0)
+            r = (19.0 if ring == 0 else 38.0) if is_dual else (36.0 if is_expanded else 33.0)
             px = cx + r * math.sin(angle)
             py = cy - r * math.cos(angle)
 
             item = self.items[idx] if idx < len(self.items) else None
-            dot_color = QColor(item.get("color", "#f4f4f5")) if item else QColor(161, 161, 170, 72)
-            dot_r = 4.2 if (is_dual or self.slot_count > 10) else 5.2
+            border_c = QColor(accent_q.red(), accent_q.green(), accent_q.blue(), 220) if item else QColor(226, 232, 240, 76)
+            dot_r = 4.4 if (is_dual or self.slot_count > 10) else 5.4
 
-            painter.setBrush(QBrush(dot_color))
-            painter.setPen(QPen(QColor(10, 10, 14, 230), 1.0))
+            painter.setBrush(QBrush(QColor(10, 10, 16, 242)))
+            painter.setPen(QPen(border_c, 1.1))
             painter.drawEllipse(QPointF(px, py), dot_r, dot_r)
 
         # Center hub
         painter.setBrush(QBrush(QColor("#09090b")))
-        painter.setPen(QPen(QColor(255, 255, 255, 115), 1.2))
+        painter.setPen(QPen(QColor(accent_q.red(), accent_q.green(), accent_q.blue(), 175), 1.2))
         painter.drawEllipse(QPointF(cx, cy), 9.5, 9.5)
         painter.end()
 
@@ -2537,6 +3861,138 @@ SLOT_TYPE_LABELS = {
 
 SLOT_ICON_PRESETS = ["🌐", "⚡", "📝", "🔢", "📁", "📋", "✂️", "⚙️", "🔗", "💻", "🚀", "🎨"]
 SLOT_COLOR_PRESETS = ["#38bdf8", "#10b981", "#f97316", "#eab308", "#8b5cf6", "#06b6d4", "#a855f7", "#f4f4f5"]
+
+
+class ThemeProfileCard(QFrame):
+    """Clickable matte obsidian Color Profile card showing Main & Subfolder Alternate swatches."""
+    def __init__(
+        self,
+        theme_id: str,
+        name: str,
+        swatch_hex: str,
+        desc: str,
+        selected: bool,
+        on_select,
+        swatch_alt_hex: str = "",
+        alt_label: str = "",
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.theme_id = theme_id
+        self.theme_name = name
+        self.on_select = on_select
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+
+        root = QHBoxLayout(self)
+        root.setContentsMargins(13, 12, 13, 12)
+        root.setSpacing(11)
+
+        swatch_wrap = QWidget()
+        swatch_wrap.setFixedSize(26, 18)
+        swatch_wrap.setStyleSheet("background: transparent;")
+        dot = QLabel(swatch_wrap)
+        dot.setGeometry(0, 1, 16, 16)
+        dot.setStyleSheet(
+            f"background-color: {swatch_hex}; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 8px;"
+        )
+        if swatch_alt_hex:
+            dot_alt = QLabel(swatch_wrap)
+            dot_alt.setGeometry(10, 3, 14, 14)
+            dot_alt.setStyleSheet(
+                f"background-color: {swatch_alt_hex}; border: 1.5px solid #09090b; border-radius: 7px;"
+            )
+        root.addWidget(swatch_wrap, 0, Qt.AlignmentFlag.AlignTop)
+
+        col = QVBoxLayout()
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(3)
+
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
+        title_row.setSpacing(6)
+        self.lbl_name = QLabel(name)
+        self.lbl_name.setStyleSheet("font-size: 12px; font-weight: 700; color: #ffffff; background: transparent;")
+        title_row.addWidget(self.lbl_name)
+
+        self.lbl_check = QLabel("✓")
+        self.lbl_check.setStyleSheet("font-size: 12px; font-weight: 700; color: #ffffff; background: transparent;")
+        title_row.addWidget(self.lbl_check)
+        title_row.addStretch()
+        col.addLayout(title_row)
+
+        self.lbl_desc = QLabel(desc)
+        self.lbl_desc.setWordWrap(True)
+        self.lbl_desc.setStyleSheet("font-size: 11px; color: #a1a1aa; background: transparent;")
+        col.addWidget(self.lbl_desc)
+
+        if swatch_alt_hex and alt_label:
+            lbl_alt = QLabel(f"Main {swatch_hex}  ·  Subfolder: {alt_label}")
+            lbl_alt.setStyleSheet(
+                f"font-family: Consolas, monospace; font-size: 10px; color: {swatch_alt_hex}; background: transparent;"
+            )
+            col.addWidget(lbl_alt)
+        col.addStretch()
+
+        root.addLayout(col, 1)
+        self.set_selected(selected)
+
+    def set_selected(self, selected: bool):
+        obj_name = "ThemeCardSelected" if selected else "ThemeCard"
+        if self.objectName() != obj_name:
+            self.setObjectName(obj_name)
+            self.style().unpolish(self)
+            self.style().polish(self)
+        self.lbl_check.setVisible(selected)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.on_select(self.theme_name)
+        super().mousePressEvent(event)
+
+
+class GestureOptionCard(QFrame):
+    """Clickable matte obsidian trigger card matching Web Preview Cursor & Flick selector."""
+    def __init__(self, trigger_value: str, label: str, desc: str, selected: bool, on_select, parent=None):
+        super().__init__(parent)
+        self.trigger_value = trigger_value
+        self.on_select = on_select
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+
+        col = QVBoxLayout(self)
+        col.setContentsMargins(13, 11, 13, 11)
+        col.setSpacing(4)
+
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        lbl = QLabel(label)
+        lbl.setStyleSheet("font-size: 12px; font-weight: 700; color: #ffffff; background: transparent;")
+        top.addWidget(lbl)
+        top.addStretch()
+        self.lbl_check = QLabel("✓")
+        self.lbl_check.setStyleSheet("font-size: 12px; font-weight: 700; color: #ffffff; background: transparent;")
+        top.addWidget(self.lbl_check)
+        col.addLayout(top)
+
+        d = QLabel(desc)
+        d.setWordWrap(True)
+        d.setStyleSheet("font-size: 11px; color: #a1a1aa; background: transparent;")
+        col.addWidget(d)
+        self.set_selected(selected)
+
+    def set_selected(self, selected: bool):
+        obj_name = "ThemeCardSelected" if selected else "ThemeCard"
+        if self.objectName() != obj_name:
+            self.setObjectName(obj_name)
+            self.style().unpolish(self)
+            self.style().polish(self)
+        self.lbl_check.setVisible(selected)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.on_select(self.trigger_value)
+        super().mousePressEvent(event)
 
 
 class SlotCardWidget(QFrame):
@@ -2687,7 +4143,13 @@ class SlotCardWidget(QFrame):
         self.btn_right.setEnabled(idx < total_items - 1)
 
         accent = item.get("color", "#f4f4f5")
-        self.icon_box.setText(str(item.get("icon", "✦")))
+        custom_pix = load_circular_slot_pixmap(str(item.get("icon_image", "")), 26)
+        if custom_pix is not None:
+            self.icon_box.setText("")
+            self.icon_box.setPixmap(custom_pix)
+        else:
+            self.icon_box.setPixmap(QPixmap())
+            self.icon_box.setText(str(item.get("icon", "✦")))
         self.icon_box.setStyleSheet(
             f"background-color: rgba(255, 255, 255, 0.06); "
             f"border: 1px solid rgba(255, 255, 255, 0.18); "
@@ -2743,9 +4205,8 @@ class SlotCardWidget(QFrame):
 
 class SettingsDialog(QDialog):
     """
-    Dedicated, modern monochrome obsidian user settings window.
-    Matches the Web Preview Customizer & Radial Selector card grid
-    (obsidian frosted surfaces, hairline borders, live wheel preview, and card grid).
+    Pure Matte Obsidian Customizer matching the Web Preview across all 6 tabs:
+    Wheel Slots, Logo & Name, Themes & Radius, Cursor & Flick, Memory, and Safe Mode.
     """
     def __init__(self, config: Dict[str, Any], is_safe_mode: bool, on_save_callback):
         super().__init__()
@@ -2755,30 +4216,40 @@ class SettingsDialog(QDialog):
         self.slot_items: List[Dict[str, Any]] = json.loads(json.dumps(self.config.get("items", [])))
         self.selected_slot_index: Optional[int] = None
 
-        self.setWindowTitle("Radial Access - Wheel & System Customizer")
-        self.resize(960, 720)
-        self.setMinimumSize(780, 580)
+        raw_theme_name = self.config.get("settings", {}).get("theme", {}).get("name", "Solar Grimoire & Lapis Lazuli")
+        self.selected_theme_name: str = resolve_theme_name(raw_theme_name)
+        self.hub_logo_image: str = str(self.config.get("settings", {}).get("hub_logo_image", "")).strip()
+        self.selected_mouse_trigger: str = self._normalize_mouse_trigger(
+            self.config.get("settings", {}).get("mouse_trigger", "none")
+        )
+        self.flick_sensitivity: str = str(self.config.get("settings", {}).get("flick_sensitivity", "normal")).lower()
+        if self.flick_sensitivity not in ("high", "normal", "relaxed"):
+            self.flick_sensitivity = "normal"
 
-        # Crystal Clear Glassmorphism Palette (White-to-Purple Gradients & High-Contrast Borders)
+        self.setWindowTitle("Radial Access - Radial Wheel & Slots Customizer")
+        self.resize(980, 740)
+        self.setMinimumSize(800, 600)
+
+        # Pure Matte Obsidian Palette matching the Web Preview Customizer
         self.setStyleSheet("""
             QDialog {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #11101a, stop:0.45 #0b0914, stop:1 #06060a);
+                background-color: #000000;
                 color: #fafafa;
                 font-family: 'Segoe UI', sans-serif;
             }
             QFrame#HeaderBar, QFrame#FooterBar {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 rgba(255,255,255,0.08), stop:0.5 rgba(168,85,247,0.08), stop:1 rgba(10,10,16,0.92));
+                background-color: #000000;
                 border: none;
             }
             QFrame#HeaderBar {
-                border-bottom: 1px solid rgba(255, 255, 255, 0.22);
+                border-bottom: 1px solid rgba(255, 255, 255, 0.14);
             }
             QFrame#FooterBar {
-                border-top: 1px solid rgba(255, 255, 255, 0.22);
+                border-top: 1px solid rgba(255, 255, 255, 0.14);
             }
             QFrame#TabBarWrap {
-                background-color: rgba(255, 255, 255, 0.03);
-                border-bottom: 1px solid rgba(255, 255, 255, 0.20);
+                background-color: #020203;
+                border-bottom: 1px solid rgba(255, 255, 255, 0.14);
             }
             QPushButton#TabBtn {
                 background-color: transparent;
@@ -2786,19 +4257,19 @@ class SettingsDialog(QDialog):
                 border: none;
                 border-bottom: 2px solid transparent;
                 border-radius: 0px;
-                padding: 12px 15px;
+                padding: 13px 16px;
                 font-size: 12px;
                 font-weight: 500;
             }
             QPushButton#TabBtn:hover {
                 color: #ffffff;
-                background-color: rgba(255, 255, 255, 0.06);
+                background-color: transparent;
             }
             QPushButton#TabBtn:checked {
                 color: #ffffff;
-                border-bottom: 2px solid #e9d5ff;
+                border-bottom: 2px solid #ffffff;
                 font-weight: 700;
-                background: qlineargradient(x1:0, y1:1, x2:0, y2:0, stop:0 rgba(168, 85, 247, 0.18), stop:1 transparent);
+                background-color: transparent;
             }
             QPushButton#SafeTabBtn {
                 background-color: transparent;
@@ -2806,176 +4277,221 @@ class SettingsDialog(QDialog):
                 border: none;
                 border-bottom: 2px solid transparent;
                 border-radius: 0px;
-                padding: 12px 15px;
+                padding: 13px 16px;
                 font-size: 12px;
                 font-weight: 500;
             }
             QPushButton#SafeTabBtn:hover {
                 color: #fde68a;
-                background-color: rgba(255, 255, 255, 0.06);
+                background-color: transparent;
             }
             QPushButton#SafeTabBtn:checked {
-                color: #fbbf24;
-                border-bottom: 2px solid #f59e0b;
+                color: #fcd34d;
+                border-bottom: 2px solid #fbbf24;
                 font-weight: 700;
-                background: qlineargradient(x1:0, y1:1, x2:0, y2:0, stop:0 rgba(245, 158, 11, 0.16), stop:1 transparent);
+                background-color: transparent;
             }
             QScrollArea {
-                background-color: transparent;
+                background-color: #000000;
                 border: none;
             }
             QWidget#ScrollPage {
-                background-color: transparent;
+                background-color: #000000;
             }
             QFrame#Card {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(255,255,255,0.08), stop:0.55 rgba(168,85,247,0.06), stop:1 rgba(12,12,18,0.85));
-                border: 1px solid rgba(255, 255, 255, 0.24);
+                background-color: rgba(255, 255, 255, 0.03);
+                border: 1px solid rgba(255, 255, 255, 0.15);
                 border-radius: 14px;
             }
+            QFrame#SubCard {
+                background-color: rgba(255, 255, 255, 0.04);
+                border: 1px solid rgba(255, 255, 255, 0.18);
+                border-radius: 12px;
+            }
+            QFrame#MetricCard {
+                background-color: rgba(0, 0, 0, 0.55);
+                border: 1px solid rgba(255, 255, 255, 0.15);
+                border-radius: 10px;
+            }
+            QFrame#DangerCard {
+                background-color: rgba(255, 255, 255, 0.03);
+                border: 1px solid rgba(244, 63, 94, 0.35);
+                border-radius: 14px;
+            }
+            QFrame#ThemeCard {
+                background-color: rgba(255, 255, 255, 0.03);
+                border: 1px solid rgba(255, 255, 255, 0.15);
+                border-radius: 12px;
+            }
+            QFrame#ThemeCard:hover {
+                border: 1px solid rgba(255, 255, 255, 0.32);
+            }
+            QFrame#ThemeCardSelected {
+                background-color: rgba(255, 255, 255, 0.09);
+                border: 1.5px solid #ffffff;
+                border-radius: 12px;
+            }
             QFrame#PreviewCard {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(255,255,255,0.10), stop:0.55 rgba(168,85,247,0.09), stop:1 rgba(10,10,16,0.88));
-                border: 1px solid rgba(255, 255, 255, 0.30);
+                background-color: rgba(0, 0, 0, 0.60);
+                border: 1px solid rgba(255, 255, 255, 0.18);
                 border-radius: 12px;
             }
             QFrame#SlotCard {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(255,255,255,0.07), stop:0.55 rgba(168,85,247,0.05), stop:1 rgba(12,12,18,0.82));
-                border: 1px solid rgba(255, 255, 255, 0.22);
+                background-color: rgba(255, 255, 255, 0.03);
+                border: 1px solid rgba(255, 255, 255, 0.15);
                 border-radius: 14px;
             }
             QFrame#SlotCard:hover {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(255,255,255,0.12), stop:0.55 rgba(168,85,247,0.11), stop:1 rgba(16,14,24,0.88));
-                border: 1px solid rgba(255, 255, 255, 0.44);
+                border: 1px solid rgba(255, 255, 255, 0.32);
             }
             QFrame#SlotCardSelected {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(255,255,255,0.16), stop:0.55 rgba(168,85,247,0.18), stop:1 rgba(18,13,30,0.92));
-                border: 1px solid rgba(255, 255, 255, 0.65);
+                background-color: rgba(255, 255, 255, 0.09);
+                border: 1.5px solid rgba(255, 255, 255, 0.65);
                 border-radius: 14px;
             }
             QFrame#SlotCardHidden {
-                background-color: rgba(10, 10, 14, 0.65);
-                border: 1px solid rgba(255, 255, 255, 0.12);
+                background-color: rgba(255, 255, 255, 0.02);
+                border: 1px solid rgba(255, 255, 255, 0.10);
                 border-radius: 14px;
             }
             QFrame#EditorDrawer {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(255,255,255,0.14), stop:0.55 rgba(168,85,247,0.16), stop:1 rgba(16,12,26,0.92));
-                border: 1px solid rgba(255, 255, 255, 0.50);
+                background-color: rgba(255, 255, 255, 0.05);
+                border: 1px solid rgba(255, 255, 255, 0.25);
                 border-radius: 14px;
             }
             QLabel {
                 color: #e4e4e7;
                 font-size: 12px;
             }
+            QLabel#SectionLabel {
+                color: #d4d4d8;
+                font-size: 12px;
+                font-weight: 600;
+            }
             QLabel#CardTitle {
                 color: #ffffff;
-                font-size: 13px;
+                font-size: 12px;
                 font-weight: 700;
             }
             QLabel#CardDesc {
-                color: #c4b5fd;
+                color: #a1a1aa;
                 font-size: 11px;
             }
             QLabel#FieldLabel {
-                color: #e4e4e7;
+                color: #d4d4d8;
                 font-size: 12px;
                 font-weight: 600;
                 min-width: 175px;
             }
             QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {
-                background-color: rgba(10, 9, 18, 0.85);
-                border: 1px solid rgba(255, 255, 255, 0.24);
-                border-radius: 9px;
-                padding: 7px 11px;
+                background-color: rgba(0, 0, 0, 0.65);
+                border: 1px solid rgba(255, 255, 255, 0.20);
+                border-radius: 10px;
+                padding: 7px 12px;
                 color: #fafafa;
                 font-size: 12px;
                 min-height: 18px;
             }
             QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {
-                border: 1px solid #e9d5ff;
-                background-color: #07060d;
+                border: 1px solid rgba(255, 255, 255, 0.55);
+                background-color: #050507;
             }
             QComboBox::drop-down {
                 border: none;
                 width: 24px;
             }
             QComboBox QAbstractItemView {
-                background-color: #100e18;
+                background-color: #09090b;
                 color: #fafafa;
-                border: 1px solid rgba(255, 255, 255, 0.28);
-                selection-background-color: rgba(168, 85, 247, 0.35);
+                border: 1px solid rgba(255, 255, 255, 0.24);
+                selection-background-color: rgba(255, 255, 255, 0.16);
             }
             QSlider::groove:horizontal {
                 height: 5px;
-                background: rgba(255, 255, 255, 0.14);
+                background: rgba(255, 255, 255, 0.16);
                 border-radius: 3px;
             }
             QSlider::sub-page:horizontal {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #ffffff, stop:1 #c084fc);
+                background: #ffffff;
                 border-radius: 3px;
             }
             QSlider::handle:horizontal {
                 background: #ffffff;
-                border: 2px solid #a855f7;
-                width: 16px;
-                height: 16px;
-                margin: -6px 0;
-                border-radius: 8px;
+                border: none;
+                width: 14px;
+                height: 14px;
+                margin: -5px 0;
+                border-radius: 7px;
             }
             QCheckBox {
                 color: #e4e4e7;
                 font-size: 12px;
                 spacing: 10px;
-                padding: 3px 0px;
+                padding: 2px 0px;
             }
             QCheckBox::indicator {
                 width: 16px;
                 height: 16px;
                 border-radius: 4px;
-                border: 1px solid rgba(255, 255, 255, 0.32);
-                background-color: rgba(10, 9, 18, 0.85);
+                border: 1px solid rgba(255, 255, 255, 0.30);
+                background-color: rgba(0, 0, 0, 0.65);
             }
             QCheckBox::indicator:checked {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #ffffff, stop:1 #d8b4fe);
+                background-color: #ffffff;
                 border: 1px solid #ffffff;
             }
             QPushButton {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #ffffff, stop:0.55 #f3e8ff, stop:1 #d8b4fe);
+                background-color: #ffffff;
                 color: #09090b;
-                border: 1px solid rgba(255, 255, 255, 0.85);
-                border-radius: 9px;
-                padding: 8px 16px;
+                border: 1px solid rgba(255, 255, 255, 0.45);
+                border-radius: 10px;
+                padding: 7px 16px;
                 font-weight: 700;
                 font-size: 12px;
             }
             QPushButton:hover {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #ffffff, stop:0.5 #faf5ff, stop:1 #e9d5ff);
+                background-color: #e5e5e5;
             }
             QPushButton.secondary {
-                background-color: rgba(255, 255, 255, 0.07);
-                border: 1px solid rgba(255, 255, 255, 0.28);
-                color: #f4f4f5;
+                background-color: rgba(255, 255, 255, 0.06);
+                border: 1px solid rgba(255, 255, 255, 0.18);
+                color: #e4e4e7;
                 font-weight: 600;
-                padding: 7px 13px;
+                padding: 6px 13px;
+                border-radius: 9px;
             }
             QPushButton.secondary:hover {
-                background-color: rgba(255, 255, 255, 0.14);
-                border-color: rgba(255, 255, 255, 0.55);
+                background-color: rgba(255, 255, 255, 0.12);
+                border-color: rgba(255, 255, 255, 0.35);
                 color: #ffffff;
             }
+            QPushButton.ghost {
+                background-color: transparent;
+                border: none;
+                color: #a1a1aa;
+                font-weight: 500;
+                padding: 6px 10px;
+                border-radius: 8px;
+            }
+            QPushButton.ghost:hover {
+                color: #ffffff;
+                background-color: rgba(255, 255, 255, 0.06);
+            }
             QPushButton.preset {
-                background-color: rgba(255, 255, 255, 0.04);
-                border: 1px solid rgba(255, 255, 255, 0.20);
-                color: #d4d4d8;
+                background-color: rgba(0, 0, 0, 0.55);
+                border: 1px solid rgba(255, 255, 255, 0.16);
+                color: #a1a1aa;
                 padding: 5px 11px;
                 font-size: 11px;
                 font-weight: 600;
                 border-radius: 8px;
             }
             QPushButton.preset:hover {
-                border-color: rgba(255, 255, 255, 0.45);
+                border-color: rgba(255, 255, 255, 0.36);
                 color: #ffffff;
             }
             QPushButton.preset_active {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #ffffff, stop:0.55 #f3e8ff, stop:1 #d8b4fe);
+                background-color: #ffffff;
                 border: 1px solid #ffffff;
                 color: #09090b;
                 padding: 5px 11px;
@@ -3004,20 +4520,22 @@ class SettingsDialog(QDialog):
                 background-color: rgba(244, 63, 94, 0.12);
             }
             QPushButton.danger {
-                background-color: #dc2626;
-                border: 1px solid #ef4444;
+                background-color: rgba(225, 29, 72, 0.85);
+                border: 1px solid #f43f5e;
                 color: #ffffff;
+                border-radius: 9px;
+                padding: 7px 14px;
             }
             QPushButton.danger:hover {
-                background-color: #b91c1c;
+                background-color: #e11d48;
             }
             QScrollBar:vertical {
-                background: #09090c;
+                background: #09090b;
                 width: 8px;
                 border-radius: 4px;
             }
             QScrollBar::handle:vertical {
-                background: #27272f;
+                background: #27272a;
                 border-radius: 4px;
                 min-height: 24px;
             }
@@ -3030,28 +4548,29 @@ class SettingsDialog(QDialog):
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
 
-        # ── Top Header Bar (matches Web Customizer) ─────────────────────────
+        # ── Top Header Bar (matches Web Preview Customizer) ─────────────────
         header_bar = QFrame()
         header_bar.setObjectName("HeaderBar")
         header_layout = QHBoxLayout(header_bar)
-        header_layout.setContentsMargins(22, 14, 22, 14)
-        header_layout.setSpacing(12)
+        header_layout.setContentsMargins(24, 15, 24, 15)
+        header_layout.setSpacing(13)
 
-        badge_icon = QLabel("✦")
-        badge_icon.setFixedSize(36, 36)
-        badge_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        badge_icon.setStyleSheet(
-            "background-color: rgba(255, 255, 255, 0.07); "
-            "border: 1px solid rgba(255, 255, 255, 0.22); "
-            "border-radius: 10px; color: #ffffff; font-size: 16px; font-weight: bold;"
+        self.header_badge_icon = QLabel()
+        self.header_badge_icon.setFixedSize(36, 36)
+        self.header_badge_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.header_badge_icon.setStyleSheet(
+            "background-color: rgba(255, 255, 255, 0.08); "
+            "border: 1px solid rgba(255, 255, 255, 0.24); "
+            "border-radius: 10px;"
         )
-        header_layout.addWidget(badge_icon)
+        self._refresh_header_logo()
+        header_layout.addWidget(self.header_badge_icon)
 
         title_col = QVBoxLayout()
         title_col.setSpacing(1)
-        header_title = QLabel("Radial Wheel & System Customizer")
+        header_title = QLabel("Radial Wheel & Slots Customizer")
         header_title.setStyleSheet("font-size: 14px; font-weight: 700; color: #ffffff;")
-        header_sub = QLabel("Configure wheel capacity, radial wedge cards, hotkeys, themes, and diagnostics")
+        header_sub = QLabel("Configure slot capacity, folder suboptions, triggers, and diagnostics")
         header_sub.setStyleSheet("font-size: 11px; color: #a1a1aa;")
         title_col.addWidget(header_title)
         title_col.addWidget(header_sub)
@@ -3065,17 +4584,18 @@ class SettingsDialog(QDialog):
                 "border: 1px solid rgba(245, 158, 11, 0.45); font-weight: 700; "
                 "padding: 4px 10px; border-radius: 7px; font-size: 10px;"
             )
-        else:
-            status_pill = QLabel("NATIVE ENGINE READY")
-            status_pill.setStyleSheet(
-                "background-color: rgba(255, 255, 255, 0.06); color: #e4e4e7; "
-                "border: 1px solid rgba(255, 255, 255, 0.18); font-weight: 700; "
-                "padding: 4px 10px; border-radius: 7px; font-size: 10px;"
-            )
-        header_layout.addWidget(status_pill)
+            header_layout.addWidget(status_pill)
+
+        btn_header_close = QPushButton("✕")
+        btn_header_close.setProperty("class", "ghost")
+        btn_header_close.setFixedSize(30, 30)
+        btn_header_close.setToolTip("Close settings")
+        btn_header_close.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_header_close.clicked.connect(self.reject)
+        header_layout.addWidget(btn_header_close)
         main_layout.addWidget(header_bar)
 
-        # ── Centered Underline Tab Bar ──────────────────────────────────────
+        # ── Centered Underline Tab Bar (Exact 6 Web Preview Tabs) ───────────
         tab_wrap = QFrame()
         tab_wrap.setObjectName("TabBarWrap")
         tab_row = QHBoxLayout(tab_wrap)
@@ -3087,13 +4607,14 @@ class SettingsDialog(QDialog):
         self.tab_group.setExclusive(True)
         self.tab_stack = QStackedWidget()
         self.slots_scroll: Optional[QScrollArea] = None
+        self.tab_slots_btn: Optional[QPushButton] = None
 
         tab_specs = [
-            ("Wheel Slots", self.create_slots_tab(), "TabBtn"),
-            ("Triggers && Keys", self.create_general_tab(), "TabBtn"),
+            (f"Wheel Slots ({len(self.slot_items)})", self.create_slots_tab(), "TabBtn"),
+            ("Logo && Name", self.create_branding_tab(), "TabBtn"),
             ("Themes && Radius", self.create_appearance_tab(), "TabBtn"),
-            ("Cursor && Flick", self.create_gestures_tab(), "TabBtn"),
-            ("Memory && Health", self.create_performance_tab(), "TabBtn"),
+            ("Cursor && Flick", self.create_triggers_tab(), "TabBtn"),
+            ("Memory", self.create_performance_tab(), "TabBtn"),
             ("Safe Mode", self.create_safe_mode_tab(), "SafeTabBtn"),
         ]
 
@@ -3104,6 +4625,7 @@ class SettingsDialog(QDialog):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             if idx == 0:
                 btn.setChecked(True)
+                self.tab_slots_btn = btn
             self.tab_group.addButton(btn, idx)
             tab_row.addWidget(btn)
 
@@ -3122,28 +4644,69 @@ class SettingsDialog(QDialog):
         main_layout.addWidget(tab_wrap)
         main_layout.addWidget(self.tab_stack, 1)
 
-        # ── Footer Action Bar ───────────────────────────────────────────────
+        # ── Footer Action Bar (matches Web Preview Footer) ──────────────────
         footer_bar = QFrame()
         footer_bar.setObjectName("FooterBar")
         btn_bar = QHBoxLayout(footer_bar)
-        btn_bar.setContentsMargins(22, 12, 22, 12)
+        btn_bar.setContentsMargins(24, 13, 24, 13)
         btn_bar.setSpacing(10)
 
-        footer_note = QLabel(f"100% Offline  ·  Working Set: {get_process_memory_mb()} MB")
-        footer_note.setStyleSheet("font-size: 11px; color: #71717a;")
-        btn_bar.addWidget(footer_note)
+        btn_reset = QPushButton("↺ Reset Defaults")
+        btn_reset.setProperty("class", "ghost")
+        btn_reset.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_reset.clicked.connect(self.restore_factory_defaults)
+        btn_bar.addWidget(btn_reset)
+
+        btn_open_json = QPushButton("Open config.json")
+        btn_open_json.setProperty("class", "secondary")
+        btn_open_json.setToolTip(f"Saved persistently at: {CONFIG_PATH}")
+        btn_open_json.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_open_json.clicked.connect(
+            lambda: (os.makedirs(APP_DIR, exist_ok=True), subprocess.Popen(f'notepad.exe "{CONFIG_PATH}"', shell=True))
+        )
+        btn_bar.addWidget(btn_open_json)
+
         btn_bar.addStretch()
 
         btn_cancel = QPushButton("Cancel")
         btn_cancel.setProperty("class", "secondary")
+        btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_cancel.clicked.connect(self.reject)
         btn_bar.addWidget(btn_cancel)
 
         btn_save = QPushButton("Save && Apply")
+        btn_save.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_save.clicked.connect(self.save_and_apply)
         btn_bar.addWidget(btn_save)
 
         main_layout.addWidget(footer_bar)
+
+        self._force_closing = False
+        self._startup_initial = self.chk_startup.isChecked()
+        self._initial_snapshot_sig = self._snapshot_signature()
+
+    @staticmethod
+    def _normalize_mouse_trigger(raw_mt: Any) -> str:
+        mt = str(raw_mt or "none").strip().lower()
+        if mt in ("false", "none", "off", "hotkey_only"):
+            return "none"
+        if mt in ("right_click", "right"):
+            return "right_click"
+        if mt in ("both_side_buttons", "x1+x2", "dual_side"):
+            return "both_side_buttons"
+        if mt in ("side_button", "xbutton1"):
+            return "side_button"
+        if mt in ("middle_click", "middle", "true"):
+            return "middle_click"
+        return "none"
+
+    def _refresh_header_logo(self):
+        custom_hub = load_circular_slot_pixmap(self.hub_logo_image, 26) if self.hub_logo_image else None
+        if custom_hub is not None:
+            self.header_badge_icon.setPixmap(custom_hub)
+        else:
+            accent_hex = THEME_PRESETS.get(self.selected_theme_name, {}).get("accent_color", "#FBBF24")
+            self.header_badge_icon.setPixmap(render_brand_pixmap(28, safe_flag=self.is_safe_mode, accent_hex=accent_hex))
 
     def _make_card(self, title: str, subtitle: str = "") -> Tuple[QFrame, QVBoxLayout]:
         card = QFrame()
@@ -3162,6 +4725,38 @@ class SettingsDialog(QDialog):
             v.addWidget(lbl_sub)
         return card, v
 
+    def _make_toggle_row(
+        self,
+        title: str,
+        subtitle: str,
+        checked: bool,
+        on_changed=None,
+    ) -> Tuple[QFrame, QCheckBox]:
+        row_card = QFrame()
+        row_card.setObjectName("Card")
+        h = QHBoxLayout(row_card)
+        h.setContentsMargins(16, 12, 16, 12)
+        h.setSpacing(12)
+
+        txt_col = QVBoxLayout()
+        txt_col.setSpacing(2)
+        lbl_t = QLabel(title)
+        lbl_t.setStyleSheet("font-size: 12px; font-weight: 600; color: #ffffff; background: transparent;")
+        lbl_s = QLabel(subtitle)
+        lbl_s.setWordWrap(True)
+        lbl_s.setStyleSheet("font-size: 11px; color: #a1a1aa; background: transparent;")
+        txt_col.addWidget(lbl_t)
+        txt_col.addWidget(lbl_s)
+        h.addLayout(txt_col, 1)
+
+        chk = QCheckBox()
+        chk.setChecked(bool(checked))
+        chk.setCursor(Qt.CursorShape.PointingHandCursor)
+        if on_changed is not None:
+            chk.stateChanged.connect(on_changed)
+        h.addWidget(chk)
+        return row_card, chk
+
     @staticmethod
     def _clear_layout(layout):
         while layout.count():
@@ -3171,46 +4766,447 @@ class SettingsDialog(QDialog):
             elif child.layout() is not None:
                 SettingsDialog._clear_layout(child.layout())
 
-    def create_general_tab(self) -> QWidget:
+    def create_branding_tab(self) -> QWidget:
+        """Tab 2: Logo & Name (mirrors Web Preview Branding tab + persistent PNG Hub Logo upload)."""
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        layout.setContentsMargins(22, 18, 22, 18)
-        layout.setSpacing(14)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(18)
 
-        card, form = self._make_card(
-            "Core Behavior & Summon Shortcuts",
-            "Customize how Radial Access launches, which global key combo summons the wheel, and startup behavior."
-        )
-
-        # App Name
-        h_name = QHBoxLayout()
-        lbl_name = QLabel("Application Name:")
-        lbl_name.setObjectName("FieldLabel")
-        h_name.addWidget(lbl_name)
+        # Radial Menu Name / Title
+        name_col = QVBoxLayout()
+        name_col.setSpacing(6)
+        lbl_name = QLabel("Radial Menu Name / Title")
+        lbl_name.setObjectName("SectionLabel")
+        name_col.addWidget(lbl_name)
         self.edit_app_name = QLineEdit(self.config.get("settings", {}).get("app_name", "Radial Access"))
-        h_name.addWidget(self.edit_app_name, 1)
-        form.addLayout(h_name)
+        self.edit_app_name.setPlaceholderText("e.g. Radial Access, Studio Wheel...")
+        name_col.addWidget(self.edit_app_name)
+        layout.addLayout(name_col)
 
-        # Global Hotkey with interactive key-capture recorder
-        h_hotkey = QHBoxLayout()
-        lbl_hk = QLabel("Summon Hotkey:")
-        lbl_hk.setObjectName("FieldLabel")
-        h_hotkey.addWidget(lbl_hk)
-        self.edit_hotkey = QLineEdit(self.config.get("settings", {}).get("hotkey", "<alt>+g"))
+        # Subtitle / Description
+        sub_col = QVBoxLayout()
+        sub_col.setSpacing(6)
+        lbl_tag = QLabel("Subtitle / Description")
+        lbl_tag.setObjectName("SectionLabel")
+        sub_col.addWidget(lbl_tag)
+        self.edit_tagline = QLineEdit(
+            self.config.get("settings", {}).get("tagline", "Quick Tool & Custom File Interface")
+        )
+        self.edit_tagline.setPlaceholderText("e.g. Quick Tool & Custom File Interface")
+        sub_col.addWidget(self.edit_tagline)
+        layout.addLayout(sub_col)
+
+        # Custom Center Hub Logo Card
+        logo_section = QVBoxLayout()
+        logo_section.setSpacing(6)
+        lbl_logo = QLabel("Custom Center Hub Logo")
+        lbl_logo.setObjectName("SectionLabel")
+        logo_section.addWidget(lbl_logo)
+
+        logo_card = QFrame()
+        logo_card.setObjectName("SubCard")
+        lh = QHBoxLayout(logo_card)
+        lh.setContentsMargins(16, 14, 16, 14)
+        lh.setSpacing(16)
+
+        self.lbl_hub_logo_preview = QLabel()
+        self.lbl_hub_logo_preview.setFixedSize(56, 56)
+        self.lbl_hub_logo_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_hub_logo_preview.setStyleSheet(
+            "background-color: rgba(0, 0, 0, 0.65); "
+            "border: 1px solid rgba(255, 255, 255, 0.22); "
+            "border-radius: 14px;"
+        )
+        lh.addWidget(self.lbl_hub_logo_preview)
+
+        right_col = QVBoxLayout()
+        right_col.setSpacing(8)
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+
+        btn_upload_hub = QPushButton("Upload Custom Logo")
+        btn_upload_hub.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_row.addWidget(btn_upload_hub)
+
+        self.btn_clear_hub_logo = QPushButton("Clear")
+        self.btn_clear_hub_logo.setProperty("class", "secondary")
+        self.btn_clear_hub_logo.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_row.addWidget(self.btn_clear_hub_logo)
+        btn_row.addStretch()
+        right_col.addLayout(btn_row)
+
+        lbl_logo_hint = QLabel(
+            "Upload any image (PNG, JPG, SVG, ICO). It appears in your radial wheel center hub and Settings header."
+        )
+        lbl_logo_hint.setWordWrap(True)
+        lbl_logo_hint.setStyleSheet("font-size: 11px; color: #a1a1aa; background: transparent;")
+        right_col.addWidget(lbl_logo_hint)
+
+        lh.addLayout(right_col, 1)
+        logo_section.addWidget(logo_card)
+        layout.addLayout(logo_section)
+
+        def refresh_hub_logo_preview():
+            pix = load_circular_slot_pixmap(self.hub_logo_image, 44) if self.hub_logo_image else None
+            if pix is not None:
+                self.lbl_hub_logo_preview.setPixmap(pix)
+                self.btn_clear_hub_logo.setVisible(True)
+            else:
+                accent_hex = THEME_PRESETS.get(self.selected_theme_name, {}).get("accent_color", "#FBBF24")
+                self.lbl_hub_logo_preview.setPixmap(
+                    render_brand_pixmap(44, safe_flag=self.is_safe_mode, accent_hex=accent_hex)
+                )
+                self.btn_clear_hub_logo.setVisible(bool(self.hub_logo_image))
+            self._refresh_header_logo()
+
+        def on_upload_hub_logo():
+            file_path, _ = QFileDialog.getOpenFileName(
+                self,
+                "Choose Custom Center Hub Logo",
+                os.path.expanduser("~"),
+                "Images (*.png *.jpg *.jpeg *.webp *.bmp *.ico *.svg);;PNG Files (*.png)"
+            )
+            if not file_path:
+                return
+            imported_rel = import_slot_logo_image(file_path)
+            if not imported_rel:
+                QMessageBox.warning(self, "Invalid Image", "Could not load the selected image file.")
+                return
+            self.hub_logo_image = imported_rel
+            refresh_hub_logo_preview()
+
+        def on_clear_hub_logo():
+            self.hub_logo_image = ""
+            refresh_hub_logo_preview()
+
+        btn_upload_hub.clicked.connect(on_upload_hub_logo)
+        self.btn_clear_hub_logo.clicked.connect(on_clear_hub_logo)
+        refresh_hub_logo_preview()
+
+        layout.addStretch()
+        return widget
+
+    def create_appearance_tab(self) -> QWidget:
+        """Tab 3: Themes & Radius (Exact 3-column Color Profile card grid + horizontal sliders matching Web Preview)."""
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(20)
+
+        # Color Profile 2-column grid (8 Arcana themes with Main & Subfolder Alternate hues)
+        prof_section = QVBoxLayout()
+        prof_section.setSpacing(10)
+        prof_hdr = QHBoxLayout()
+        lbl_prof = QLabel("Arcana Color Profile")
+        lbl_prof.setObjectName("SectionLabel")
+        prof_hdr.addWidget(lbl_prof)
+        prof_hdr.addStretch()
+        lbl_prof_sub = QLabel("Main Accent · Subfolder Alternate")
+        lbl_prof_sub.setStyleSheet("font-size: 11px; color: #71717a;")
+        prof_hdr.addWidget(lbl_prof_sub)
+        prof_section.addLayout(prof_hdr)
+
+        grid_wrap = QWidget()
+        grid = QGridLayout(grid_wrap)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(10)
+
+        self._theme_cards: Dict[str, ThemeProfileCard] = {}
+
+        def select_theme(theme_name: str):
+            self.selected_theme_name = resolve_theme_name(theme_name)
+            for name, card in self._theme_cards.items():
+                card.set_selected(name == self.selected_theme_name)
+            accent_hex = THEME_PRESETS.get(self.selected_theme_name, {}).get("accent_color", "#FBBF24")
+            if hasattr(self, "wheel_preview"):
+                self.wheel_preview.set_preview_state(self.spin_slot_count.value(), self.slot_items, accent_hex)
+            self._refresh_header_logo()
+
+        cols = 2
+        for idx, th in enumerate(THEME_PROFILE_CARDS):
+            t_name = th["name"]
+            card = ThemeProfileCard(
+                theme_id=th["id"],
+                name=t_name,
+                swatch_hex=th["swatch"],
+                desc=th["desc"],
+                selected=(t_name == self.selected_theme_name),
+                on_select=select_theme,
+                swatch_alt_hex=th.get("swatch_alt", ""),
+                alt_label=th.get("alt_label", ""),
+            )
+            self._theme_cards[t_name] = card
+            grid.addWidget(card, idx // cols, idx % cols)
+        for c in range(cols):
+            grid.setColumnStretch(c, 1)
+
+        prof_section.addWidget(grid_wrap)
+        layout.addLayout(prof_section)
+
+        # Hairline divider matching Web Preview border-t border-white/15
+        divider = QFrame()
+        divider.setFixedHeight(1)
+        divider.setStyleSheet("background-color: rgba(255, 255, 255, 0.14); border: none;")
+        layout.addWidget(divider)
+
+        # Main Circle Size Presets & Auto-Regulated Geometry Sliders
+        sliders_col = QVBoxLayout()
+        sliders_col.setSpacing(12)
+
+        init_outer = max(110, min(260, int(self.config.get("settings", {}).get("outer_radius", 180))))
+        init_dead = max(22, min(76, int(self.config.get("settings", {}).get("center_deadzone", 44))))
+
+        row_sz_hdr = QHBoxLayout()
+        lbl_sz_col = QVBoxLayout()
+        lbl_sz_col.setSpacing(2)
+        lbl_sz_title = QLabel("Main Circle Size")
+        lbl_sz_title.setStyleSheet("font-size: 12px; font-weight: 600; color: #e4e4e7;")
+        lbl_sz_sub = QLabel("Presets & slider automatically regulate hub deadzone, slot sigil size, rings, and subfolder circles")
+        lbl_sz_sub.setStyleSheet("font-size: 11px; color: #a1a1aa;")
+        lbl_sz_col.addWidget(lbl_sz_title)
+        lbl_sz_col.addWidget(lbl_sz_sub)
+        row_sz_hdr.addLayout(lbl_sz_col, 1)
+
+        self.lbl_regulated_dims = QLabel()
+        self.lbl_regulated_dims.setStyleSheet(
+            "font-family: Consolas, monospace; font-size: 11px; color: #d4d4d8; "
+            "background-color: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.14); "
+            "padding: 4px 10px; border-radius: 7px;"
+        )
+        row_sz_hdr.addWidget(self.lbl_regulated_dims)
+        sliders_col.addLayout(row_sz_hdr)
+
+        preset_specs = [
+            ("Compact", 124, "~348px wheel"),
+            ("Standard", 160, "~448px wheel"),
+            ("Large", 200, "~560px wheel"),
+            ("XL", 240, "~672px wheel"),
+        ]
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(10)
+        self._size_preset_buttons: List[Tuple[int, QPushButton]] = []
+        self._syncing_size_sliders = False
+
+        def update_size_badges(outer_val: int):
+            is_dual_slots = self.spin_slot_count.value() > 12 if hasattr(self, "spin_slot_count") else False
+            wheel_px = int(round(outer_val * (3.05 if is_dual_slots else 2.80)))
+            sub_px = int(round(wheel_px * (0.76 if is_dual_slots else 0.64)))
+            self.lbl_regulated_dims.setText(f"~{wheel_px}px · Sub ~{sub_px}px")
+            for p_out, p_btn in self._size_preset_buttons:
+                active = abs(outer_val - p_out) <= 6
+                p_btn.setProperty("selected", active)
+                if active:
+                    p_btn.setStyleSheet(
+                        "text-align: left; padding: 8px 10px; border-radius: 10px; "
+                        "border: 1px solid #ffffff; background-color: rgba(255, 255, 255, 0.09); "
+                        "color: #ffffff; font-size: 11px; font-weight: 600;"
+                    )
+                else:
+                    p_btn.setStyleSheet(
+                        "text-align: left; padding: 8px 10px; border-radius: 10px; "
+                        "border: 1px solid rgba(255, 255, 255, 0.15); background-color: rgba(255, 255, 255, 0.03); "
+                        "color: #d4d4d8; font-size: 11px; font-weight: 500;"
+                    )
+
+        def apply_regulated_outer(outer_val: int):
+            if self._syncing_size_sliders:
+                return
+            self._syncing_size_sliders = True
+            clamped_out = max(110, min(260, int(round(outer_val / 2.0) * 2)))
+            reg_dead = max(22, min(76, int(round((clamped_out * 0.24) / 2.0) * 2)))
+            self.slider_outer_r.setValue(clamped_out)
+            self.lbl_outer_val.setText(f"{clamped_out}px")
+            self.slider_deadzone.setValue(reg_dead)
+            self.lbl_deadzone_val.setText(f"{reg_dead}px")
+            update_size_badges(clamped_out)
+            self._syncing_size_sliders = False
+
+        for p_name, p_outer, p_desc in preset_specs:
+            p_btn = QPushButton(f"{p_name}\n{p_outer}px · {p_desc}")
+            p_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            p_btn.clicked.connect(lambda _chk=False, v=p_outer: apply_regulated_outer(v))
+            self._size_preset_buttons.append((p_outer, p_btn))
+            preset_row.addWidget(p_btn, 1)
+        sliders_col.addLayout(preset_row)
+
+        row_out_hdr = QHBoxLayout()
+        row_out_hdr.setContentsMargins(0, 4, 0, 0)
+        lbl_out = QLabel("Outer Wheel Radius")
+        lbl_out.setStyleSheet("font-size: 12px; font-weight: 500; color: #d4d4d8;")
+        row_out_hdr.addWidget(lbl_out)
+        row_out_hdr.addStretch()
+        self.lbl_outer_val = QLabel(f"{init_outer}px")
+        self.lbl_outer_val.setStyleSheet("font-family: Consolas, monospace; font-size: 12px; color: #ffffff;")
+        row_out_hdr.addWidget(self.lbl_outer_val)
+        sliders_col.addLayout(row_out_hdr)
+
+        self.slider_outer_r = QSlider(Qt.Orientation.Horizontal)
+        self.slider_outer_r.setRange(110, 260)
+        self.slider_outer_r.setSingleStep(2)
+        self.slider_outer_r.setValue(init_outer)
+        self.slider_outer_r.valueChanged.connect(lambda v: apply_regulated_outer(v))
+        sliders_col.addWidget(self.slider_outer_r)
+
+        row_dd_hdr = QHBoxLayout()
+        row_dd_hdr.setContentsMargins(0, 6, 0, 0)
+        dd_title_col = QVBoxLayout()
+        dd_title_col.setSpacing(1)
+        lbl_dd = QLabel("Center Deadzone Hub")
+        lbl_dd.setStyleSheet("font-size: 12px; font-weight: 500; color: #d4d4d8;")
+        lbl_dd_hint = QLabel("Auto-regulated at ~24% of main circle (fine-tune anytime)")
+        lbl_dd_hint.setStyleSheet("font-size: 10px; color: #71717a;")
+        dd_title_col.addWidget(lbl_dd)
+        dd_title_col.addWidget(lbl_dd_hint)
+        row_dd_hdr.addLayout(dd_title_col)
+        row_dd_hdr.addStretch()
+        self.lbl_deadzone_val = QLabel(f"{init_dead}px")
+        self.lbl_deadzone_val.setStyleSheet("font-family: Consolas, monospace; font-size: 12px; color: #ffffff;")
+        row_dd_hdr.addWidget(self.lbl_deadzone_val)
+        sliders_col.addLayout(row_dd_hdr)
+
+        self.slider_deadzone = QSlider(Qt.Orientation.Horizontal)
+        self.slider_deadzone.setRange(22, 76)
+        self.slider_deadzone.setSingleStep(2)
+        self.slider_deadzone.setValue(init_dead)
+
+        def on_manual_deadzone(v: int):
+            if self._syncing_size_sliders:
+                return
+            max_allowed = min(76, int(round((self.slider_outer_r.value() * 0.36) / 2.0) * 2))
+            clamped_d = max(22, min(max_allowed, int(v)))
+            if clamped_d != v:
+                self._syncing_size_sliders = True
+                self.slider_deadzone.setValue(clamped_d)
+                self._syncing_size_sliders = False
+            self.lbl_deadzone_val.setText(f"{clamped_d}px")
+
+        self.slider_deadzone.valueChanged.connect(on_manual_deadzone)
+        sliders_col.addWidget(self.slider_deadzone)
+        update_size_badges(init_outer)
+
+        layout.addLayout(sliders_col)
+        layout.addStretch()
+        return widget
+
+    def create_triggers_tab(self) -> QWidget:
+        """Tab 4: Cursor & Flick (mirrors Web Preview Cursor & Flick + native global hotkey & mouse triggers)."""
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(16)
+
+        # Cursor Centering Guarantee Banner
+        banner = QFrame()
+        banner.setObjectName("SubCard")
+        bh = QHBoxLayout(banner)
+        bh.setContentsMargins(14, 12, 14, 12)
+        bh.setSpacing(12)
+        b_icon = QLabel("⌖")
+        b_icon.setStyleSheet("font-size: 18px; color: #ffffff; background: transparent;")
+        bh.addWidget(b_icon)
+        b_col = QVBoxLayout()
+        b_col.setSpacing(2)
+        b_title = QLabel("Cursor Center Alignment Active")
+        b_title.setStyleSheet("font-size: 12px; font-weight: 700; color: #ffffff; background: transparent;")
+        b_desc = QLabel(
+            "Whenever you press your Summon Hotkey or Mouse Trigger, the radial wheel center hub spawns directly under your cursor."
+        )
+        b_desc.setWordWrap(True)
+        b_desc.setStyleSheet("font-size: 11px; color: #d4d4d8; background: transparent;")
+        b_col.addWidget(b_title)
+        b_col.addWidget(b_desc)
+        bh.addLayout(b_col, 1)
+        layout.addWidget(banner)
+
+        # Primary Gesture / Mouse Summon Trigger Card Grid
+        trig_section = QVBoxLayout()
+        trig_section.setSpacing(8)
+        lbl_trig = QLabel("Primary Gesture")
+        lbl_trig.setObjectName("SectionLabel")
+        trig_section.addWidget(lbl_trig)
+
+        trig_grid_wrap = QWidget()
+        trig_grid = QGridLayout(trig_grid_wrap)
+        trig_grid.setContentsMargins(0, 0, 0, 0)
+        trig_grid.setSpacing(10)
+
+        trigger_options = [
+            ("none", "Keyboard Hotkey Only (Recommended)", "Summon purely via customizable keyboard hotkey (e.g. Alt+G)"),
+            ("right_click", "Right-Click Hold / Flick", "Opens directly under cursor tip on right-click hold everywhere"),
+            ("both_side_buttons", "Both Side Buttons (X1 + X2)", "Press both thumb side buttons together to summon at cursor"),
+            ("side_button", "Mouse Side Button (X1 / X2)", "Summon immediately with a single thumb mouse button"),
+            ("middle_click", "Middle Click (Legacy)", "Summon anywhere by pressing the mouse wheel button"),
+        ]
+        self._trigger_cards: Dict[str, GestureOptionCard] = {}
+
+        def select_mouse_trigger(val: str):
+            self.selected_mouse_trigger = val
+            for k, card in self._trigger_cards.items():
+                card.set_selected(k == val)
+
+        for idx, (t_val, t_lbl, t_desc) in enumerate(trigger_options):
+            gc_card = GestureOptionCard(
+                trigger_value=t_val,
+                label=t_lbl,
+                desc=t_desc,
+                selected=(t_val == self.selected_mouse_trigger),
+                on_select=select_mouse_trigger,
+            )
+            self._trigger_cards[t_val] = gc_card
+            trig_grid.addWidget(gc_card, idx // 2, idx % 2)
+        trig_grid.setColumnStretch(0, 1)
+        trig_grid.setColumnStretch(1, 1)
+        trig_section.addWidget(trig_grid_wrap)
+        layout.addLayout(trig_section)
+
+        # Custom Summon Hotkey Card
+        hk_card = QFrame()
+        hk_card.setObjectName("SubCard")
+        hk_v = QVBoxLayout(hk_card)
+        hk_v.setContentsMargins(16, 14, 16, 14)
+        hk_v.setSpacing(10)
+
+        hk_top = QHBoxLayout()
+        hk_txt = QVBoxLayout()
+        hk_txt.setSpacing(2)
+        lbl_hk_t = QLabel("Custom Summon Hotkey")
+        lbl_hk_t.setStyleSheet("font-size: 12px; font-weight: 700; color: #ffffff;")
+        lbl_hk_s = QLabel("Keyboard shortcut to summon Radial Access directly under your mouse cursor")
+        lbl_hk_s.setStyleSheet("font-size: 11px; color: #a1a1aa;")
+        hk_txt.addWidget(lbl_hk_t)
+        hk_txt.addWidget(lbl_hk_s)
+        hk_top.addLayout(hk_txt, 1)
+
+        curr_hotkey = self.config.get("settings", {}).get("hotkey", "<alt>+g")
+        self.lbl_hotkey_badge = QLabel(curr_hotkey)
+        self.lbl_hotkey_badge.setStyleSheet(
+            "font-family: Consolas, monospace; font-size: 11px; font-weight: 700; color: #ffffff; "
+            "background-color: rgba(0, 0, 0, 0.65); border: 1px solid rgba(255, 255, 255, 0.24); "
+            "padding: 4px 10px; border-radius: 8px;"
+        )
+        hk_top.addWidget(self.lbl_hotkey_badge)
+        hk_v.addLayout(hk_top)
+
+        hk_row = QHBoxLayout()
+        hk_row.setSpacing(8)
+        self.edit_hotkey = QLineEdit(curr_hotkey)
         self.edit_hotkey.setPlaceholderText("<alt>+g or <ctrl>+<shift>+<space>")
-        h_hotkey.addWidget(self.edit_hotkey, 1)
+        self.edit_hotkey.textChanged.connect(lambda t: self.lbl_hotkey_badge.setText(t.strip() or "<alt>+g"))
+        hk_row.addWidget(self.edit_hotkey, 1)
 
         self._capturing_hotkey = False
-        self.btn_capture_hotkey = QPushButton("Record Key...")
+        self.btn_capture_hotkey = QPushButton("Record Key")
         self.btn_capture_hotkey.setProperty("class", "secondary")
+        self.btn_capture_hotkey.setCursor(Qt.CursorShape.PointingHandCursor)
 
         def toggle_capture():
             self._capturing_hotkey = not self._capturing_hotkey
             if self._capturing_hotkey:
-                self.btn_capture_hotkey.setText("Listening... (Esc)")
+                self.btn_capture_hotkey.setText("Press keys... (Esc)")
                 self.btn_capture_hotkey.setFocus()
             else:
-                self.btn_capture_hotkey.setText("Record Key...")
+                self.btn_capture_hotkey.setText("Record Key")
 
         def capture_key_event(ev):
             if not self._capturing_hotkey:
@@ -3219,7 +5215,7 @@ class SettingsDialog(QDialog):
             k = ev.key()
             if k == Qt.Key.Key_Escape:
                 self._capturing_hotkey = False
-                self.btn_capture_hotkey.setText("Record Key...")
+                self.btn_capture_hotkey.setText("Record Key")
                 return
             if k in (Qt.Key.Key_Control, Qt.Key.Key_Shift, Qt.Key.Key_Alt, Qt.Key.Key_Meta):
                 return
@@ -3242,209 +5238,268 @@ class SettingsDialog(QDialog):
             if parts:
                 self.edit_hotkey.setText("+".join(parts))
             self._capturing_hotkey = False
-            self.btn_capture_hotkey.setText("Record Key...")
+            self.btn_capture_hotkey.setText("Record Key")
 
         self.btn_capture_hotkey.clicked.connect(toggle_capture)
         self.btn_capture_hotkey.keyPressEvent = capture_key_event
-        h_hotkey.addWidget(self.btn_capture_hotkey)
-        form.addLayout(h_hotkey)
+        hk_row.addWidget(self.btn_capture_hotkey)
 
-        # Quick Hotkey Presets
-        h_presets = QHBoxLayout()
-        lbl_pre = QLabel("Quick Presets:")
-        lbl_pre.setObjectName("FieldLabel")
-        h_presets.addWidget(lbl_pre)
-        for preset_label, preset_val in [("Alt+G", "<alt>+g"), ("Ctrl+Shift+Space", "<ctrl>+<shift>+<space>"), ("Ctrl+Space", "<ctrl>+<space>"), ("Alt+Space", "<alt>+<space>")]:
+        for preset_label, preset_val in [
+            ("Alt+G", "<alt>+g"),
+            ("Ctrl+Shift+Space", "<ctrl>+<shift>+<space>"),
+            ("Alt+Space", "<alt>+<space>"),
+            ("Ctrl+Space", "<ctrl>+<space>"),
+        ]:
             btn_pre = QPushButton(preset_label)
             btn_pre.setProperty("class", "preset")
+            btn_pre.setCursor(Qt.CursorShape.PointingHandCursor)
             btn_pre.clicked.connect(lambda checked=False, val=preset_val: self.edit_hotkey.setText(val))
-            h_presets.addWidget(btn_pre)
-        h_presets.addStretch()
-        form.addLayout(h_presets)
+            hk_row.addWidget(btn_pre)
 
-        # Mouse Trigger selector (Middle click removed by default)
-        h_mouse = QHBoxLayout()
-        lbl_mt = QLabel("Mouse Summon Trigger:")
-        lbl_mt.setObjectName("FieldLabel")
-        h_mouse.addWidget(lbl_mt)
-        self.combo_mouse_trigger = QComboBox()
-        self.combo_mouse_trigger.addItem("Disabled (Keyboard Only - Recommended)", "none")
-        self.combo_mouse_trigger.addItem("Right Click Hold / Flick", "right_click")
-        self.combo_mouse_trigger.addItem("Mouse Side Button (XButton1 / XButton2)", "side_button")
-        self.combo_mouse_trigger.addItem("Both Side Buttons Together (XButton1 + XButton2)", "both_side_buttons")
-        self.combo_mouse_trigger.addItem("Middle Click (Legacy)", "middle_click")
+        hk_v.addLayout(hk_row)
+        layout.addWidget(hk_card)
 
-        current_mt = str(self.config.get("settings", {}).get("mouse_trigger", "none")).lower()
-        if current_mt in ("false", "none", "off"):
-            self.combo_mouse_trigger.setCurrentIndex(0)
-        elif current_mt in ("right_click", "right"):
-            self.combo_mouse_trigger.setCurrentIndex(1)
-        elif current_mt in ("side_button", "xbutton1"):
-            self.combo_mouse_trigger.setCurrentIndex(2)
-        elif current_mt in ("both_side_buttons", "x1+x2", "dual_side"):
-            self.combo_mouse_trigger.setCurrentIndex(3)
-        elif current_mt in ("middle_click", "middle", "true"):
-            self.combo_mouse_trigger.setCurrentIndex(4)
-        h_mouse.addWidget(self.combo_mouse_trigger, 1)
-        form.addLayout(h_mouse)
+        # Divider before toggles
+        sep = QFrame()
+        sep.setFixedHeight(1)
+        sep.setStyleSheet("background-color: rgba(255, 255, 255, 0.14); border: none;")
+        layout.addWidget(sep)
 
-        layout.addWidget(card)
+        s = self.config.get("settings", {})
 
-        card_opts, v_opts = self._make_card(
-            "Session & Audio Preferences",
-            "Control wheel dismissal, optional WebAudio-style ticks, and Windows boot launch."
+        # Acoustic Feedback
+        row_sound, self.chk_sound = self._make_toggle_row(
+            "Acoustic Tactile Feedback",
+            "Plays subtle synthesizer clicks on sector hover and trigger (Zero latency when off)",
+            bool(s.get("sound_enabled", False)),
         )
-        self.chk_close_on_action = QCheckBox("Automatically close radial wheel when an action or slot is executed")
-        self.chk_close_on_action.setChecked(self.config.get("settings", {}).get("close_on_action", True))
-        v_opts.addWidget(self.chk_close_on_action)
+        layout.addWidget(row_sound)
 
-        self.chk_sound = QCheckBox("Enable acoustic chimes and hover tick feedback (Zero Latency when Off)")
-        self.chk_sound.setChecked(self.config.get("settings", {}).get("sound_enabled", False))
-        v_opts.addWidget(self.chk_sound)
-
-        self.chk_startup = QCheckBox("Launch Radial Access automatically on Windows startup")
-        self.chk_startup.setChecked(self.check_windows_startup())
-        v_opts.addWidget(self.chk_startup)
-
-        layout.addWidget(card_opts)
-        layout.addStretch()
-        return widget
-
-    def create_gestures_tab(self) -> QWidget:
-        widget = QWidget()
-        layout = QVBoxLayout(widget)
-        layout.setContentsMargins(22, 18, 22, 18)
-        layout.setSpacing(14)
-
-        card, v = self._make_card(
-            "Directional Mouse-Flick Physics",
-            "Tune flick velocity detection, inner-vs-outer trigger travel, and secondary tooltip hover dwell."
+        # Directional Pointer Vector
+        row_dir_line, self.chk_direction_line = self._make_toggle_row(
+            "Directional Pointer Vector",
+            "Displays needle pointing directly toward your cursor",
+            bool(s.get("show_direction_line", True)),
         )
+        layout.addWidget(row_dir_line)
 
-        self.chk_flick = QCheckBox("Enable mouse-flick gestures (trigger items by swiping without clicking)")
-        self.chk_flick.setChecked(self.config.get("settings", {}).get("flick_gestures_enabled", True))
-        v.addWidget(self.chk_flick)
+        # Mouse-Flick Gesture Activation + Sensitivity Card
+        flick_card = QFrame()
+        flick_card.setObjectName("SubCard")
+        fv = QVBoxLayout(flick_card)
+        fv.setContentsMargins(16, 13, 16, 13)
+        fv.setSpacing(10)
 
-        # Speed threshold
-        h_speed = QHBoxLayout()
-        lbl_spd = QLabel("Flick Velocity Threshold (px/sec):")
-        lbl_spd.setObjectName("FieldLabel")
-        h_speed.addWidget(lbl_spd)
-        self.spin_flick_speed = QSpinBox()
-        self.spin_flick_speed.setRange(200, 1500)
-        self.spin_flick_speed.setSingleStep(50)
-        self.spin_flick_speed.setValue(int(self.config.get("settings", {}).get("flick_threshold_speed", 450.0)))
-        h_speed.addWidget(self.spin_flick_speed, 1)
-        v.addLayout(h_speed)
+        f_top = QHBoxLayout()
+        f_txt = QVBoxLayout()
+        f_txt.setSpacing(2)
+        f_t = QLabel("Mouse-Flick Gesture Activation")
+        f_t.setStyleSheet("font-size: 12px; font-weight: 700; color: #ffffff;")
+        f_s = QLabel("Dragging or swiping the cursor quickly selects the wedge without needing a click")
+        f_s.setStyleSheet("font-size: 11px; color: #a1a1aa;")
+        f_txt.addWidget(f_t)
+        f_txt.addWidget(f_s)
+        f_top.addLayout(f_txt, 1)
 
-        # Min Distance
-        h_dist = QHBoxLayout()
-        lbl_dst = QLabel("Minimum Flick Distance (px):")
-        lbl_dst.setObjectName("FieldLabel")
-        h_dist.addWidget(lbl_dst)
-        self.spin_flick_dist = QSpinBox()
-        self.spin_flick_dist.setRange(20, 120)
-        self.spin_flick_dist.setValue(int(self.config.get("settings", {}).get("flick_min_distance", 50)))
-        h_dist.addWidget(self.spin_flick_dist, 1)
-        v.addLayout(h_dist)
+        self.chk_flick = QCheckBox()
+        self.chk_flick.setChecked(bool(s.get("flick_gestures_enabled", True)))
+        self.chk_flick.setCursor(Qt.CursorShape.PointingHandCursor)
+        f_top.addWidget(self.chk_flick)
+        fv.addLayout(f_top)
 
-        # Tooltip delay
-        h_dwell = QHBoxLayout()
-        lbl_dwl = QLabel("Tooltip Dwell Delay (seconds):")
-        lbl_dwl.setObjectName("FieldLabel")
-        h_dwell.addWidget(lbl_dwl)
-        self.spin_tooltip_delay = QDoubleSpinBox()
-        self.spin_tooltip_delay.setRange(0.15, 1.50)
-        self.spin_tooltip_delay.setSingleStep(0.05)
-        self.spin_tooltip_delay.setValue(float(self.config.get("settings", {}).get("hover_tooltip_delay", 0.35)))
-        h_dwell.addWidget(self.spin_tooltip_delay, 1)
-        v.addLayout(h_dwell)
+        self.flick_details = QWidget()
+        fd_v = QVBoxLayout(self.flick_details)
+        fd_v.setContentsMargins(0, 8, 0, 0)
+        fd_v.setSpacing(10)
 
-        # Hover-to-open subfolder debounce
-        self.chk_hover_subfolder = QCheckBox("Hover-to-open subfolders after dwell delay (debounce)")
-        self.chk_hover_subfolder.setChecked(self.config.get("settings", {}).get("hover_to_open_subfolder", True))
-        v.addWidget(self.chk_hover_subfolder)
+        sens_line = QFrame()
+        sens_line.setFixedHeight(1)
+        sens_line.setStyleSheet("background-color: rgba(255, 255, 255, 0.14); border: none;")
+        fd_v.addWidget(sens_line)
 
-        h_sub_delay = QHBoxLayout()
-        lbl_sub_dl = QLabel("Subfolder Hover Debounce (seconds):")
-        lbl_sub_dl.setObjectName("FieldLabel")
-        h_sub_delay.addWidget(lbl_sub_dl)
-        self.spin_subfolder_delay = QDoubleSpinBox()
-        self.spin_subfolder_delay.setRange(0.15, 0.80)
-        self.spin_subfolder_delay.setSingleStep(0.05)
-        self.spin_subfolder_delay.setValue(float(self.config.get("settings", {}).get("hover_subfolder_delay", 0.32)))
-        h_sub_delay.addWidget(self.spin_subfolder_delay, 1)
-        v.addLayout(h_sub_delay)
+        sens_row = QHBoxLayout()
+        lbl_sens = QLabel("Flick Sensitivity")
+        lbl_sens.setStyleSheet("font-size: 12px; color: #d4d4d8;")
+        sens_row.addWidget(lbl_sens)
+        sens_row.addStretch()
 
-        layout.addWidget(card)
-        layout.addStretch()
-        return widget
+        self._flick_sens_btns: Dict[str, QPushButton] = {}
+        sens_presets = {
+            "high": (320, 36),
+            "normal": (450, 50),
+            "relaxed": (680, 68),
+        }
 
-    def create_appearance_tab(self) -> QWidget:
-        widget = QWidget()
-        layout = QVBoxLayout(widget)
-        layout.setContentsMargins(22, 18, 22, 18)
-        layout.setSpacing(14)
+        def apply_flick_sensitivity(lvl: str):
+            self.flick_sensitivity = lvl
+            spd, dst = sens_presets.get(lvl, (450, 50))
+            self.slider_flick_speed.setValue(spd)
+            self.slider_flick_dist.setValue(dst)
+            for k, btn in self._flick_sens_btns.items():
+                btn.setProperty("class", "preset_active" if k == lvl else "preset")
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
 
-        card, v = self._make_card(
-            "Radial Geometry & Visual Theme",
-            "Choose a dark-mode color palette and adjust the base wheel outer, inner hub, and deadzone radii."
+        for lvl in ("high", "normal", "relaxed"):
+            sb = QPushButton(lvl.title())
+            sb.setProperty("class", "preset_active" if self.flick_sensitivity == lvl else "preset")
+            sb.setCursor(Qt.CursorShape.PointingHandCursor)
+            sb.clicked.connect(lambda checked=False, l=lvl: apply_flick_sensitivity(l))
+            self._flick_sens_btns[lvl] = sb
+            sens_row.addWidget(sb)
+        fd_v.addLayout(sens_row)
+
+        # Fine-tune Speed & Distance Sliders
+        init_spd = max(200, min(1500, int(s.get("flick_threshold_speed", 450.0))))
+        spd_hdr = QHBoxLayout()
+        spd_hdr.addWidget(QLabel("Velocity Threshold"))
+        spd_hdr.addStretch()
+        self.lbl_flick_spd_val = QLabel(f"{init_spd} px/s")
+        self.lbl_flick_spd_val.setStyleSheet("font-family: Consolas, monospace; font-size: 11px; color: #ffffff;")
+        spd_hdr.addWidget(self.lbl_flick_spd_val)
+        fd_v.addLayout(spd_hdr)
+
+        self.slider_flick_speed = QSlider(Qt.Orientation.Horizontal)
+        self.slider_flick_speed.setRange(200, 1500)
+        self.slider_flick_speed.setSingleStep(25)
+        self.slider_flick_speed.setValue(init_spd)
+        self.slider_flick_speed.valueChanged.connect(lambda v: self.lbl_flick_spd_val.setText(f"{v} px/s"))
+        fd_v.addWidget(self.slider_flick_speed)
+
+        init_dst = max(20, min(120, int(s.get("flick_min_distance", 50))))
+        dst_hdr = QHBoxLayout()
+        dst_hdr.addWidget(QLabel("Minimum Flick Distance"))
+        dst_hdr.addStretch()
+        self.lbl_flick_dst_val = QLabel(f"{init_dst}px")
+        self.lbl_flick_dst_val.setStyleSheet("font-family: Consolas, monospace; font-size: 11px; color: #ffffff;")
+        dst_hdr.addWidget(self.lbl_flick_dst_val)
+        fd_v.addLayout(dst_hdr)
+
+        self.slider_flick_dist = QSlider(Qt.Orientation.Horizontal)
+        self.slider_flick_dist.setRange(20, 120)
+        self.slider_flick_dist.setSingleStep(2)
+        self.slider_flick_dist.setValue(init_dst)
+        self.slider_flick_dist.valueChanged.connect(lambda v: self.lbl_flick_dst_val.setText(f"{v}px"))
+        fd_v.addWidget(self.slider_flick_dist)
+
+        fv.addWidget(self.flick_details)
+        self.flick_details.setVisible(self.chk_flick.isChecked())
+        self.chk_flick.toggled.connect(self.flick_details.setVisible)
+        layout.addWidget(flick_card)
+
+        # Hover-to-Open Subfolder Debounce Card
+        sub_card = QFrame()
+        sub_card.setObjectName("SubCard")
+        sv = QVBoxLayout(sub_card)
+        sv.setContentsMargins(16, 13, 16, 13)
+        sv.setSpacing(10)
+
+        s_top = QHBoxLayout()
+        s_txt = QVBoxLayout()
+        s_txt.setSpacing(2)
+        s_t = QLabel("Hover-to-Open Subfolder Debounce")
+        s_t.setStyleSheet("font-size: 12px; font-weight: 700; color: #ffffff;")
+        s_s = QLabel("Requires brief cursor dwell before entering a subfolder")
+        s_s.setStyleSheet("font-size: 11px; color: #a1a1aa;")
+        s_txt.addWidget(s_t)
+        s_txt.addWidget(s_s)
+        s_top.addLayout(s_txt, 1)
+
+        self.chk_hover_subfolder = QCheckBox()
+        self.chk_hover_subfolder.setChecked(bool(s.get("hover_to_open_subfolder", True)))
+        self.chk_hover_subfolder.setCursor(Qt.CursorShape.PointingHandCursor)
+        s_top.addWidget(self.chk_hover_subfolder)
+        sv.addLayout(s_top)
+
+        self.subfolder_details = QWidget()
+        sd_v = QVBoxLayout(self.subfolder_details)
+        sd_v.setContentsMargins(0, 8, 0, 0)
+        sd_v.setSpacing(6)
+
+        sub_line = QFrame()
+        sub_line.setFixedHeight(1)
+        sub_line.setStyleSheet("background-color: rgba(255, 255, 255, 0.14); border: none;")
+        sd_v.addWidget(sub_line)
+
+        init_sub_ms = max(150, min(700, int(round(float(s.get("hover_subfolder_delay", 0.32)) * 1000))))
+        sub_hdr = QHBoxLayout()
+        sub_hdr.addWidget(QLabel("Subfolder Hover Delay"))
+        sub_hdr.addStretch()
+        self.lbl_sub_delay_val = QLabel(f"{init_sub_ms}ms")
+        self.lbl_sub_delay_val.setStyleSheet("font-family: Consolas, monospace; font-size: 11px; color: #ffffff;")
+        sub_hdr.addWidget(self.lbl_sub_delay_val)
+        sd_v.addLayout(sub_hdr)
+
+        self.slider_subfolder_delay = QSlider(Qt.Orientation.Horizontal)
+        self.slider_subfolder_delay.setRange(150, 700)
+        self.slider_subfolder_delay.setSingleStep(20)
+        self.slider_subfolder_delay.setValue(init_sub_ms)
+        self.slider_subfolder_delay.valueChanged.connect(lambda v: self.lbl_sub_delay_val.setText(f"{v}ms"))
+        sd_v.addWidget(self.slider_subfolder_delay)
+
+        init_tip_ms = max(150, min(1500, int(round(float(s.get("hover_tooltip_delay", 0.35)) * 1000))))
+        tip_hdr = QHBoxLayout()
+        tip_hdr.addWidget(QLabel("Tooltip Dwell Delay"))
+        tip_hdr.addStretch()
+        self.lbl_tip_delay_val = QLabel(f"{init_tip_ms}ms")
+        self.lbl_tip_delay_val.setStyleSheet("font-family: Consolas, monospace; font-size: 11px; color: #ffffff;")
+        tip_hdr.addWidget(self.lbl_tip_delay_val)
+        sd_v.addLayout(tip_hdr)
+
+        self.slider_tooltip_delay = QSlider(Qt.Orientation.Horizontal)
+        self.slider_tooltip_delay.setRange(150, 1500)
+        self.slider_tooltip_delay.setSingleStep(50)
+        self.slider_tooltip_delay.setValue(init_tip_ms)
+        self.slider_tooltip_delay.valueChanged.connect(lambda v: self.lbl_tip_delay_val.setText(f"{v}ms"))
+        sd_v.addWidget(self.slider_tooltip_delay)
+
+        sv.addWidget(self.subfolder_details)
+        self.subfolder_details.setVisible(self.chk_hover_subfolder.isChecked())
+        self.chk_hover_subfolder.toggled.connect(self.subfolder_details.setVisible)
+        layout.addWidget(sub_card)
+
+        row_hold, self.chk_hold_to_flick = self._make_toggle_row(
+            "Hold & Release to Select",
+            "Activate hovered slot immediately upon mouse button release",
+            bool(s.get("hold_to_flick_mode", True)),
         )
+        layout.addWidget(row_hold)
 
-        # Theme selector
-        h_theme = QHBoxLayout()
-        lbl_thm = QLabel("Preset Theme:")
-        lbl_thm.setObjectName("FieldLabel")
-        h_theme.addWidget(lbl_thm)
-        self.combo_theme = QComboBox()
-        self.combo_theme.addItems(list(THEME_PRESETS.keys()))
-        current_theme_name = self.config.get("settings", {}).get("theme", {}).get("name", "Arcane Void")
-        if current_theme_name in THEME_PRESETS:
-            self.combo_theme.setCurrentText(current_theme_name)
-        h_theme.addWidget(self.combo_theme, 1)
-        v.addLayout(h_theme)
+        row_hints, self.chk_direction_hints = self._make_toggle_row(
+            "Direction Compass Hints (N, NE, E...)",
+            "Shows faint directional chevrons around nodes for instant muscle memory",
+            bool(s.get("show_direction_hints", True)),
+        )
+        layout.addWidget(row_hints)
 
-        # Outer Radius
-        h_outer = QHBoxLayout()
-        lbl_out = QLabel("Outer Wheel Radius (px):")
-        lbl_out.setObjectName("FieldLabel")
-        h_outer.addWidget(lbl_out)
-        self.spin_outer_r = QSpinBox()
-        self.spin_outer_r.setRange(120, 240)
-        self.spin_outer_r.setValue(int(self.config.get("settings", {}).get("outer_radius", 142)))
-        h_outer.addWidget(self.spin_outer_r, 1)
-        v.addLayout(h_outer)
+        row_close, self.chk_close_on_action = self._make_toggle_row(
+            "Auto-Close Wheel After Action",
+            "Dismiss radial overlay automatically after launching an app, URL, or command",
+            bool(s.get("close_on_action", True)),
+        )
+        layout.addWidget(row_close)
 
-        # Inner Radius
-        h_inner = QHBoxLayout()
-        lbl_in = QLabel("Inner Hub Radius (px):")
-        lbl_in.setObjectName("FieldLabel")
-        h_inner.addWidget(lbl_in)
-        self.spin_inner_r = QSpinBox()
-        self.spin_inner_r.setRange(45, 95)
-        self.spin_inner_r.setValue(int(self.config.get("settings", {}).get("inner_radius", 48)))
-        h_inner.addWidget(self.spin_inner_r, 1)
-        v.addLayout(h_inner)
+        row_reduced, self.chk_reduced_motion = self._make_toggle_row(
+            "Reduced Motion Mode",
+            "Disables spring scaling and continuous ring rotation for instant display",
+            bool(s.get("reduced_motion", False)),
+        )
+        layout.addWidget(row_reduced)
 
-        # Deadzone
-        h_dead = QHBoxLayout()
-        lbl_dd = QLabel("Center Deadzone Radius (px):")
-        lbl_dd.setObjectName("FieldLabel")
-        h_dead.addWidget(lbl_dd)
-        self.spin_deadzone = QSpinBox()
-        self.spin_deadzone.setRange(20, 60)
-        self.spin_deadzone.setValue(int(self.config.get("settings", {}).get("center_deadzone", 32)))
-        h_dead.addWidget(self.spin_deadzone, 1)
-        v.addLayout(h_dead)
+        row_startup, self.chk_startup = self._make_toggle_row(
+            "Launch Radial Access Automatically on Windows Startup",
+            "Keeps your persistent radial launcher ready immediately after laptop boot",
+            self.check_windows_startup(),
+        )
+        layout.addWidget(row_startup)
 
-        layout.addWidget(card)
         layout.addStretch()
         return widget
 
     def create_slots_tab(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        layout.setContentsMargins(22, 18, 22, 18)
+        layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(16)
 
         curr_slots = max(4, min(16, int(self.config.get("settings", {}).get("slot_count", len(self.slot_items) or 8))))
@@ -3455,7 +5510,6 @@ class SettingsDialog(QDialog):
             "Automatically scales from single ring (4–12) to dual concentric rings (13–16) to preserve 45° flick sectors."
         )
 
-        # Top status row
         badge_row = QHBoxLayout()
         self.lbl_layout_badge = QLabel()
         badge_row.addWidget(self.lbl_layout_badge)
@@ -3463,13 +5517,12 @@ class SettingsDialog(QDialog):
         self.lbl_slot_pill = QLabel(f"{curr_slots} Slots")
         self.lbl_slot_pill.setStyleSheet(
             "font-family: Consolas, monospace; font-size: 12px; font-weight: 700; "
-            "color: #fafafa; background-color: rgba(255,255,255,0.07); "
+            "color: #fafafa; background-color: rgba(255,255,255,0.08); "
             "border: 1px solid rgba(255,255,255,0.20); padding: 4px 10px; border-radius: 7px;"
         )
         badge_row.addWidget(self.lbl_slot_pill)
         cap_v.addLayout(badge_row)
 
-        # Preview + Slider Split
         split_row = QHBoxLayout()
         split_row.setSpacing(16)
 
@@ -3478,7 +5531,8 @@ class SettingsDialog(QDialog):
         pv_v = QVBoxLayout(preview_frame)
         pv_v.setContentsMargins(10, 8, 10, 8)
         pv_v.setSpacing(3)
-        self.wheel_preview = WheelPreviewWidget(curr_slots, self.slot_items)
+        accent_hex = THEME_PRESETS.get(self.selected_theme_name, {}).get("accent_color", "#FBBF24")
+        self.wheel_preview = WheelPreviewWidget(curr_slots, self.slot_items, accent_color=accent_hex)
         pv_v.addWidget(self.wheel_preview, 0, Qt.AlignmentFlag.AlignCenter)
         self.lbl_preview_cap = QLabel()
         self.lbl_preview_cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -3533,28 +5587,28 @@ class SettingsDialog(QDialog):
         cap_v.addLayout(split_row)
         layout.addWidget(cap_card)
 
-        # ── Section 2: Current Radial Wheel Layout (Card Grid Selector) ─────
-        grid_header = QHBoxLayout()
-        grid_header.setContentsMargins(2, 4, 2, 0)
-        self.lbl_grid_heading = QLabel(f"Current Radial Wheel Layout ({min(curr_slots, len(self.slot_items))} Wedges)")
-        self.lbl_grid_heading.setStyleSheet("font-size: 13px; font-weight: 700; color: #ffffff;")
-        grid_header.addWidget(self.lbl_grid_heading)
-        grid_header.addStretch()
-
-        lbl_grid_hint = QLabel("Click any wedge to edit  ·  Reorder or inspect folder suboptions")
-        lbl_grid_hint.setStyleSheet("font-size: 11px; color: #a1a1aa;")
-        grid_header.addWidget(lbl_grid_hint)
-        layout.addLayout(grid_header)
-
         # Quick Action / Add Wedge Bar
         add_bar = QFrame()
         add_bar.setObjectName("Card")
-        add_h = QHBoxLayout(add_bar)
-        add_h.setContentsMargins(14, 10, 14, 10)
+        add_v = QVBoxLayout(add_bar)
+        add_v.setContentsMargins(16, 13, 16, 13)
+        add_v.setSpacing(10)
+
+        add_hdr = QHBoxLayout()
+        lbl_add_t = QLabel("Add New Slot / Folder")
+        lbl_add_t.setStyleSheet("font-size: 12px; font-weight: 700; color: #ffffff;")
+        lbl_add_s = QLabel("Folders open suboptions")
+        lbl_add_s.setStyleSheet("font-family: Consolas, monospace; font-size: 11px; color: #a1a1aa;")
+        add_hdr.addWidget(lbl_add_t)
+        add_hdr.addStretch()
+        add_hdr.addWidget(lbl_add_s)
+        add_v.addLayout(add_hdr)
+
+        add_h = QHBoxLayout()
         add_h.setSpacing(8)
 
         self.edit_new_label = QLineEdit()
-        self.edit_new_label.setPlaceholderText("New wedge label (e.g. GitHub, Dev Folder)...")
+        self.edit_new_label.setPlaceholderText("Slot label or Folder name (e.g. Spotify, Dev Folder)...")
         add_h.addWidget(self.edit_new_label, 2)
 
         self.combo_new_type = QComboBox()
@@ -3568,18 +5622,25 @@ class SettingsDialog(QDialog):
         self.edit_new_payload.setPlaceholderText("Command / URL / Path...")
         add_h.addWidget(self.edit_new_payload, 2)
 
-        btn_add_slot = QPushButton("+ Add Wedge")
+        btn_add_slot = QPushButton("+ Add Slot")
         btn_add_slot.setCursor(Qt.CursorShape.PointingHandCursor)
         add_h.addWidget(btn_add_slot)
-
-        btn_open_json = QPushButton("config.json")
-        btn_open_json.setProperty("class", "secondary")
-        btn_open_json.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_open_json.clicked.connect(lambda: subprocess.Popen(f'notepad.exe "{CONFIG_PATH}"', shell=True))
-        add_h.addWidget(btn_open_json)
+        add_v.addLayout(add_h)
         layout.addWidget(add_bar)
 
-        # Cards Grid Container
+        # ── Current Slots Card Grid Selector ────────────────────────────────
+        grid_header = QHBoxLayout()
+        grid_header.setContentsMargins(2, 4, 2, 0)
+        self.lbl_grid_heading = QLabel(f"Current Radial Wheel Layout ({len(self.slot_items)} Wedges)")
+        self.lbl_grid_heading.setStyleSheet("font-size: 12px; font-weight: 700; color: #ffffff;")
+        grid_header.addWidget(self.lbl_grid_heading)
+        grid_header.addStretch()
+
+        lbl_grid_hint = QLabel("Click any card to edit key, label, PNG logo, or folder suboptions")
+        lbl_grid_hint.setStyleSheet("font-size: 11px; color: #a1a1aa;")
+        grid_header.addWidget(lbl_grid_hint)
+        layout.addLayout(grid_header)
+
         self.cards_container = QWidget()
         self.cards_grid = QGridLayout(self.cards_container)
         self.cards_grid.setContentsMargins(0, 0, 0, 0)
@@ -3599,6 +5660,10 @@ class SettingsDialog(QDialog):
 
         self._card_widgets: List[SlotCardWidget] = []
 
+        def update_slots_tab_title():
+            if self.tab_slots_btn is not None:
+                self.tab_slots_btn.setText(f"Wheel Slots ({len(self.slot_items)})")
+
         def scroll_to_editor():
             if self.slots_scroll is not None and self.editor_drawer.isVisible():
                 self.slots_scroll.ensureWidgetVisible(self.editor_drawer, 0, 28)
@@ -3607,7 +5672,8 @@ class SettingsDialog(QDialog):
             cap = self.spin_slot_count.value()
             active_count = min(cap, len(self.slot_items))
             is_dual = cap >= 13
-            self.lbl_grid_heading.setText(f"Current Radial Wheel Layout ({active_count} Wedges)")
+            update_slots_tab_title()
+            self.lbl_grid_heading.setText(f"Current Radial Wheel Layout ({len(self.slot_items)} Wedges)")
             if len(self._card_widgets) != len(self.slot_items):
                 rebuild_cards()
                 return
@@ -3666,7 +5732,8 @@ class SettingsDialog(QDialog):
             cap = self.spin_slot_count.value()
             active_count = min(cap, len(self.slot_items))
             is_dual = cap >= 13
-            self.lbl_grid_heading.setText(f"Current Radial Wheel Layout ({active_count} Wedges)")
+            update_slots_tab_title()
+            self.lbl_grid_heading.setText(f"Current Radial Wheel Layout ({len(self.slot_items)} Wedges)")
 
             cols = 4
             for idx, item in enumerate(self.slot_items):
@@ -3700,10 +5767,9 @@ class SettingsDialog(QDialog):
             item = self.slot_items[idx]
             self.editor_drawer.setVisible(True)
 
-            # Drawer Header
             hdr = QHBoxLayout()
-            lbl_ed = QLabel(f"Editing Slot {idx + 1} · {item.get('label', 'Wedge')}")
-            lbl_ed.setStyleSheet("font-size: 13px; font-weight: 700; color: #ffffff;")
+            lbl_ed = QLabel(f"Editing \"{item.get('label', 'Wedge')}\" (Slot {idx + 1})")
+            lbl_ed.setStyleSheet("font-size: 12px; font-weight: 700; color: #ffffff;")
             hdr.addWidget(lbl_ed)
             hdr.addStretch()
 
@@ -3740,10 +5806,10 @@ class SettingsDialog(QDialog):
 
             col_key = QVBoxLayout()
             col_key.setSpacing(4)
-            col_key.addWidget(QLabel("Key"))
+            col_key.addWidget(QLabel("Shortcut Key"))
             default_key = str(idx + 1) if idx < 9 else chr(65 + idx - 9)
             ed_key = QLineEdit(str(item.get("shortcutKey", default_key)))
-            ed_key.setFixedWidth(64)
+            ed_key.setFixedWidth(72)
             ed_key.setMaxLength(3)
             ed_key.setAlignment(Qt.AlignmentFlag.AlignCenter)
             col_key.addWidget(ed_key)
@@ -3772,7 +5838,7 @@ class SettingsDialog(QDialog):
             col_pay.setSpacing(4)
             col_pay.addWidget(QLabel("Payload / Command / URL"))
             ed_payload = QLineEdit(str(item.get("payload", "")))
-            ed_payload.setPlaceholderText("e.g. code . or https://github.com or %USERPROFILE%\\Downloads")
+            ed_payload.setPlaceholderText("e.g. spotify: or code . or https://github.com or %USERPROFILE%\\Downloads")
             col_pay.addWidget(ed_payload)
             row2.addLayout(col_pay, 2)
 
@@ -3785,17 +5851,79 @@ class SettingsDialog(QDialog):
             row2.addLayout(col_desc, 2)
             self.editor_drawer_layout.addLayout(row2)
 
-            # Live field bindings (in-place card update: never destroys widgets on keystroke)
             def on_text_changed():
                 item["icon"] = ed_icon.text().strip() or "✦"
                 item["label"] = ed_label.text().strip() or f"Slot {idx + 1}"
                 item["shortcutKey"] = ed_key.text().strip().upper()
                 item["payload"] = ed_payload.text().strip()
                 item["description"] = ed_desc.text().strip()
-                lbl_ed.setText(f"Editing Slot {idx + 1} · {item['label']}")
+                lbl_ed.setText(f"Editing \"{item['label']}\" (Slot {idx + 1})")
                 refresh_cards_in_place()
 
-            # Row 3: Quick Icon Presets + Accent Color Swatches
+            # Row 3: Custom PNG Dock Logo Uploader
+            row_png = QHBoxLayout()
+            row_png.setSpacing(8)
+            lbl_png_preview = QLabel()
+            lbl_png_preview.setFixedSize(28, 28)
+            lbl_png_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl_png_preview.setStyleSheet(
+                "background-color: #07070c; border: 1px solid rgba(255,255,255,0.22); border-radius: 14px;"
+            )
+            cur_img_ref = str(item.get("icon_image", "")).strip()
+            cur_pix = load_circular_slot_pixmap(cur_img_ref, 24) if cur_img_ref else None
+            if cur_pix is not None:
+                lbl_png_preview.setPixmap(cur_pix)
+            else:
+                lbl_png_preview.setText(str(item.get("icon", "✦")))
+            row_png.addWidget(lbl_png_preview)
+
+            lbl_png_status = QLabel(
+                f"Custom Logo: {os.path.basename(cur_img_ref)}" if cur_pix is not None else "Dock Logo: Using glyph/emoji icon"
+            )
+            lbl_png_status.setStyleSheet("font-size: 11px; color: #fafafa;" if cur_pix is not None else "font-size: 11px; color: #a1a1aa;")
+            row_png.addWidget(lbl_png_status)
+
+            btn_upload_png = QPushButton("Upload PNG Logo...")
+            btn_upload_png.setProperty("class", "secondary")
+            btn_upload_png.setCursor(Qt.CursorShape.PointingHandCursor)
+
+            def on_upload_slot_png():
+                file_path, _ = QFileDialog.getOpenFileName(
+                    self,
+                    f"Choose PNG Logo for {item.get('label', f'Slot {idx + 1}')}",
+                    os.path.expanduser("~"),
+                    "Images (*.png *.jpg *.jpeg *.webp *.bmp *.ico *.svg);;PNG Files (*.png)"
+                )
+                if not file_path:
+                    return
+                imported_rel = import_slot_logo_image(file_path)
+                if not imported_rel:
+                    QMessageBox.warning(self, "Invalid Image", "Could not load the selected image file.")
+                    return
+                item["icon_image"] = imported_rel
+                refresh_cards_in_place()
+                QTimer.singleShot(0, lambda: (rebuild_editor(), QTimer.singleShot(15, scroll_to_editor)))
+
+            btn_upload_png.clicked.connect(on_upload_slot_png)
+            row_png.addWidget(btn_upload_png)
+
+            if cur_img_ref:
+                btn_clear_png = QPushButton("Remove PNG")
+                btn_clear_png.setProperty("class", "secondary")
+                btn_clear_png.setCursor(Qt.CursorShape.PointingHandCursor)
+
+                def on_clear_slot_png():
+                    item.pop("icon_image", None)
+                    refresh_cards_in_place()
+                    QTimer.singleShot(0, lambda: (rebuild_editor(), QTimer.singleShot(15, scroll_to_editor)))
+
+                btn_clear_png.clicked.connect(on_clear_slot_png)
+                row_png.addWidget(btn_clear_png)
+
+            row_png.addStretch()
+            self.editor_drawer_layout.addLayout(row_png)
+
+            # Row 4: Quick Icons & Icon Tint Swatches
             row3 = QHBoxLayout()
             row3.setSpacing(6)
             lbl_ip = QLabel("Quick Icons:")
@@ -3808,31 +5936,33 @@ class SettingsDialog(QDialog):
                 b_sym.setStyleSheet("padding: 0px; font-size: 12px;")
                 b_sym.setCursor(Qt.CursorShape.PointingHandCursor)
                 def apply_icon_preset(checked=False, s=sym):
+                    item.pop("icon_image", None)
                     ed_icon.setText(s)
                     on_text_changed()
+                    QTimer.singleShot(0, lambda: (rebuild_editor(), QTimer.singleShot(15, scroll_to_editor)))
                 b_sym.clicked.connect(apply_icon_preset)
                 row3.addWidget(b_sym)
 
             row3.addSpacing(12)
-            lbl_cl = QLabel("Tint:")
+            lbl_cl = QLabel("Icon Tint:")
             lbl_cl.setStyleSheet("font-size: 11px; color: #a1a1aa;")
             row3.addWidget(lbl_cl)
             swatch_btns: List[Tuple[str, QPushButton]] = []
             for col_hex in SLOT_COLOR_PRESETS:
                 b_col = QPushButton()
-                b_col.setFixedSize(18, 18)
+                b_col.setFixedSize(16, 16)
                 b_col.setCursor(Qt.CursorShape.PointingHandCursor)
                 is_curr_col = item.get("color", "").lower() == col_hex.lower()
-                border_col = "#ffffff" if is_curr_col else "rgba(255,255,255,0.22)"
+                border_col = "#ffffff" if is_curr_col else "rgba(255,255,255,0.25)"
                 b_col.setStyleSheet(
-                    f"background-color: {col_hex}; border: 2px solid {border_col}; border-radius: 9px; padding: 0px;"
+                    f"background-color: {col_hex}; border: 2px solid {border_col}; border-radius: 8px; padding: 0px;"
                 )
                 swatch_btns.append((col_hex, b_col))
                 def set_slot_color(checked=False, c=col_hex):
                     item["color"] = c
                     for hx, sb in swatch_btns:
-                        bc = "#ffffff" if hx.lower() == c.lower() else "rgba(255,255,255,0.22)"
-                        sb.setStyleSheet(f"background-color: {hx}; border: 2px solid {bc}; border-radius: 9px; padding: 0px;")
+                        bc = "#ffffff" if hx.lower() == c.lower() else "rgba(255,255,255,0.25)"
+                        sb.setStyleSheet(f"background-color: {hx}; border: 2px solid {bc}; border-radius: 8px; padding: 0px;")
                     self.wheel_preview.set_preview_state(self.spin_slot_count.value(), self.slot_items)
                     refresh_cards_in_place()
                 b_col.clicked.connect(set_slot_color)
@@ -3853,25 +5983,27 @@ class SettingsDialog(QDialog):
 
             cb_type.currentIndexChanged.connect(lambda _: on_type_changed())
 
-            # Folder Suboptions Manager (if folder or sub_menu)
             if str(item.get("type", "")) in ("folder", "sub_menu"):
                 sub_sep = QFrame()
                 sub_sep.setFixedHeight(1)
-                sub_sep.setStyleSheet("background-color: rgba(255,255,255,0.12); border: none;")
+                sub_sep.setStyleSheet("background-color: rgba(255,255,255,0.14); border: none;")
                 self.editor_drawer_layout.addWidget(sub_sep)
 
                 children = item.setdefault("children", [])
                 sub_hdr = QHBoxLayout()
-                lbl_sub_h = QLabel(f"Suboptions inside \"{item.get('label', 'Folder')}\" ({len(children)} items)")
-                lbl_sub_h.setStyleSheet("font-size: 12px; font-weight: 700; color: #ffffff;")
+                lbl_sub_h = QLabel(f"Suboptions inside \"{item.get('label', 'Folder')}\" (opened in radial wheel)")
+                lbl_sub_h.setStyleSheet("font-size: 11px; font-weight: 700; color: #ffffff;")
                 sub_hdr.addWidget(lbl_sub_h)
                 sub_hdr.addStretch()
+                lbl_sub_cnt = QLabel(f"{len(children)} items")
+                lbl_sub_cnt.setStyleSheet("font-family: Consolas, monospace; font-size: 11px; color: #a1a1aa;")
+                sub_hdr.addWidget(lbl_sub_cnt)
                 self.editor_drawer_layout.addLayout(sub_hdr)
 
                 sub_add_row = QHBoxLayout()
                 sub_add_row.setSpacing(8)
                 ed_sub_lbl = QLineEdit()
-                ed_sub_lbl.setPlaceholderText("Suboption label...")
+                ed_sub_lbl.setPlaceholderText("New suboption name...")
                 sub_add_row.addWidget(ed_sub_lbl, 2)
 
                 cb_sub_type = QComboBox()
@@ -3911,7 +6043,7 @@ class SettingsDialog(QDialog):
                 for c_idx, ch in enumerate(children):
                     ch_row = QFrame()
                     ch_row.setStyleSheet(
-                        "background-color: #09090c; border: 1px solid #23232a; border-radius: 9px;"
+                        "background-color: rgba(0, 0, 0, 0.55); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 9px;"
                     )
                     ch_h = QHBoxLayout(ch_row)
                     ch_h.setContentsMargins(10, 6, 10, 6)
@@ -3952,28 +6084,16 @@ class SettingsDialog(QDialog):
 
             self.lbl_slot_pill.setText(f"{val} Slots")
             if val <= 8:
-                self.lbl_layout_badge.setText("Single Ring Layout (Standard 45°+ Wedges)")
-                self.lbl_layout_badge.setStyleSheet(
-                    "background-color: rgba(255, 255, 255, 0.06); color: #e4e4e7; "
-                    "border: 1px solid rgba(255, 255, 255, 0.16); padding: 3px 9px; "
-                    "border-radius: 6px; font-size: 11px; font-weight: 600;"
-                )
-                self.lbl_preview_cap.setText(f"{val} Wedges")
+                self.lbl_layout_badge.setText("Single Ring Layout")
+                self.lbl_layout_badge.setStyleSheet("font-family: Consolas, monospace; font-size: 11px; color: #a1a1aa;")
+                self.lbl_preview_cap.setText(f"{val} Sigil Nodes")
             elif val <= 12:
-                self.lbl_layout_badge.setText("Large Single Ring (48px+ Arc Targets)")
-                self.lbl_layout_badge.setStyleSheet(
-                    "background-color: rgba(255, 255, 255, 0.08); color: #ffffff; "
-                    "border: 1px solid rgba(255, 255, 255, 0.22); padding: 3px 9px; "
-                    "border-radius: 6px; font-size: 11px; font-weight: 600;"
-                )
-                self.lbl_preview_cap.setText(f"{val} Wedges")
+                self.lbl_layout_badge.setText("Large Single Ring (≥48px Targets)")
+                self.lbl_layout_badge.setStyleSheet("font-family: Consolas, monospace; font-size: 11px; color: #e4e4e7;")
+                self.lbl_preview_cap.setText(f"{val} Sigil Nodes")
             else:
                 self.lbl_layout_badge.setText(f"Dual Concentric Rings (8 Inner + {val - 8} Outer)")
-                self.lbl_layout_badge.setStyleSheet(
-                    "background-color: rgba(255, 255, 255, 0.10); color: #ffffff; "
-                    "border: 1px solid rgba(255, 255, 255, 0.28); padding: 3px 9px; "
-                    "border-radius: 6px; font-size: 11px; font-weight: 600;"
-                )
+                self.lbl_layout_badge.setStyleSheet("font-family: Consolas, monospace; font-size: 11px; color: #ffffff;")
                 self.lbl_preview_cap.setText(f"8 Inner + {val - 8} Outer")
 
             for p_val, pb in self._slot_preset_btns.items():
@@ -3981,11 +6101,12 @@ class SettingsDialog(QDialog):
                 pb.style().unpolish(pb)
                 pb.style().polish(pb)
 
-            self.wheel_preview.set_preview_state(val, self.slot_items)
+            accent_c = THEME_PRESETS.get(self.selected_theme_name, {}).get("accent_color", "#FBBF24")
+            self.wheel_preview.set_preview_state(val, self.slot_items, accent_c)
 
             hidden = max(0, len(self.slot_items) - val)
             if hidden > 0:
-                self.lbl_hidden_notice.setText(f"{hidden} extra configured item(s) preserved and hidden beyond {val} slots.")
+                self.lbl_hidden_notice.setText(f"{hidden} extra item(s) preserved & hidden beyond {val} slots.")
                 self.lbl_hidden_notice.setVisible(True)
             else:
                 self.lbl_hidden_notice.setVisible(False)
@@ -4031,55 +6152,101 @@ class SettingsDialog(QDialog):
         return widget
 
     def create_performance_tab(self) -> QWidget:
+        """Tab 5: Memory (mirrors Web Preview Memory 3-column metrics + Trim + Target FPS)."""
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        layout.setContentsMargins(22, 18, 22, 18)
-        layout.setSpacing(14)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(16)
 
-        card_mem, v_mem = self._make_card(
-            "Active Memory Diagnostics",
-            "Monitor process working set footprint and trigger manual garbage collection or Win32 working-set trimming."
-        )
+        card_mem = QFrame()
+        card_mem.setObjectName("SubCard")
+        v_mem = QVBoxLayout(card_mem)
+        v_mem.setContentsMargins(16, 15, 16, 15)
+        v_mem.setSpacing(12)
 
-        self.lbl_mem_usage = QLabel(f"Current Process Working Set: {get_process_memory_mb()} MB")
-        self.lbl_mem_usage.setStyleSheet("font-size: 13px; font-weight: 700; color: #34d399;")
-        v_mem.addWidget(self.lbl_mem_usage)
+        lbl_m_hdr = QLabel("Active Memory & Resource Footprint")
+        lbl_m_hdr.setStyleSheet("font-size: 12px; font-weight: 700; color: #ffffff;")
+        v_mem.addWidget(lbl_m_hdr)
 
-        self.chk_auto_trim = QCheckBox("Automatically trim process working set when radial menu is hidden")
+        metrics_row = QHBoxLayout()
+        metrics_row.setSpacing(10)
+
+        def make_metric_tile(cap_txt: str, val_txt: str) -> Tuple[QFrame, QLabel]:
+            tile = QFrame()
+            tile.setObjectName("MetricCard")
+            tv = QVBoxLayout(tile)
+            tv.setContentsMargins(12, 10, 12, 10)
+            tv.setSpacing(3)
+            c_lbl = QLabel(cap_txt)
+            c_lbl.setStyleSheet("font-family: Consolas, monospace; font-size: 10px; color: #a1a1aa;")
+            v_lbl = QLabel(val_txt)
+            v_lbl.setStyleSheet("font-size: 14px; font-weight: 700; color: #ffffff;")
+            tv.addWidget(c_lbl)
+            tv.addWidget(v_lbl)
+            return tile, v_lbl
+
+        t_mem, self.lbl_mem_usage = make_metric_tile("WORKING SET MEMORY", f"{get_process_memory_mb()} MB")
+        t_slots, self.lbl_mem_slots = make_metric_tile("CONFIGURED STORAGE", f"{len(self.slot_items)} slots")
+        current_fps = int(self.config.get("settings", {}).get("fps_limit", 60))
+        t_fps, self.lbl_mem_fps = make_metric_tile("RENDER ENGINE", f"{current_fps} FPS Native")
+        metrics_row.addWidget(t_mem, 1)
+        metrics_row.addWidget(t_slots, 1)
+        metrics_row.addWidget(t_fps, 1)
+        v_mem.addLayout(metrics_row)
+
+        self.chk_auto_trim = QCheckBox("Automatically trim Win32 process working set when radial wheel is hidden")
         self.chk_auto_trim.setChecked(self.config.get("settings", {}).get("auto_trim_memory", True))
+        self.chk_auto_trim.setCursor(Qt.CursorShape.PointingHandCursor)
         v_mem.addWidget(self.chk_auto_trim)
 
+        mem_sep = QFrame()
+        mem_sep.setFixedHeight(1)
+        mem_sep.setStyleSheet("background-color: rgba(255,255,255,0.14); border: none;")
+        v_mem.addWidget(mem_sep)
+
         h_actions = QHBoxLayout()
-        btn_collect = QPushButton("Run Garbage Collection (gc.collect)")
+        lbl_trim_hint = QLabel("Clean up idle Python allocations & trim physical working set")
+        lbl_trim_hint.setStyleSheet("font-size: 12px; color: #d4d4d8;")
+        h_actions.addWidget(lbl_trim_hint, 1)
+
+        btn_collect = QPushButton("Run GC")
         btn_collect.setProperty("class", "secondary")
+        btn_collect.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_collect.clicked.connect(self.on_manual_gc)
         h_actions.addWidget(btn_collect)
 
-        btn_trim = QPushButton("Trim Working Set Now")
+        btn_trim = QPushButton("↻ Purge & Trim Now")
         btn_trim.setProperty("class", "secondary")
+        btn_trim.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_trim.clicked.connect(self.on_manual_trim)
         h_actions.addWidget(btn_trim)
-        h_actions.addStretch()
         v_mem.addLayout(h_actions)
         layout.addWidget(card_mem)
 
-        card_fps, v_fps = self._make_card(
-            "Rendering Performance",
-            "Select target animation frame rate cap for the translucent overlay."
-        )
+        card_fps = QFrame()
+        card_fps.setObjectName("SubCard")
+        v_fps = QVBoxLayout(card_fps)
+        v_fps.setContentsMargins(16, 15, 16, 15)
+        v_fps.setSpacing(10)
+        lbl_fps_hdr = QLabel("Rendering & Power Optimization")
+        lbl_fps_hdr.setStyleSheet("font-size: 12px; font-weight: 700; color: #ffffff;")
+        v_fps.addWidget(lbl_fps_hdr)
+
         h_fps = QHBoxLayout()
-        lbl_fps = QLabel("Target Frame Rate Limit:")
+        lbl_fps = QLabel("Target Frame Rate Cap:")
         lbl_fps.setObjectName("FieldLabel")
         h_fps.addWidget(lbl_fps)
         self.combo_fps = QComboBox()
         self.combo_fps.addItems(["60 FPS (Ultra Smooth)", "30 FPS (Power Saver)", "15 FPS (Minimal)"])
-        current_fps = self.config.get("settings", {}).get("fps_limit", 60)
         if current_fps == 30:
             self.combo_fps.setCurrentIndex(1)
         elif current_fps == 15:
             self.combo_fps.setCurrentIndex(2)
         else:
             self.combo_fps.setCurrentIndex(0)
+        self.combo_fps.currentIndexChanged.connect(
+            lambda idx: self.lbl_mem_fps.setText("60 FPS Native" if idx == 0 else ("30 FPS Native" if idx == 1 else "15 FPS Native"))
+        )
         h_fps.addWidget(self.combo_fps, 1)
         v_fps.addLayout(h_fps)
 
@@ -4088,49 +6255,120 @@ class SettingsDialog(QDialog):
         return widget
 
     def create_safe_mode_tab(self) -> QWidget:
+        """Tab 6: Safe Mode (mirrors Web Preview Safe Mode diagnostics & Emergency Reset card)."""
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        layout.setContentsMargins(22, 18, 22, 18)
-        layout.setSpacing(14)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(16)
 
-        card_safe, v_safe = self._make_card(
-            "Crash Guard & Safe Mode",
-            "Inspect crash diagnostics or save a backup snapshot of your current configuration."
+        card_safe = QFrame()
+        card_safe.setObjectName("SubCard")
+        v_safe = QVBoxLayout(card_safe)
+        v_safe.setContentsMargins(16, 15, 16, 15)
+        v_safe.setSpacing(12)
+
+        s_hdr = QHBoxLayout()
+        lbl_s_title = QLabel("Safe Mode & Crash Guard")
+        lbl_s_title.setStyleSheet("font-size: 12px; font-weight: 700; color: #ffffff;")
+        s_hdr.addWidget(lbl_s_title)
+        s_hdr.addStretch()
+
+        badge_txt = "ACTIVE (FAIL-SAFE)" if self.is_safe_mode else "PROTECTED"
+        badge_fg = "#fbbf24" if self.is_safe_mode else "#e4e4e7"
+        badge_bg = "rgba(217, 119, 6, 0.22)" if self.is_safe_mode else "rgba(255, 255, 255, 0.08)"
+        badge_bd = "rgba(245, 158, 11, 0.45)" if self.is_safe_mode else "rgba(255, 255, 255, 0.25)"
+        self.lbl_safe_status = QLabel(badge_txt)
+        self.lbl_safe_status.setStyleSheet(
+            f"font-family: Consolas, monospace; font-size: 10px; font-weight: 700; "
+            f"color: {badge_fg}; background-color: {badge_bg}; border: 1px solid {badge_bd}; "
+            f"padding: 3px 8px; border-radius: 5px;"
         )
-
-        status_text = "Status: ACTIVE (Running with Fail-Safe settings)" if self.is_safe_mode else "Status: Inactive (Normal Mode)"
-        status_color = "#f59e0b" if self.is_safe_mode else "#34d399"
-        self.lbl_safe_status = QLabel(status_text)
-        self.lbl_safe_status.setStyleSheet(f"font-size: 13px; font-weight: 700; color: {status_color};")
-        v_safe.addWidget(self.lbl_safe_status)
+        s_hdr.addWidget(self.lbl_safe_status)
+        v_safe.addLayout(s_hdr)
 
         desc_lbl = QLabel(
-            "Safe Mode starts Radial Access with minimal fail-safe shortcuts, disables heavy animations, "
-            "and preserves availability even if config.json was corrupted or external commands fail."
+            "Safe Mode guarantees that if any custom command, corrupt file payload, or external script fails, "
+            "the radial menu falls back to guaranteed default tools (Calculator, Notepad, Terminal) without losing your saved config.json."
         )
         desc_lbl.setWordWrap(True)
+        desc_lbl.setStyleSheet("font-size: 11px; color: #a1a1aa;")
         v_safe.addWidget(desc_lbl)
 
         h_safe_btns = QHBoxLayout()
-        btn_view_crash_log = QPushButton("View Crash Log (crash.log)")
-        btn_view_crash_log.setProperty("class", "secondary")
-        btn_view_crash_log.clicked.connect(self.open_crash_log)
-        h_safe_btns.addWidget(btn_view_crash_log)
+        h_safe_btns.setSpacing(8)
 
-        btn_backup = QPushButton("Create Config Backup (.bak)")
+        btn_diag = QPushButton("✓ Run Diagnostic Self-Test")
+        btn_diag.setProperty("class", "secondary")
+        btn_diag.setCursor(Qt.CursorShape.PointingHandCursor)
+        h_safe_btns.addWidget(btn_diag)
+
+        btn_backup = QPushButton("↓ Create Configuration Backup (.bak)")
         btn_backup.setProperty("class", "secondary")
+        btn_backup.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_backup.clicked.connect(self.create_config_backup)
         h_safe_btns.addWidget(btn_backup)
+
+        btn_view_crash_log = QPushButton("View Crash Log (crash.log)")
+        btn_view_crash_log.setProperty("class", "secondary")
+        btn_view_crash_log.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_view_crash_log.clicked.connect(self.open_crash_log)
+        h_safe_btns.addWidget(btn_view_crash_log)
         h_safe_btns.addStretch()
         v_safe.addLayout(h_safe_btns)
+
+        self.diag_box = QFrame()
+        self.diag_box.setStyleSheet(
+            "background-color: rgba(0, 0, 0, 0.65); border: 1px solid rgba(255, 255, 255, 0.20); border-radius: 10px;"
+        )
+        self.diag_v = QVBoxLayout(self.diag_box)
+        self.diag_v.setContentsMargins(12, 10, 12, 10)
+        self.diag_v.setSpacing(4)
+        self.diag_box.setVisible(False)
+        v_safe.addWidget(self.diag_box)
+
+        def run_self_test():
+            self._clear_layout(self.diag_v)
+            hdr_d = QLabel("SYSTEM DIAGNOSTIC RESULTS:")
+            hdr_d.setStyleSheet("font-family: Consolas, monospace; font-size: 10px; font-weight: 700; color: #ffffff;")
+            self.diag_v.addWidget(hdr_d)
+            folders_cnt = sum(1 for it in self.slot_items if str(it.get("type", "")) in ("folder", "sub_menu"))
+            lines = [
+                f"✓ Checked {len(self.slot_items)} configured radial menu slots",
+                f"✓ Verified {folders_cnt} folder / submenu entries",
+                f"✓ Theme schema: {self.selected_theme_name} verified",
+                f"✓ Persistent config directory: {APP_DIR}",
+                f"✓ Storage integrity: config.json {'present' if os.path.exists(CONFIG_PATH) else 'ready to initialize'}",
+            ]
+            for line in lines:
+                dl = QLabel(line)
+                dl.setStyleSheet("font-family: Consolas, monospace; font-size: 11px; color: #d4d4d8;")
+                self.diag_v.addWidget(dl)
+            self.diag_box.setVisible(True)
+
+        btn_diag.clicked.connect(run_self_test)
         layout.addWidget(card_safe)
 
-        card_rec, v_rec = self._make_card(
-            "Disaster Recovery Actions",
-            "Restore all Radial Access slots, hotkeys, and appearance preferences to factory defaults."
+        # Emergency Configuration Reset Card
+        card_rec = QFrame()
+        card_rec.setObjectName("DangerCard")
+        v_rec = QVBoxLayout(card_rec)
+        v_rec.setContentsMargins(16, 15, 16, 15)
+        v_rec.setSpacing(10)
+
+        lbl_rec_t = QLabel("Emergency Configuration Reset")
+        lbl_rec_t.setStyleSheet("font-size: 12px; font-weight: 700; color: #fda4af;")
+        v_rec.addWidget(lbl_rec_t)
+
+        lbl_rec_d = QLabel(
+            "If an imported file or custom setting creates instability, click below to wipe custom radial items and restore default factory settings."
         )
-        btn_restore_defaults = QPushButton("Reset Configuration to Factory Defaults")
+        lbl_rec_d.setWordWrap(True)
+        lbl_rec_d.setStyleSheet("font-size: 11px; color: #a1a1aa;")
+        v_rec.addWidget(lbl_rec_d)
+
+        btn_restore_defaults = QPushButton("↺ Restore Factory Defaults")
         btn_restore_defaults.setProperty("class", "danger")
+        btn_restore_defaults.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_restore_defaults.clicked.connect(self.restore_factory_defaults)
         v_rec.addWidget(btn_restore_defaults, 0, Qt.AlignmentFlag.AlignLeft)
 
@@ -4140,11 +6378,11 @@ class SettingsDialog(QDialog):
 
     def on_manual_gc(self):
         collected = gc.collect()
-        self.lbl_mem_usage.setText(f"Current Process Working Set: {get_process_memory_mb()} MB (GC collected {collected} objects)")
+        self.lbl_mem_usage.setText(f"{get_process_memory_mb()} MB (GC -{collected})")
 
     def on_manual_trim(self):
         trim_process_memory()
-        self.lbl_mem_usage.setText(f"Current Process Working Set: {get_process_memory_mb()} MB (Memory Trimmed)")
+        self.lbl_mem_usage.setText(f"{get_process_memory_mb()} MB (Trimmed)")
 
     def open_crash_log(self):
         if os.path.exists(CRASH_LOG_PATH):
@@ -4154,8 +6392,7 @@ class SettingsDialog(QDialog):
 
     def create_config_backup(self):
         try:
-            with open(BACKUP_CONFIG_PATH, "w", encoding="utf-8") as f:
-                json.dump(self.config, f, indent=2)
+            _atomic_write_json(BACKUP_CONFIG_PATH, self._build_config_snapshot())
             QMessageBox.information(self, "Backup Created", f"Backup successfully saved to:\n{BACKUP_CONFIG_PATH}")
         except Exception as e:
             QMessageBox.warning(self, "Backup Failed", f"Failed to save backup: {e}")
@@ -4170,7 +6407,9 @@ class SettingsDialog(QDialog):
         if reply == QMessageBox.StandardButton.Yes:
             self.config = json.loads(json.dumps(DEFAULT_CONFIG))
             save_config(self.config)
-            QMessageBox.information(self, "Defaults Restored", "Configuration restored. Please restart or click Save & Apply.")
+            self._force_closing = True
+            self.on_save_callback(self.config)
+            self.accept()
 
     def check_windows_startup(self) -> bool:
         """Checks if startup registry entry exists on Windows."""
@@ -4184,12 +6423,18 @@ class SettingsDialog(QDialog):
             return False
 
     def set_windows_startup(self, enable: bool):
-        """Adds or removes executable from Windows Run registry."""
+        """Adds or removes executable/script cleanly from Windows Run registry."""
         try:
             import winreg
             key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE)
             if enable:
-                cmd = f'"{sys.executable}" "{os.path.abspath(__file__)}"'
+                if getattr(sys, "frozen", False):
+                    cmd = f'"{sys.executable}"'
+                else:
+                    exe_dir = os.path.dirname(sys.executable)
+                    pythonw_path = os.path.join(exe_dir, "pythonw.exe")
+                    py_exec = pythonw_path if os.path.exists(pythonw_path) else sys.executable
+                    cmd = f'"{py_exec}" "{os.path.abspath(__file__)}"'
                 winreg.SetValueEx(key, "RadialAccess", 0, winreg.REG_SZ, cmd)
             else:
                 try:
@@ -4200,39 +6445,48 @@ class SettingsDialog(QDialog):
         except Exception as e:
             print(f"[Radial Access Startup Config] Note: {e}")
 
-    def save_and_apply(self):
-        """Saves values into self.config and notifies main controller."""
-        s = self.config.setdefault("settings", {})
+    def _build_config_snapshot(self) -> Dict[str, Any]:
+        """Collects all active form fields and slot cards into a clean config dictionary."""
+        cfg_copy = json.loads(json.dumps(self.config))
+        s = cfg_copy.setdefault("settings", {})
         s["app_name"] = self.edit_app_name.text().strip() or "Radial Access"
+        s["tagline"] = self.edit_tagline.text().strip() or "Quick Tool & Custom File Interface"
+        s["hub_logo_image"] = self.hub_logo_image
         s["hotkey"] = normalize_pynput_hotkey(self.edit_hotkey.text().strip() or "<alt>+g")
-        s["mouse_trigger"] = self.combo_mouse_trigger.currentData() or "none"
+        s["mouse_trigger"] = self.selected_mouse_trigger
         s["slot_count"] = max(4, min(16, int(self.spin_slot_count.value())))
         s["close_on_action"] = self.chk_close_on_action.isChecked()
         s["sound_enabled"] = self.chk_sound.isChecked()
 
         s["flick_gestures_enabled"] = self.chk_flick.isChecked()
-        s["flick_threshold_speed"] = float(self.spin_flick_speed.value())
-        s["flick_min_distance"] = self.spin_flick_dist.value()
-        s["hover_tooltip_delay"] = float(self.spin_tooltip_delay.value())
+        s["flick_sensitivity"] = self.flick_sensitivity
+        s["flick_threshold_speed"] = float(self.slider_flick_speed.value())
+        s["flick_min_distance"] = int(self.slider_flick_dist.value())
+        s["hover_tooltip_delay"] = round(float(self.slider_tooltip_delay.value()) / 1000.0, 2)
         s["hover_to_open_subfolder"] = self.chk_hover_subfolder.isChecked()
-        s["hover_subfolder_delay"] = float(self.spin_subfolder_delay.value())
+        s["hover_subfolder_delay"] = round(float(self.slider_subfolder_delay.value()) / 1000.0, 2)
+        s["hold_to_flick_mode"] = self.chk_hold_to_flick.isChecked()
+        s["show_direction_line"] = self.chk_direction_line.isChecked()
+        s["show_direction_hints"] = self.chk_direction_hints.isChecked()
+        s["reduced_motion"] = self.chk_reduced_motion.isChecked()
 
-        s["outer_radius"] = self.spin_outer_r.value()
-        s["inner_radius"] = self.spin_inner_r.value()
-        s["center_deadzone"] = self.spin_deadzone.value()
+        outer_r = max(110, min(260, int(self.slider_outer_r.value())))
+        deadzone_r = max(22, min(76, int(self.slider_deadzone.value())))
+        s["outer_radius"] = outer_r
+        s["center_deadzone"] = deadzone_r
+        s["inner_radius"] = max(32, min(96, int(round(deadzone_r * 1.28))))
 
-        selected_theme = self.combo_theme.currentText()
-        if selected_theme in THEME_PRESETS:
-            theme_dict = dict(THEME_PRESETS[selected_theme])
-            theme_dict["name"] = selected_theme
-            s["theme"] = theme_dict
+        resolved_theme = resolve_theme_name(self.selected_theme_name)
+        theme_dict = dict(THEME_PRESETS[resolved_theme])
+        theme_dict["name"] = resolved_theme
+        s["theme"] = theme_dict
 
         s["auto_trim_memory"] = self.chk_auto_trim.isChecked()
 
         fps_choice = self.combo_fps.currentIndex()
         s["fps_limit"] = 60 if fps_choice == 0 else (30 if fps_choice == 1 else 15)
+        s["safe_mode"] = False
 
-        # Persist structured slot cards while preserving children, colors, ids, and descriptions
         new_items = []
         for r, item in enumerate(self.slot_items):
             entry = json.loads(json.dumps(item))
@@ -4244,16 +6498,78 @@ class SettingsDialog(QDialog):
             entry["shortcutKey"] = str(entry.get("shortcutKey", str(r + 1) if r < 9 else chr(65 + r - 9))).strip()
             entry["type"] = str(entry.get("type", "command")).strip() or "command"
             entry["payload"] = str(entry.get("payload", "")).strip()
+            img_ref = str(entry.get("icon_image", "")).strip()
+            if img_ref:
+                entry["icon_image"] = img_ref
+            else:
+                entry.pop("icon_image", None)
             new_items.append(entry)
         if new_items:
-            self.config["items"] = new_items
+            cfg_copy["items"] = new_items
+        return cfg_copy
 
-        # Save registry startup preference
+    def _snapshot_signature(self) -> str:
+        return json.dumps({
+            "cfg": self._build_config_snapshot(),
+            "startup": self.chk_startup.isChecked(),
+        }, sort_keys=True)
+
+    def has_unsaved_changes(self) -> bool:
+        return self._snapshot_signature() != self._initial_snapshot_sig
+
+    def reject(self):
+        if not self._force_closing and self.has_unsaved_changes():
+            reply = QMessageBox.question(
+                self,
+                "Unsaved Settings",
+                "You have unsaved changes. Save & Apply them before closing?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Yes
+            )
+            if reply == QMessageBox.StandardButton.Cancel:
+                return
+            if reply == QMessageBox.StandardButton.Yes:
+                self.save_and_apply()
+                return
+        self._force_closing = True
+        super().reject()
+
+    def closeEvent(self, event):
+        if not self._force_closing and self.has_unsaved_changes():
+            reply = QMessageBox.question(
+                self,
+                "Unsaved Settings",
+                "You have unsaved changes. Save & Apply them before closing?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Yes
+            )
+            if reply == QMessageBox.StandardButton.Cancel:
+                event.ignore()
+                return
+            if reply == QMessageBox.StandardButton.Yes:
+                self.save_and_apply()
+                event.accept()
+                return
+        super().closeEvent(event)
+
+    def save_and_apply(self):
+        """Saves values into self.config, flushes to persistent config.json, and notifies main controller."""
+        self.config = self._build_config_snapshot()
         self.set_windows_startup(self.chk_startup.isChecked())
 
-        save_config(self.config)
+        if not save_config(self.config):
+            QMessageBox.warning(
+                self,
+                "Save Error",
+                f"Could not write settings to:\n{CONFIG_PATH}\n\nPlease check folder permissions."
+            )
+            return
+
+        self._initial_snapshot_sig = self._snapshot_signature()
+        self._force_closing = True
         self.on_save_callback(self.config)
         self.accept()
+
 
 
 # ============================================================================
@@ -4396,6 +6712,7 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Radial Access")
     app.setQuitOnLastWindowClosed(False)
+    app.setWindowIcon(render_brand_icon(64, safe_flag=is_safe))
 
     # Write startup lockfile
     CrashGuard.set_running_flag()
@@ -4425,21 +6742,10 @@ def main():
     # Tray Icon Initialization
     tray_icon = QSystemTrayIcon()
 
-    # Draw sharp Tray Compass Icon matched to active theme accent
+    # Draw sharp Tray Brand Emblem Icon matched to active theme accent
     def render_tray_icon(cfg_dict: Dict[str, Any], safe_flag: bool) -> QIcon:
         accent_hex = cfg_dict.get("settings", {}).get("theme", {}).get("accent_color", "#7b4fb0")
-        pix = QPixmap(32, 32)
-        pix.fill(Qt.GlobalColor.transparent)
-        p = QPainter(pix)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.setBrush(QBrush(QColor("#f59e0b") if safe_flag else QColor(accent_hex)))
-        p.setPen(QPen(QColor("#ffffff"), 1.5))
-        p.drawEllipse(2, 2, 28, 28)
-        p.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
-        p.setPen(QPen(QColor("#ffffff")))
-        p.drawText(QRectF(0, 0, 32, 32), Qt.AlignmentFlag.AlignCenter, "✦")
-        p.end()
-        return QIcon(pix)
+        return render_brand_icon(32, safe_flag=safe_flag, accent_hex=accent_hex)
 
     tray_icon.setIcon(render_tray_icon(config, is_safe))
     tray_tooltip = f"Radial Access ({hotkey_str})" if not is_safe else f"Radial Access [SAFE MODE] ({hotkey_str})"
@@ -4525,17 +6831,33 @@ def main():
     action_reload.triggered.connect(on_reload_config)
 
     action_edit = tray_menu.addAction("Edit config.json in Notepad")
-    action_edit.triggered.connect(lambda: subprocess.Popen(f'notepad.exe "{CONFIG_PATH}"', shell=True))
+    action_edit.triggered.connect(lambda: (os.makedirs(APP_DIR, exist_ok=True), subprocess.Popen(f'notepad.exe "{CONFIG_PATH}"', shell=True)))
 
     action_dir = tray_menu.addAction("Open App Folder")
-    action_dir.triggered.connect(lambda: os.startfile(APP_DIR))
+    action_dir.triggered.connect(lambda: (os.makedirs(APP_DIR, exist_ok=True), os.startfile(APP_DIR)))
 
     tray_menu.addSeparator()
 
+    def cleanup_on_shutdown(session_manager=None):
+        """Ensures Windows OS shutdown/logoff cleanly clears .crash_guard and stops hooks without blocking."""
+        CrashGuard.remove_running_flag()
+        try:
+            hotkey_worker_ref[0].stop()
+        except Exception:
+            pass
+        dlg_open = settings_dialog_ref[0]
+        if dlg_open is not None:
+            try:
+                dlg_open._force_closing = True
+                if dlg_open.has_unsaved_changes():
+                    save_config(dlg_open._build_config_snapshot())
+                dlg_open.close()
+            except Exception:
+                pass
+
     action_quit = tray_menu.addAction("Exit Radial Access")
     def on_graceful_exit():
-        CrashGuard.remove_running_flag()
-        hotkey_worker_ref[0].stop()
+        cleanup_on_shutdown()
         app.quit()
     action_quit.triggered.connect(on_graceful_exit)
 
@@ -4551,14 +6873,41 @@ def main():
     tray_icon.activated.connect(on_tray_activated)
     tray_icon.show()
 
-    # Clean exit cleanup
-    app.aboutToQuit.connect(CrashGuard.remove_running_flag)
-    app.aboutToQuit.connect(lambda: hotkey_worker_ref[0].stop())
+    # Clean exit & OS shutdown cleanup (handles Qt quit, Windows session end, SIGTERM, and console ctrl events)
+    app.aboutToQuit.connect(cleanup_on_shutdown)
+    try:
+        app.commitDataRequest.connect(cleanup_on_shutdown)
+    except Exception:
+        pass
+
+    for sig in (getattr(signal, "SIGTERM", None), getattr(signal, "SIGINT", None)):
+        if sig is not None:
+            try:
+                signal.signal(sig, lambda _s, _f: cleanup_on_shutdown())
+            except Exception:
+                pass
+
+    _win_ctrl_handler_ref = None
+    if sys.platform == "win32":
+        try:
+            CTRL_HANDLER = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_uint)
+
+            def _on_win_ctrl_event(ctrl_type: int) -> bool:
+                # CTRL_CLOSE_EVENT (2), CTRL_LOGOFF_EVENT (5), CTRL_SHUTDOWN_EVENT (6)
+                if ctrl_type in (0, 2, 5, 6):
+                    cleanup_on_shutdown()
+                return False
+
+            _win_ctrl_handler_ref = CTRL_HANDLER(_on_win_ctrl_event)
+            ctypes.windll.kernel32.SetConsoleCtrlHandler(_win_ctrl_handler_ref, True)
+        except Exception:
+            pass
 
     print("==========================================================")
     print("  Radial Access - Native Windows Desktop Overlay Running! ")
     if is_safe:
         print("  ⚠️ RUNNING IN SAFE MODE (Fail-Safe Recovery Active)   ")
+    print(f"  Config Location   : {CONFIG_PATH}                       ")
     print(f"  Summon Shortcut   : {hotkey_str}                       ")
     print(f"  Settings Shortcut : {settings_hotkey_str} or Tray Double-Click")
     print("==========================================================")

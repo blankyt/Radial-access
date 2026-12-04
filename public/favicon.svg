@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#140e24"/>
+      <stop offset="68%" stop-color="#07070c"/>
+      <stop offset="100%" stop-color="#040407"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="16" y1="16" x2="112" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f4f4f5"/>
+      <stop offset="50%" stop-color="#a1a1aa"/>
+      <stop offset="100%" stop-color="#e4e4e7"/>
+    </linearGradient>
+    <linearGradient id="amethyst" x1="36" y1="24" x2="92" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e9d5ff"/>
+      <stop offset="50%" stop-color="#a855f7"/>
+      <stop offset="100%" stop-color="#7b4fb0"/>
+    </linearGradient>
+  </defs>
+
+  <circle cx="64" cy="64" r="61" fill="url(#bg)"/>
+  <circle cx="64" cy="64" r="55" stroke="url(#rim)" stroke-width="8"/>
+  <circle cx="64" cy="64" r="59" stroke="#f4f4f5" stroke-opacity="0.45" stroke-width="1"/>
+  <circle cx="64" cy="64" r="50" stroke="#71717a" stroke-opacity="0.6" stroke-width="1"/>
+
+  <!-- 8-sector dividers on astrolabe bezel -->
+  <g stroke="#09090b" stroke-width="2">
+    <line x1="64" y1="5" x2="64" y2="14"/>
+    <line x1="64" y1="114" x2="64" y2="123"/>
+    <line x1="5" y1="64" x2="14" y2="64"/>
+    <line x1="114" y1="64" x2="123" y2="64"/>
+    <line x1="22.3" y1="22.3" x2="28.6" y2="28.6"/>
+    <line x1="99.4" y1="99.4" x2="105.7" y2="105.7"/>
+    <line x1="105.7" y1="22.3" x2="99.4" y2="28.6"/>
+    <line x1="28.6" y1="99.4" x2="22.3" y2="105.7"/>
+  </g>
+
+  <!-- Split Amethyst Hexagram Frame -->
+  <g stroke="url(#amethyst)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M64 25 L95 43 L95 60"/>
+    <path d="M95 68 L95 85 L64 103"/>
+    <path d="M64 103 L33 85 L33 68"/>
+    <path d="M33 60 L33 43 L64 25"/>
+  </g>
+
+  <!-- Diagonal Inner Spark Finials -->
+  <g fill="#7b4fb0" fill-opacity="0.85">
+    <polygon points="55,55 47,47 58,52"/>
+    <polygon points="73,55 81,47 70,52"/>
+    <polygon points="73,73 81,81 70,76"/>
+    <polygon points="55,73 47,81 58,76"/>
+  </g>
+
+  <!-- Central 4-Point Compass Star -->
+  <polygon points="64,32 70,58 96,64 70,70 64,96 58,70 32,64 58,58" fill="url(#amethyst)"/>
+  <polygon points="64,32 64,64 58,58" fill="#f3e8ff" fill-opacity="0.9"/>
+  <polygon points="96,64 64,64 70,58" fill="#d8b4fe" fill-opacity="0.85"/>
+  <polygon points="64,96 64,64 70,70" fill="#6b21a8" fill-opacity="0.9"/>
+  <polygon points="32,64 64,64 58,70" fill="#c084fc" fill-opacity="0.85"/>
+</svg>

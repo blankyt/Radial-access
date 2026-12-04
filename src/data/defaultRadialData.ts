@@ -72,7 +72,7 @@ Welcome to **Radial Access**! This radial shortcut wheel allows rapid tool launc
           audioFeedback: true,
           cursorCentering: true,
           slotsCapacity: 12,
-          defaultTheme: 'obsidian',
+          defaultTheme: 'solar_grimoire',
         },
         activePlugins: ['calculator', 'code_runner', 'file_vault', 'color_lab'],
       },
@@ -129,7 +129,7 @@ Q4 2026,310500,34100,94.8%,28
 ];
 
 export const DEFAULT_SETTINGS: RadialSettings = {
-  theme: 'obsidian',
+  theme: 'solar_grimoire',
   outerRadius: 142,
   innerRadius: 48,
   centerDeadzone: 32,
@@ -506,6 +506,6 @@ export const DEFAULT_ROOT_MENU: RadialItem[] = [
     systemAction: 'toggle_theme',
     shortcutKey: 'F',
     directionHint: 'NW+ (Outer)',
-    description: 'Cycle across 12 obsidian, neon, pastel & monochrome themes',
+    description: 'Cycle across 8 Arcana radial themes with alternate subfolder hues',
   },
 ];

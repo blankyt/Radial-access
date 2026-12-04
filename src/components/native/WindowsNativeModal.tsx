@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { RadialItem, RadialSettings, RadialTheme, UserFolder } from '../../types/radial';
-import { THEME_CONFIG, mixHex } from '../../utils/themeConfig';
+import { THEME_CONFIG, mixHex, normalizeThemeId } from '../../utils/themeConfig';
 import {
   X,
   Download,
@@ -90,25 +90,12 @@ export const WindowsNativeModal: React.FC<WindowsNativeModalProps> = ({
       });
     };
 
-    const themeKey: RadialTheme = settings.theme || 'obsidian';
-    const webTheme = THEME_CONFIG[themeKey] || THEME_CONFIG.obsidian;
-    const nativeThemeNameMap: Record<RadialTheme, string> = {
-      obsidian: 'Arcane Void',
-      cyberpunk: 'Cyberpunk Neon',
-      nord: 'Nordic Frost',
-      emerald: 'Matrix Emerald',
-      amber: 'Twilight Amber',
-      crimson: 'Crimson Velvet',
-      violet: 'Ultraviolet Dusk',
-      cobalt: 'Cobalt Steel',
-      sakura: 'Sakura Night',
-      mint_slate: 'Mint Slate',
-      monolith: 'Pure Monolith',
-      high_contrast: 'Pure Monolith',
-    };
-    const isArcaneVoid = themeKey === 'obsidian';
-    const accentColor = isArcaneVoid ? '#7b4fb0' : webTheme.accent;
-    const accentSecondary = isArcaneVoid ? '#c09cf2' : mixHex(accentColor, '#ffffff', 0.34);
+    const themeKey: RadialTheme = normalizeThemeId(settings.theme);
+    const webTheme = THEME_CONFIG[themeKey];
+    const accentColor = webTheme.accent;
+    const accentBright = mixHex(accentColor, '#ffffff', 0.18);
+    const subfolderAccent = webTheme.subfolderAccent;
+    const subfolderBright = mixHex(subfolderAccent, '#ffffff', 0.18);
 
     const formatHotkeyForPynput = (hk?: string): string => {
       if (!hk) return '<alt>+g';
@@ -130,31 +117,40 @@ export const WindowsNativeModal: React.FC<WindowsNativeModalProps> = ({
     const nativeJson = {
       settings: {
         app_name: settings.customRadialName || 'Radial Access',
-        tagline: settings.customRadialTagline || 'Native Windows Quick Launcher',
+        tagline: settings.customRadialTagline || 'Quick Tool & Custom File Interface',
+        hub_logo_image: settings.customRadialLogoUrl || '',
         hotkey: formatHotkeyForPynput(settings.globalHotkey),
         mouse_trigger: nativeMouseTrigger,
         slot_count: settings.slotCount || 8,
         layout: settings.layoutMode || 'auto',
         settings_hotkey: '<ctrl>+<alt>+s',
-        outer_radius: settings.outerRadius || 142,
-        inner_radius: settings.innerRadius || 48,
-        center_deadzone: settings.centerDeadzone || 32,
+        outer_radius: settings.outerRadius || 180,
+        inner_radius: settings.innerRadius || 56,
+        center_deadzone: settings.centerDeadzone || 44,
         fps_limit: 60,
         theme: {
-          name: nativeThemeNameMap[themeKey] || 'Arcane Void',
-          background: '#050508',
-          background_alpha: 238,
-          slice_default: '#0c0a14',
-          slice_hover: '#1b132b',
+          name: webTheme.name,
+          background: webTheme.bgHex,
+          background_alpha: 248,
+          slice_default: webTheme.surfaceHex,
+          slice_hover: mixHex(webTheme.surfaceHex, accentColor, 0.28),
           accent_color: accentColor,
-          accent_secondary: accentSecondary,
-          text_primary: '#f5f3ff',
-          text_secondary: '#cbd5e1',
+          accent_bright: accentBright,
+          accent_secondary: subfolderAccent,
+          subfolder_accent: subfolderAccent,
+          subfolder_bright: subfolderBright,
+          subfolder_slice_default: mixHex(webTheme.surfaceHex, subfolderAccent, 0.10),
+          subfolder_slice_hover: mixHex(webTheme.surfaceHex, subfolderAccent, 0.30),
+          text_primary: webTheme.textHex,
+          text_secondary: mixHex(webTheme.textHex, accentColor, 0.42),
           border_color: accentColor,
         },
         flick_gestures_enabled: settings.flickGestureEnabled ?? true,
+        flick_sensitivity: settings.flickSensitivity || 'normal',
         hold_to_flick_mode: settings.holdToFlickMode ?? true,
+        show_direction_line: settings.showDirectionLine ?? true,
         show_direction_hints: settings.showDirectionHints ?? true,
+        reduced_motion: settings.reducedMotion ?? false,
         context_switching_enabled: true,
         flick_threshold_speed:
           settings.flickSensitivity === 'high'

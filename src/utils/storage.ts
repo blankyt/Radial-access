@@ -1,4 +1,5 @@
 import { RadialItem, RadialSettings, UserFile, UserFolder } from '../types/radial';
+import { normalizeThemeId } from './themeConfig';
 import {
   DEFAULT_ROOT_MENU,
   DEFAULT_SETTINGS,
@@ -90,7 +91,7 @@ export const storage = {
       ) {
         parsed.customRadialName = 'Radial Access';
       }
-      return { ...DEFAULT_SETTINGS, ...parsed };
+      return { ...DEFAULT_SETTINGS, ...parsed, theme: normalizeThemeId(parsed.theme) };
     } catch {
       return DEFAULT_SETTINGS;
     }

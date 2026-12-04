@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { soundManager } from '../../utils/audio';
 import { DynamicIcon } from '../common/DynamicIcon';
+import { THEME_CONFIG, normalizeThemeId } from '../../utils/themeConfig';
 
 interface RadialCustomizerModalProps {
   isOpen: boolean;
@@ -42,20 +43,21 @@ interface RadialCustomizerModalProps {
   onOpenWindowsNative?: () => void;
 }
 
-const THEMES: { id: RadialTheme; name: string; color: string; desc: string }[] = [
-  { id: 'obsidian', name: 'Obsidian Sky', color: '#38bdf8', desc: 'Precision dark slate with electric cyan glow' },
-  { id: 'monolith', name: 'Pure Monolith', color: '#ffffff', desc: 'Stark monochrome obsidian with crisp white contrast' },
-  { id: 'cobalt', name: 'Cobalt Steel', color: '#3b82f6', desc: 'Deep metallic navy with precision sapphire accents' },
-  { id: 'violet', name: 'Ultraviolet Dusk', color: '#a855f7', desc: 'Midnight amethyst with luminescent violet highlight' },
-  { id: 'crimson', name: 'Crimson Velvet', color: '#f43f5e', desc: 'Velvet obsidian with sharp ruby crimson ring' },
-  { id: 'sakura', name: 'Sakura Night', color: '#f472b6', desc: 'Soft nocturnal rose-pink over smoked glass' },
-  { id: 'mint_slate', name: 'Mint Slate', color: '#34d399', desc: 'Muted charcoal slate paired with fresh mint' },
-  { id: 'nord', name: 'Nordic Frost', color: '#2dd4bf', desc: 'Arctic deep blue with mint aurora accents' },
-  { id: 'emerald', name: 'Matrix Emerald', color: '#10b981', desc: 'Deep biome obsidian with cyber green glow' },
-  { id: 'amber', name: 'Twilight Amber', color: '#f59e0b', desc: 'Warm stone dark with golden amber radiant glow' },
-  { id: 'cyberpunk', name: 'Cyberpunk Neon', color: '#facc15', desc: 'High-voltage contrast with hot magenta & yellow' },
-  { id: 'high_contrast', name: 'High Contrast (Pure Black)', color: '#00ffff', desc: 'Maximum accessibility: stark pure black & electric cyan' },
-];
+const THEMES: {
+  id: RadialTheme;
+  name: string;
+  color: string;
+  altColor: string;
+  altLabel: string;
+  desc: string;
+}[] = (Object.keys(THEME_CONFIG) as RadialTheme[]).map((id) => ({
+  id,
+  name: THEME_CONFIG[id].name,
+  color: THEME_CONFIG[id].accent,
+  altColor: THEME_CONFIG[id].subfolderAccent,
+  altLabel: THEME_CONFIG[id].subfolderLabel,
+  desc: THEME_CONFIG[id].desc,
+}));
 
 
 const TRIGGERS: { id: ActivationTrigger; label: string; desc: string }[] = [
@@ -67,6 +69,20 @@ const TRIGGERS: { id: ActivationTrigger; label: string; desc: string }[] = [
 ];
 
 const SLOT_COUNT_PRESETS = [6, 8, 10, 12, 14, 16];
+
+const CIRCLE_SIZE_PRESETS = [
+  { id: 'compact', label: 'Compact', outerRadius: 124, desc: '~348px wheel' },
+  { id: 'standard', label: 'Standard', outerRadius: 160, desc: '~448px wheel' },
+  { id: 'large', label: 'Large', outerRadius: 200, desc: '~560px wheel' },
+  { id: 'xl', label: 'XL', outerRadius: 240, desc: '~672px wheel' },
+] as const;
+
+function regulateGeometryForOuterRadius(outerRadius: number) {
+  const clampedOuter = Math.max(110, Math.min(260, Math.round(outerRadius / 2) * 2));
+  const regulatedDeadzone = Math.max(22, Math.min(76, Math.round((clampedOuter * 0.24) / 2) * 2));
+  const regulatedInner = Math.max(32, Math.min(96, Math.round(regulatedDeadzone * 1.28)));
+  return { outerRadius: clampedOuter, centerDeadzone: regulatedDeadzone, innerRadius: regulatedInner };
+}
 
 export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
   isOpen,
@@ -935,68 +951,152 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
             <div className="space-y-6">
               {/* Theme Picker */}
               <div>
-                <label className="text-xs font-semibold text-zinc-300 block mb-2">Color Profile</label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                  {THEMES.map((th) => (
-                    <button
-                      key={th.id}
-                      onClick={() => {
-                        onUpdateSettings({ ...settings, theme: th.id });
-                        soundManager.playHoverTick(0);
-                      }}
-                      className={`p-3 rounded-xl border text-left transition-all flex items-start gap-3 cursor-pointer ${
-                        settings.theme === th.id
-                          ? 'border-white bg-white/[0.09]'
-                          : 'border-white/15 bg-white/[0.03] hover:border-white/30'
-                      }`}
-                    >
-                      <div
-                        className="w-4 h-4 rounded-full mt-0.5 shrink-0 border border-white/30"
-                        style={{ backgroundColor: th.color }}
-                      />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-semibold text-white">{th.name}</span>
-                          {settings.theme === th.id && <Check className="w-3.5 h-3.5 text-white" />}
+                <div className="flex items-center justify-between mb-2">
+                  <label className="text-xs font-semibold text-zinc-300">Arcana Color Profile</label>
+                  <span className="text-[11px] text-zinc-500">Main Accent · Subfolder Alternate</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {THEMES.map((th) => {
+                    const isSelected = normalizeThemeId(settings.theme) === th.id;
+                    return (
+                      <button
+                        key={th.id}
+                        type="button"
+                        onClick={() => {
+                          onUpdateSettings({ ...settings, theme: th.id });
+                          soundManager.playHoverTick(0);
+                        }}
+                        className={`p-3 rounded-xl border text-left transition-all flex items-start gap-3 cursor-pointer ${
+                          isSelected
+                            ? 'border-white bg-white/[0.09]'
+                            : 'border-white/15 bg-white/[0.03] hover:border-white/30'
+                        }`}
+                      >
+                        <div className="relative flex items-center mt-0.5 shrink-0">
+                          <div
+                            className="w-4 h-4 rounded-full border border-white/35"
+                            style={{ backgroundColor: th.color }}
+                            title={`Main Wheel: ${th.color}`}
+                          />
+                          <div
+                            className="w-3.5 h-3.5 rounded-full border border-black/80 -ml-1.5"
+                            style={{ backgroundColor: th.altColor }}
+                            title={`Subfolder Alternate: ${th.altLabel} (${th.altColor})`}
+                          />
                         </div>
-                        <p className="text-[11px] text-zinc-400 mt-0.5">{th.desc}</p>
-                      </div>
-                    </button>
-                  ))}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-xs font-semibold text-white truncate">{th.name}</span>
+                            {isSelected && <Check className="w-3.5 h-3.5 text-white shrink-0" />}
+                          </div>
+                          <p className="text-[11px] text-zinc-400 mt-0.5">{th.desc}</p>
+                          <div className="flex items-center gap-1.5 mt-1.5 text-[10px] font-mono text-zinc-500">
+                            <span style={{ color: th.color }}>Main</span>
+                            <span>·</span>
+                            <span style={{ color: th.altColor }}>Subfolder: {th.altLabel}</span>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
-              {/* Radius Geometry Sliders */}
+              {/* Main Circle Size & Auto-Regulated Geometry */}
               <div className="space-y-4 pt-4 border-t border-white/15">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <label className="text-xs font-semibold text-zinc-200 block">Main Circle Size</label>
+                    <span className="text-[11px] text-zinc-400">
+                      Presets &amp; slider automatically regulate hub deadzone, slot sigil size, rings, and subfolder circles
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-mono text-zinc-300 bg-white/[0.04] border border-white/15 px-2.5 py-1 rounded-lg shrink-0">
+                    ~{Math.round((settings.outerRadius || 160) * ((settings.slotCount || 8) > 12 ? 3.05 : 2.8))}px · Sub ~{Math.round((settings.outerRadius || 160) * ((settings.slotCount || 8) > 12 ? 3.05 : 2.8) * 0.64)}px
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  {CIRCLE_SIZE_PRESETS.map((preset) => {
+                    const isActive = Math.abs((settings.outerRadius || 160) - preset.outerRadius) <= 6;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => {
+                          const reg = regulateGeometryForOuterRadius(preset.outerRadius);
+                          onUpdateSettings({
+                            ...settings,
+                            outerRadius: reg.outerRadius,
+                            centerDeadzone: reg.centerDeadzone,
+                            innerRadius: reg.innerRadius,
+                          });
+                          soundManager.playHoverTick(0);
+                        }}
+                        className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                          isActive
+                            ? 'border-white bg-white/[0.09]'
+                            : 'border-white/15 bg-white/[0.03] hover:border-white/30'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-semibold text-white">{preset.label}</span>
+                          {isActive && <Check className="w-3.5 h-3.5 text-white" />}
+                        </div>
+                        <span className="text-[11px] font-mono text-zinc-400 block mt-0.5">
+                          {preset.outerRadius}px · {preset.desc}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between pt-1">
                   <label className="text-xs font-medium text-zinc-300">Outer Wheel Radius</label>
                   <span className="text-xs font-mono text-white">{settings.outerRadius}px</span>
                 </div>
                 <input
                   type="range"
-                  min="120"
-                  max="220"
+                  min="110"
+                  max="260"
                   step="2"
-                  value={settings.outerRadius}
-                  onChange={(e) =>
-                    onUpdateSettings({ ...settings, outerRadius: parseInt(e.target.value, 10) })
-                  }
+                  value={Math.max(110, Math.min(260, settings.outerRadius || 160))}
+                  onChange={(e) => {
+                    const reg = regulateGeometryForOuterRadius(parseInt(e.target.value, 10));
+                    onUpdateSettings({
+                      ...settings,
+                      outerRadius: reg.outerRadius,
+                      centerDeadzone: reg.centerDeadzone,
+                      innerRadius: reg.innerRadius,
+                    });
+                  }}
                   className="w-full accent-white cursor-pointer"
                 />
 
                 <div className="flex items-center justify-between pt-2">
-                  <label className="text-xs font-medium text-zinc-300">Center Deadzone Hub</label>
+                  <div>
+                    <label className="text-xs font-medium text-zinc-300">Center Deadzone Hub</label>
+                    <span className="text-[10px] text-zinc-500 block">
+                      Auto-regulated at ~24% of main circle (fine-tune anytime)
+                    </span>
+                  </div>
                   <span className="text-xs font-mono text-white">{settings.centerDeadzone}px</span>
                 </div>
                 <input
                   type="range"
-                  min="24"
-                  max="64"
+                  min="22"
+                  max="76"
                   step="2"
-                  value={settings.centerDeadzone}
-                  onChange={(e) =>
-                    onUpdateSettings({ ...settings, centerDeadzone: parseInt(e.target.value, 10) })
-                  }
+                  value={Math.max(22, Math.min(76, settings.centerDeadzone || 38))}
+                  onChange={(e) => {
+                    const maxAllowed = Math.min(76, Math.round(((settings.outerRadius || 160) * 0.36) / 2) * 2);
+                    const val = Math.max(22, Math.min(maxAllowed, parseInt(e.target.value, 10)));
+                    onUpdateSettings({
+                      ...settings,
+                      centerDeadzone: val,
+                      innerRadius: Math.max(32, Math.min(96, Math.round(val * 1.28))),
+                    });
+                  }}
                   className="w-full accent-white cursor-pointer"
                 />
               </div>

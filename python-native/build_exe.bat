@@ -26,7 +26,10 @@ echo [*] Compiling single-file native executable...
 pyinstaller --noconsole ^
             --onefile ^
             --name "RadialAccess" ^
+            --icon "radial_access_logo.ico" ^
             --add-data "config.json;." ^
+            --add-data "radial_access_logo.png;." ^
+            --add-data "radial_access_logo.ico;." ^
             --clean ^
             main.py
 

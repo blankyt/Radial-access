@@ -22,6 +22,7 @@ import {
   Monitor,
 } from 'lucide-react';
 import { DynamicIcon } from '../common/DynamicIcon';
+import { RadialBrandLogo } from '../common/RadialBrandLogo';
 import { soundManager } from '../../utils/audio';
 
 interface WorkspaceCanvasProps {
@@ -933,22 +934,25 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 Center Hub Logo
               </label>
               <div className="flex items-center gap-4 p-3.5 bg-black/50 rounded-xl border border-white/15">
-                <div className="w-12 h-12 rounded-xl bg-white/[0.06] border border-white/20 flex items-center justify-center overflow-hidden shrink-0">
+                <div className="w-12 h-12 rounded-full bg-[#06060b] border border-white/25 flex items-center justify-center overflow-hidden shrink-0">
                   {settings.customRadialLogoUrl ? (
                     <img
                       src={settings.customRadialLogoUrl}
                       alt="Logo Preview"
+                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
+                  ) : !settings.customRadialLogoIcon || settings.customRadialLogoIcon === 'Compass' ? (
+                    <RadialBrandLogo size={46} alt="Radial Access Official Logo" />
                   ) : (
                     <DynamicIcon
-                      name={settings.customRadialLogoIcon || 'Compass'}
+                      name={settings.customRadialLogoIcon}
                       className="w-6 h-6 text-white"
                     />
                   )}
                 </div>
 
-                <div className="flex-1 flex gap-2">
+                <div className="flex-1 flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={() => logoInputRef.current?.click()}
@@ -957,6 +961,23 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                     <UploadCloud className="w-3.5 h-3.5" />
                     <span>Upload Image</span>
                   </button>
+
+                  {(settings.customRadialLogoUrl || (settings.customRadialLogoIcon && settings.customRadialLogoIcon !== 'Compass')) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdateSettings({
+                          ...settings,
+                          customRadialLogoUrl: undefined,
+                          customRadialLogoIcon: 'Compass',
+                        });
+                        soundManager.playHoverTick(0);
+                      }}
+                      className="px-3.5 py-2 bg-white/[0.08] hover:bg-white/[0.15] text-zinc-200 text-xs rounded-xl border border-white/20 transition-colors cursor-pointer"
+                    >
+                      Use Official Logo
+                    </button>
+                  )}
 
                   {settings.customRadialLogoUrl && (
                     <button
@@ -1008,16 +1029,19 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             </span>
 
             <div className="w-44 h-44 rounded-full glass-surface flex flex-col items-center justify-center p-4">
-              <div className="w-12 h-12 rounded-full overflow-hidden flex items-center justify-center mb-2 border border-white/25 bg-white/[0.05]">
+              <div className="w-14 h-14 rounded-full overflow-hidden flex items-center justify-center mb-2 border border-white/25 bg-[#06060b]">
                 {settings.customRadialLogoUrl ? (
                   <img
                     src={settings.customRadialLogoUrl}
                     alt="Logo"
+                    referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
+                ) : !settings.customRadialLogoIcon || settings.customRadialLogoIcon === 'Compass' ? (
+                  <RadialBrandLogo size={54} alt="Radial Access Official Logo" />
                 ) : (
                   <DynamicIcon
-                    name={settings.customRadialLogoIcon || 'Compass'}
+                    name={settings.customRadialLogoIcon}
                     className="w-6 h-6 text-white"
                   />
                 )}

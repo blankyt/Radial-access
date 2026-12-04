@@ -9,18 +9,20 @@ export type RadialItemType =
   | 'add_slot';
 
 export type RadialTheme =
-  | 'obsidian'
-  | 'cyberpunk'
-  | 'nord'
-  | 'emerald'
-  | 'amber'
-  | 'crimson'
-  | 'violet'
-  | 'cobalt'
-  | 'sakura'
-  | 'mint_slate'
-  | 'monolith'
-  | 'high_contrast';
+  | 'solar_grimoire'
+  | 'frostbite_rune'
+  | 'void_rift'
+  | 'pyromancer_ember'
+  | 'sylvan_fae'
+  | 'chronomancer_sand'
+  | 'stormcaller_indigo'
+  | 'soulforged_teal'
+  | 'blood_moon'
+  | 'astral_prism'
+  | 'runesmith_forge'
+  | 'venom_alchemist'
+  | 'abyssal_leviathan'
+  | 'imperial_jade';
 
 export type ActivationTrigger =
   | 'middle_click'
