@@ -18,6 +18,7 @@ import sys
 import os
 import json
 import math
+import random
 import time
 import ctypes
 import traceback
@@ -1366,99 +1367,192 @@ _GLYPH_DEFS_BY_ID: Dict[str, Dict[str, Any]] = {
     g["id"]: g for g in (ELDER_FUTHARK_DEFS + ALCHEMICAL_DEFS)
 }
 
-DECO_CIRCLE_BLUEPRINTS: List[Dict[str, Any]] = [
-    {
-        "angle_deg": 38.0,
-        "dist_ratio": 0.96,
-        "radius_ratio": 0.305,
-        "tier": "major",
-        "outer_speed": 10.8,
-        "inner_speed": -17.5,
-        "glyph_id": "alch-sol",
-        "poly_sides": 6,
-        "rune_count": 12,
-        "tick_count": 36,
-        "has_lobes": False,
-    },
-    {
-        "angle_deg": 142.0,
-        "dist_ratio": 0.98,
-        "radius_ratio": 0.285,
-        "tier": "major",
-        "outer_speed": -9.4,
-        "inner_speed": 15.8,
-        "glyph_id": "othala",
-        "poly_sides": 4,
-        "rune_count": 12,
-        "tick_count": 32,
-        "has_lobes": False,
-    },
-    {
-        "angle_deg": 256.0,
-        "dist_ratio": 0.97,
-        "radius_ratio": 0.315,
-        "tier": "major",
-        "outer_speed": 8.4,
-        "inner_speed": -14.2,
-        "glyph_id": "alch-mercury",
-        "poly_sides": 3,
-        "rune_count": 12,
-        "tick_count": 36,
-        "has_lobes": True,
-    },
-    {
-        "angle_deg": 318.0,
-        "dist_ratio": 0.94,
-        "radius_ratio": 0.20,
-        "tier": "minor",
-        "outer_speed": -13.6,
-        "inner_speed": 21.0,
-        "glyph_id": "jera",
-        "poly_sides": 0,
-        "rune_count": 10,
-        "tick_count": 24,
-        "has_lobes": False,
-    },
-    {
-        "angle_deg": 14.0,
-        "dist_ratio": 1.07,
-        "radius_ratio": 0.165,
-        "tier": "minor",
-        "outer_speed": 15.2,
-        "inner_speed": -23.5,
-        "glyph_id": "alch-air",
-        "poly_sides": 0,
-        "rune_count": 8,
-        "tick_count": 20,
-        "has_lobes": False,
-    },
-    {
-        "angle_deg": 204.0,
-        "dist_ratio": 0.95,
-        "radius_ratio": 0.19,
-        "tier": "minor",
-        "outer_speed": -12.4,
-        "inner_speed": 19.2,
-        "glyph_id": "algiz",
-        "poly_sides": 0,
-        "rune_count": 10,
-        "tick_count": 24,
-        "has_lobes": False,
-    },
-    {
-        "angle_deg": 86.0,
-        "dist_ratio": 0.97,
-        "radius_ratio": 0.18,
-        "tier": "minor",
-        "outer_speed": 13.0,
-        "inner_speed": -20.4,
-        "glyph_id": "alch-fire",
-        "poly_sides": 0,
-        "rune_count": 8,
-        "tick_count": 20,
-        "has_lobes": False,
-    },
-]
+DECO_MAX_CIRCLES = 8
+
+
+def _pick_random_deco_seed(exclude_seed: Optional[int] = None) -> int:
+    next_seed = random.randint(1, 0x7FFFFFFD)
+    while exclude_seed is not None and next_seed == exclude_seed:
+        next_seed = random.randint(1, 0x7FFFFFFD)
+    return next_seed
+
+
+def _build_random_deco_layout(outer_r: float, seed: int, is_subfolder: bool = False) -> Dict[str, Any]:
+    """
+    Generates an asymmetric, randomly placed cluster of decorative magic circles
+    anywhere around the wheel circumference. Main wheels and subfolders use distinct
+    seeds, circle counts, angular phases, and geometric mixes so they are never the same.
+    """
+    effective_seed = (seed ^ 0x5BD1E995) if is_subfolder else seed
+    rng = random.Random(effective_seed)
+
+    count = (4 if rng.random() < 0.5 else 5) if is_subfolder else (6 if rng.random() < 0.5 else 7)
+    major_count = (2 if count == 4 else 3) if is_subfolder else 3
+
+    tiers = ["major" if i < major_count else "minor" for i in range(count)]
+    rng.shuffle(tiers)
+
+    crest_pool = list(ALCHEMICAL_DEFS) + list(ELDER_FUTHARK_DEFS[:12])
+    rng.shuffle(crest_pool)
+
+    base_angle = rng.random() * 360.0
+    sector_span = 360.0 / count
+    lobe_candidate_major = rng.randrange(major_count)
+    seen_major = 0
+
+    def _make_local_poly(radius: float, sides: int, offset_deg: float) -> QPainterPath:
+        pp = QPainterPath()
+        for s_idx in range(sides):
+            ang_r = math.radians(offset_deg + (s_idx * 360.0) / sides - 90.0)
+            px, py = radius * math.cos(ang_r), radius * math.sin(ang_r)
+            if s_idx == 0:
+                pp.moveTo(px, py)
+            else:
+                pp.lineTo(px, py)
+        pp.closeSubpath()
+        return pp
+
+    deco_circles = []
+    for d_idx in range(count):
+        tier = tiers[d_idx]
+        is_major = (tier == "major")
+
+        jitter = 0.12 + rng.random() * 0.76
+        ang_deg = (base_angle + (d_idx + jitter) * sector_span) % 360.0
+        dist_ratio = (0.90 + rng.random() * 0.16) if is_major else (0.88 + rng.random() * 0.22)
+        if is_major:
+            radius_ratio = (0.245 + rng.random() * 0.065) if is_subfolder else (0.26 + rng.random() * 0.075)
+        else:
+            radius_ratio = (0.145 + rng.random() * 0.055) if is_subfolder else (0.155 + rng.random() * 0.06)
+
+        ang_rad = math.radians(ang_deg - 90.0)
+        dcx = outer_r * dist_ratio * math.cos(ang_rad)
+        dcy = outer_r * dist_ratio * math.sin(ang_rad)
+        dr = outer_r * radius_ratio
+        d_inner_rim_r = dr * 0.89
+        d_rune_track_r = dr * 0.74
+        d_inner_track_r = dr * 0.56
+        d_core_r = dr * 0.34
+
+        d_maj_ticks = QPainterPath()
+        d_min_ticks = QPainterPath()
+        t_count = (32 if rng.random() < 0.5 else 36) if is_major else (20 if rng.random() < 0.5 else 24)
+        for t_i in range(t_count):
+            ta = math.radians((t_i * 360.0) / t_count - 90.0)
+            is_maj = (t_i % 3 == 0)
+            r0 = dr
+            r1 = (d_inner_rim_r * 0.94) if is_maj else (dr - dr * 0.08)
+            ca, sa = math.cos(ta), math.sin(ta)
+            tp = d_maj_ticks if is_maj else d_min_ticks
+            tp.moveTo(r0 * ca, r0 * sa)
+            tp.lineTo(r1 * ca, r1 * sa)
+
+        r_count = (10 + rng.randrange(4)) if is_major else (7 + rng.randrange(4))
+        rune_offset = rng.randrange(len(ELDER_FUTHARK_DEFS))
+        d_rune_scale = max(0.22, dr * 0.0088)
+        d_runes = []
+        for r_i in range(r_count):
+            ra_deg = (r_i * 360.0) / r_count
+            ra_rad = math.radians(ra_deg - 90.0)
+            rg_def = ELDER_FUTHARK_DEFS[(rune_offset + r_i * 2) % len(ELDER_FUTHARK_DEFS)]
+            d_runes.append({
+                "def": rg_def,
+                "angle": ra_deg,
+                "x": d_rune_track_r * math.cos(ra_rad),
+                "y": d_rune_track_r * math.sin(ra_rad),
+                "scale": d_rune_scale,
+            })
+
+        p_sides = rng.choice((3, 4, 5, 6)) if is_major else rng.choice((0, 0, 3, 4))
+        poly_angle = rng.random() * 60.0
+        d_polys: List[QPainterPath] = []
+        if p_sides == 6:
+            d_polys.append(_make_local_poly(d_inner_track_r, 3, poly_angle))
+            d_polys.append(_make_local_poly(d_inner_track_r, 3, poly_angle + 180.0))
+        elif p_sides == 5:
+            d_polys.append(_make_local_poly(d_inner_track_r, 5, poly_angle))
+        elif p_sides == 4:
+            d_polys.append(_make_local_poly(d_inner_track_r, 4, poly_angle))
+            d_polys.append(_make_local_poly(d_inner_track_r, 4, poly_angle + 45.0))
+        elif p_sides == 3:
+            d_polys.append(_make_local_poly(d_inner_track_r, 3, poly_angle))
+            d_polys.append(_make_local_poly(d_inner_track_r * 0.72, 3, poly_angle + 180.0))
+
+        has_lobes = False
+        if is_major:
+            has_lobes = (seen_major == lobe_candidate_major) and ((not is_subfolder) or rng.random() < 0.65)
+            seen_major += 1
+
+        d_lobes = []
+        lobe_count = 3 if rng.random() < 0.5 else 4
+        if has_lobes:
+            for li in range(lobe_count):
+                la = poly_angle + (li * 360.0) / lobe_count
+                la_rad = math.radians(la - 90.0)
+                d_lobes.append({
+                    "x": (dr * 1.03) * math.cos(la_rad),
+                    "y": (dr * 1.03) * math.sin(la_rad),
+                    "r": dr * 0.23,
+                })
+
+        outer_dir = 1.0 if rng.random() < 0.5 else -1.0
+        outer_speed = outer_dir * (7.5 + rng.random() * 8.5)
+        inner_speed = -outer_dir * (13.0 + rng.random() * 11.5)
+        crest_def = crest_pool[d_idx % len(crest_pool)]
+
+        deco_circles.append({
+            "tier": tier,
+            "cx": dcx,
+            "cy": dcy,
+            "r": dr,
+            "inner_rim_r": d_inner_rim_r,
+            "rune_track_r": d_rune_track_r,
+            "inner_track_r": d_inner_track_r,
+            "core_r": d_core_r,
+            "outer_speed": outer_speed,
+            "inner_speed": inner_speed,
+            "crest_def": crest_def,
+            "crest_scale": max(0.32, dr * 0.0155),
+            "major_ticks_path": d_maj_ticks,
+            "minor_ticks_path": d_min_ticks,
+            "runes": d_runes,
+            "poly_paths": d_polys,
+            "lobes": d_lobes,
+        })
+
+    maj_indices = [i for i, c in enumerate(deco_circles) if c["tier"] == "major"]
+    min_indices = [i for i, c in enumerate(deco_circles) if c["tier"] == "minor"]
+    chord_pairs: List[Tuple[int, int]] = []
+    if len(maj_indices) >= 3:
+        chord_pairs = [(maj_indices[0], maj_indices[1]), (maj_indices[1], maj_indices[2]), (maj_indices[2], maj_indices[0])]
+    elif len(maj_indices) == 2:
+        chord_pairs = [(maj_indices[0], maj_indices[1])]
+        if min_indices:
+            chord_pairs.extend([(maj_indices[1], min_indices[0]), (min_indices[0], maj_indices[0])])
+
+    deco_chords = []
+    chord_half_gap = max(1.8, outer_r * 0.0115)
+    for a_idx, b_idx in chord_pairs:
+        da, db = deco_circles[a_idx], deco_circles[b_idx]
+        dx_c = db["cx"] - da["cx"]
+        dy_c = db["cy"] - da["cy"]
+        clen = math.hypot(dx_c, dy_c) or 1.0
+        nx_c = (-dy_c / clen) * chord_half_gap
+        ny_c = (dx_c / clen) * chord_half_gap
+        deco_chords.append({
+            "x1a": da["cx"] + nx_c,
+            "y1a": da["cy"] + ny_c,
+            "x2a": db["cx"] + nx_c,
+            "y2a": db["cy"] + ny_c,
+            "x1b": da["cx"] - nx_c,
+            "y1b": da["cy"] - ny_c,
+            "x2b": db["cx"] - nx_c,
+            "y2b": db["cy"] - ny_c,
+            "mid_x": (da["cx"] + db["cx"]) / 2.0,
+            "mid_y": (da["cy"] + db["cy"]) / 2.0,
+        })
+
+    return {"deco_circles": deco_circles, "deco_chords": deco_chords}
 
 
 # ============================================================================
@@ -1533,8 +1627,11 @@ class RadialMenuWidget(QWidget):
         self._hub_tri_angle = 0.0
         self._hub_core_angle = 0.0
         self._hub_pulse_phase = 0.0
-        self._deco_outer_angles: List[float] = [0.0] * len(DECO_CIRCLE_BLUEPRINTS)
-        self._deco_inner_angles: List[float] = [0.0] * len(DECO_CIRCLE_BLUEPRINTS)
+        self._root_deco_seed: int = _pick_random_deco_seed()
+        self._active_deco_seed: int = self._root_deco_seed
+        self._deco_outer_angles: List[float] = [0.0] * DECO_MAX_CIRCLES
+        self._deco_inner_angles: List[float] = [0.0] * DECO_MAX_CIRCLES
+        self._deco_layout_caches: Dict[Tuple[int, int, bool], Dict[str, Any]] = {}
 
         # Open/Close & Subcircle lifecycle transitions
         self._opening = False
@@ -1875,121 +1972,6 @@ class RadialMenuWidget(QWidget):
             roman_font = QFont("Georgia", roman_pt, QFont.Weight.DemiBold)
         roman_font.setBold(True)
 
-        # Off-center asymmetric decorative arcane circles & sacred connecting chord struts (origin 0,0)
-        def _make_local_poly(radius: float, sides: int, offset_deg: float) -> QPainterPath:
-            pp = QPainterPath()
-            for s_idx in range(sides):
-                ang_r = math.radians(offset_deg + (s_idx * 360.0) / sides - 90.0)
-                px, py = radius * math.cos(ang_r), radius * math.sin(ang_r)
-                if s_idx == 0:
-                    pp.moveTo(px, py)
-                else:
-                    pp.lineTo(px, py)
-            pp.closeSubpath()
-            return pp
-
-        deco_circles = []
-        for d_idx, bp in enumerate(DECO_CIRCLE_BLUEPRINTS):
-            ang_rad = math.radians(bp["angle_deg"] - 90.0)
-            dcx = outer_r * bp["dist_ratio"] * math.cos(ang_rad)
-            dcy = outer_r * bp["dist_ratio"] * math.sin(ang_rad)
-            dr = outer_r * bp["radius_ratio"]
-            d_inner_rim_r = dr * 0.89
-            d_rune_track_r = dr * 0.74
-            d_inner_track_r = dr * 0.56
-            d_core_r = dr * 0.34
-
-            d_maj_ticks = QPainterPath()
-            d_min_ticks = QPainterPath()
-            t_count = int(bp["tick_count"])
-            for t_i in range(t_count):
-                ta = math.radians((t_i * 360.0) / t_count - 90.0)
-                is_maj = (t_i % 3 == 0)
-                r0 = dr
-                r1 = (d_inner_rim_r * 0.94) if is_maj else (dr - dr * 0.08)
-                ca, sa = math.cos(ta), math.sin(ta)
-                tp = d_maj_ticks if is_maj else d_min_ticks
-                tp.moveTo(r0 * ca, r0 * sa)
-                tp.lineTo(r1 * ca, r1 * sa)
-
-            d_rune_scale = max(0.22, dr * 0.0088)
-            d_runes = []
-            r_count = int(bp["rune_count"])
-            for r_i in range(r_count):
-                ra_deg = (r_i * 360.0) / r_count
-                ra_rad = math.radians(ra_deg - 90.0)
-                rg_def = ELDER_FUTHARK_DEFS[(d_idx * 5 + r_i * 2) % len(ELDER_FUTHARK_DEFS)]
-                d_runes.append({
-                    "def": rg_def,
-                    "angle": ra_deg,
-                    "x": d_rune_track_r * math.cos(ra_rad),
-                    "y": d_rune_track_r * math.sin(ra_rad),
-                    "scale": d_rune_scale,
-                })
-
-            d_polys: List[QPainterPath] = []
-            p_sides = int(bp["poly_sides"])
-            if p_sides == 6:
-                d_polys.append(_make_local_poly(d_inner_track_r, 3, 0.0))
-                d_polys.append(_make_local_poly(d_inner_track_r, 3, 180.0))
-            elif p_sides == 4:
-                d_polys.append(_make_local_poly(d_inner_track_r, 4, 0.0))
-                d_polys.append(_make_local_poly(d_inner_track_r, 4, 45.0))
-            elif p_sides == 3:
-                d_polys.append(_make_local_poly(d_inner_track_r, 3, 25.0))
-                d_polys.append(_make_local_poly(d_inner_track_r * 0.72, 3, 205.0))
-
-            d_lobes = []
-            if bp.get("has_lobes"):
-                for la in (0.0, 90.0, 180.0, 270.0):
-                    la_rad = math.radians(la - 90.0)
-                    d_lobes.append({
-                        "x": (dr * 1.03) * math.cos(la_rad),
-                        "y": (dr * 1.03) * math.sin(la_rad),
-                        "r": dr * 0.24,
-                    })
-
-            crest_def = _GLYPH_DEFS_BY_ID.get(bp["glyph_id"], ALCHEMICAL_DEFS[0])
-            deco_circles.append({
-                "tier": bp["tier"],
-                "cx": dcx,
-                "cy": dcy,
-                "r": dr,
-                "inner_rim_r": d_inner_rim_r,
-                "rune_track_r": d_rune_track_r,
-                "inner_track_r": d_inner_track_r,
-                "core_r": d_core_r,
-                "crest_def": crest_def,
-                "crest_scale": max(0.32, dr * 0.0155),
-                "major_ticks_path": d_maj_ticks,
-                "minor_ticks_path": d_min_ticks,
-                "runes": d_runes,
-                "poly_paths": d_polys,
-                "lobes": d_lobes,
-            })
-
-        deco_chords = []
-        chord_half_gap = max(1.8, outer_r * 0.0115)
-        for a_idx, b_idx in ((0, 1), (1, 2), (2, 0)):
-            da, db = deco_circles[a_idx], deco_circles[b_idx]
-            dx_c = db["cx"] - da["cx"]
-            dy_c = db["cy"] - da["cy"]
-            clen = math.hypot(dx_c, dy_c) or 1.0
-            nx_c = (-dy_c / clen) * chord_half_gap
-            ny_c = (dx_c / clen) * chord_half_gap
-            deco_chords.append({
-                "x1a": da["cx"] + nx_c,
-                "y1a": da["cy"] + ny_c,
-                "x2a": db["cx"] + nx_c,
-                "y2a": db["cy"] + ny_c,
-                "x1b": da["cx"] - nx_c,
-                "y1b": da["cy"] - ny_c,
-                "x2b": db["cx"] - nx_c,
-                "y2b": db["cy"] - ny_c,
-                "mid_x": (da["cx"] + db["cx"]) / 2.0,
-                "mid_y": (da["cy"] + db["cy"]) / 2.0,
-            })
-
         geom = {
             "outer_r": outer_r,
             "outer_inner_r": outer_inner_r,
@@ -2022,13 +2004,22 @@ class RadialMenuWidget(QWidget):
             "astrolabe_arcs_path": astrolabe_arcs_path,
             "finial_unit": finial_unit,
             "astrolabe_finials": astrolabe_finials,
-            "deco_circles": deco_circles,
-            "deco_chords": deco_chords,
         }
         if len(self._arcane_caches) >= 8:
             self._arcane_caches.pop(next(iter(self._arcane_caches)))
         self._arcane_caches[key] = geom
         return geom
+
+    def _get_deco_layout(self, wheel_r: float, seed: int, is_subfolder: bool) -> Dict[str, Any]:
+        key = (int(round(wheel_r)), int(seed), bool(is_subfolder))
+        cached = self._deco_layout_caches.get(key)
+        if cached is not None:
+            return cached
+        layout = _build_random_deco_layout(wheel_r, seed, is_subfolder)
+        if len(self._deco_layout_caches) >= 12:
+            self._deco_layout_caches.pop(next(iter(self._deco_layout_caches)))
+        self._deco_layout_caches[key] = layout
+        return layout
 
     def _get_aura_pixmap(self, wheel_r: float, accent_hex: str, bg_hex: str) -> QPixmap:
         size = int((wheel_r + self._overlay_margin(wheel_r)) * 2)
@@ -2133,6 +2124,10 @@ class RadialMenuWidget(QWidget):
                 self.current_title = self.settings.get("app_name", "Radial Access")
 
         self.menu_stack.clear()
+        self._root_deco_seed = _pick_random_deco_seed()
+        self._active_deco_seed = self._root_deco_seed
+        self._deco_outer_angles = [0.0] * DECO_MAX_CIRCLES
+        self._deco_inner_angles = [0.0] * DECO_MAX_CIRCLES
         is_dual = len(self.current_items) > 12 or self.slot_count > 12
         wheel_r = self._compute_wheel_radius(is_dual, is_submenu=False)
         half_dim = wheel_r + self._overlay_margin(wheel_r)
@@ -2318,9 +2313,13 @@ class RadialMenuWidget(QWidget):
             self._middle_angle = (self._middle_angle + ARCANE_CIRCLE_CONFIG["middle_ring_deg_per_sec"] * dt) % 360.0
             self._inner_angle = (self._inner_angle + ARCANE_CIRCLE_CONFIG["inner_geom_deg_per_sec"] * dt) % 360.0
             self._astrolabe_angle = (self._astrolabe_angle + ARCANE_CIRCLE_CONFIG["inner_astrolabe_deg_per_sec"] * dt) % 360.0
-            for d_idx, bp in enumerate(DECO_CIRCLE_BLUEPRINTS):
-                self._deco_outer_angles[d_idx] = (self._deco_outer_angles[d_idx] + bp["outer_speed"] * dt) % 360.0
-                self._deco_inner_angles[d_idx] = (self._deco_inner_angles[d_idx] + bp["inner_speed"] * dt) % 360.0
+            cur_is_sub = bool(self.menu_stack)
+            cur_is_dual = len(self.current_items) > 12 or ((not cur_is_sub) and self.slot_count > 12)
+            cur_wr = self._compute_wheel_radius(cur_is_dual, is_submenu=cur_is_sub)
+            cur_deco = self._get_deco_layout(cur_wr, self._active_deco_seed, cur_is_sub)
+            for d_idx, dc_anim in enumerate(cur_deco["deco_circles"]):
+                self._deco_outer_angles[d_idx] = (self._deco_outer_angles[d_idx] + dc_anim["outer_speed"] * dt) % 360.0
+                self._deco_inner_angles[d_idx] = (self._deco_inner_angles[d_idx] + dc_anim["inner_speed"] * dt) % 360.0
 
             hub_state = self._current_hub_state()
             spin_mult, pulse_mult = ARCANE_HUB_SPEEDS.get(hub_state, (1.0, 1.0))
@@ -2533,6 +2532,7 @@ class RadialMenuWidget(QWidget):
         parent_depth = len(self.menu_stack)
         self.current_title = frame["title"]
         self.current_items = frame["items"]
+        self._active_deco_seed = int(frame.get("deco_seed", self._root_deco_seed))
         self._active_center_screen = QPointF(frame["center_screen"])
         self._sub_opening = False
         self._sub_open_progress = 1.0
@@ -2776,11 +2776,15 @@ class RadialMenuWidget(QWidget):
                 "hub_r": cur_hub_r,
                 "is_dual": cur_is_dual,
                 "opened_slot_idx": index,
+                "deco_seed": self._active_deco_seed,
                 "bg_pixmap": blurred_bg,
                 "bg_origin_screen": QPointF(self._active_center_screen.x() - bg_half, self._active_center_screen.y() - bg_half),
             })
 
             self._active_center_screen = QPointF(dock_sx, dock_sy)
+            self._active_deco_seed = _pick_random_deco_seed(self._active_deco_seed)
+            self._deco_outer_angles = [0.0] * DECO_MAX_CIRCLES
+            self._deco_inner_angles = [0.0] * DECO_MAX_CIRCLES
             self.current_title = item.get("label", "Folder")
             self.current_items = next_items
             self.hovered_index = -1
@@ -3095,6 +3099,7 @@ class RadialMenuWidget(QWidget):
         # =====================================================================
         # LAYER 0: ASYMMETRIC OFF-CENTER DECORATIVE MAGIC CIRCLES & CHORDS
         # =====================================================================
+        deco_layout = self._get_deco_layout(wheel_r, self._active_deco_seed, is_submenu_layer)
         painter.save()
         painter.translate(cx, cy)
         deco_alpha = 0.56 if is_submenu_layer else 0.84
@@ -3102,7 +3107,7 @@ class RadialMenuWidget(QWidget):
             deco_alpha *= 0.72
         painter.setOpacity(painter.opacity() * deco_alpha)
 
-        for chord in geom["deco_chords"]:
+        for chord in deco_layout["deco_chords"]:
             painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 86), 0.95))
             painter.drawLine(QPointF(chord["x1a"], chord["y1a"]), QPointF(chord["x2a"], chord["y2a"]))
             painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 72), 0.85))
@@ -3112,7 +3117,7 @@ class RadialMenuWidget(QWidget):
             painter.drawEllipse(QPointF(chord["mid_x"], chord["mid_y"]), 2.4, 2.4)
 
         deco_disc_center = _mix_qcolor(QColor("#000000"), accent, 0.08)
-        for d_idx, dc in enumerate(geom["deco_circles"]):
+        for d_idx, dc in enumerate(deco_layout["deco_circles"]):
             is_major = (dc["tier"] == "major")
             dr = dc["r"]
             painter.save()

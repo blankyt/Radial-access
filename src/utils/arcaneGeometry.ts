@@ -197,112 +197,236 @@ export interface ArcaneCircleGeometry {
   astrolabeArcs: string[];
   astrolabeFinials: AstrolabeFinial[];
   innerConnectorLines: { x1: number; y1: number; x2: number; y2: number }[];
-  /** Asymmetric off-center decorative arcane circles & sacred connecting chord struts */
+}
+
+export interface DecoLayout {
   decoCircles: DecoCircleInstance[];
   decoChords: DecoChordInstance[];
 }
 
-interface DecoBlueprint {
-  angleDeg: number;
-  distRatio: number;
-  radiusRatio: number;
-  tier: 'major' | 'minor';
-  outerSpeed: number;
-  innerSpeed: number;
-  glyphId: string;
-  polySides: number;
-  runeCount: number;
-  tickCount: number;
-  hasLobes?: boolean;
+export function createRandomDecoSeed(excludeSeed?: number): number {
+  let next = Math.floor(Math.random() * 0x7ffffffd) + 1;
+  while (excludeSeed !== undefined && next === excludeSeed) {
+    next = Math.floor(Math.random() * 0x7ffffffd) + 1;
+  }
+  return next;
 }
 
-const DECO_CIRCLE_BLUEPRINTS: readonly DecoBlueprint[] = [
-  {
-    angleDeg: 38,
-    distRatio: 0.96,
-    radiusRatio: 0.305,
-    tier: 'major',
-    outerSpeed: 10.8,
-    innerSpeed: -17.5,
-    glyphId: 'alch-sol',
-    polySides: 6,
-    runeCount: 12,
-    tickCount: 36,
-  },
-  {
-    angleDeg: 142,
-    distRatio: 0.98,
-    radiusRatio: 0.285,
-    tier: 'major',
-    outerSpeed: -9.4,
-    innerSpeed: 15.8,
-    glyphId: 'rune-othala',
-    polySides: 4,
-    runeCount: 12,
-    tickCount: 32,
-  },
-  {
-    angleDeg: 256,
-    distRatio: 0.97,
-    radiusRatio: 0.315,
-    tier: 'major',
-    outerSpeed: 8.4,
-    innerSpeed: -14.2,
-    glyphId: 'alch-mercury',
-    polySides: 3,
-    runeCount: 12,
-    tickCount: 36,
-    hasLobes: true,
-  },
-  {
-    angleDeg: 318,
-    distRatio: 0.94,
-    radiusRatio: 0.20,
-    tier: 'minor',
-    outerSpeed: -13.6,
-    innerSpeed: 21.0,
-    glyphId: 'rune-jera',
-    polySides: 0,
-    runeCount: 10,
-    tickCount: 24,
-  },
-  {
-    angleDeg: 14,
-    distRatio: 1.07,
-    radiusRatio: 0.165,
-    tier: 'minor',
-    outerSpeed: 15.2,
-    innerSpeed: -23.5,
-    glyphId: 'alch-air',
-    polySides: 0,
-    runeCount: 8,
-    tickCount: 20,
-  },
-  {
-    angleDeg: 204,
-    distRatio: 0.95,
-    radiusRatio: 0.19,
-    tier: 'minor',
-    outerSpeed: -12.4,
-    innerSpeed: 19.2,
-    glyphId: 'rune-algiz',
-    polySides: 0,
-    runeCount: 10,
-    tickCount: 24,
-  },
-  {
-    angleDeg: 86,
-    distRatio: 0.97,
-    radiusRatio: 0.18,
-    tier: 'minor',
-    outerSpeed: 13.0,
-    innerSpeed: -20.4,
-    glyphId: 'alch-fire',
-    polySides: 0,
-    runeCount: 8,
-    tickCount: 20,
-  },
-];
+function createSeededRng(seed: number): () => number {
+  let state = (seed ^ (seed >>> 16)) >>> 0 || 0x9e3779b9;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Generates an asymmetric, randomly placed cluster of decorative magic circles
+ * anywhere around the wheel circumference. Main wheels and subfolders use distinct
+ * seeds, counts, angular phases, and geometric mixes so they are never the same.
+ */
+export function generateRandomDecoLayout(
+  center: number,
+  outerR: number,
+  seed: number,
+  isSubfolder: boolean = false
+): DecoLayout {
+  const effectiveSeed = isSubfolder ? ((seed ^ 0x5bd1e995) >>> 0) : (seed >>> 0);
+  const rand = createSeededRng(effectiveSeed);
+
+  const count = isSubfolder ? (rand() < 0.5 ? 4 : 5) : (rand() < 0.5 ? 6 : 7);
+  const majorCount = isSubfolder ? (count === 4 ? 2 : 3) : 3;
+
+  const tiers: ('major' | 'minor')[] = [];
+  for (let i = 0; i < count; i++) {
+    tiers.push(i < majorCount ? 'major' : 'minor');
+  }
+  for (let i = tiers.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [tiers[i], tiers[j]] = [tiers[j], tiers[i]];
+  }
+
+  const crestPool = [...ALCHEMICAL_GLYPHS, ...ELDER_FUTHARK_GLYPHS.slice(0, 12)];
+  for (let i = crestPool.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [crestPool[i], crestPool[j]] = [crestPool[j], crestPool[i]];
+  }
+
+  const baseAngle = rand() * 360;
+  const sectorSpan = 360 / count;
+  const lobeCandidateMajor = Math.floor(rand() * majorCount);
+  let seenMajor = 0;
+
+  const decoCircles: DecoCircleInstance[] = [];
+  for (let idx = 0; idx < count; idx++) {
+    const tier = tiers[idx];
+    const isMajor = tier === 'major';
+
+    // Random angular placement within each stratified circumference sector
+    const jitter = 0.12 + rand() * 0.76;
+    const angleDeg = (baseAngle + (idx + jitter) * sectorSpan) % 360;
+    const distRatio = isMajor
+      ? 0.90 + rand() * 0.16
+      : 0.88 + rand() * 0.22;
+    const radiusRatio = isMajor
+      ? (isSubfolder ? 0.245 + rand() * 0.065 : 0.26 + rand() * 0.075)
+      : (isSubfolder ? 0.145 + rand() * 0.055 : 0.155 + rand() * 0.06);
+
+    const epicenter = polarToCartesian(center, center, outerR * distRatio, angleDeg);
+    const r = outerR * radiusRatio;
+    const innerRimR = r * 0.89;
+    const runeTrackR = r * 0.74;
+    const innerTrackR = r * 0.56;
+    const coreR = r * 0.34;
+
+    const tickCount = isMajor ? (rand() < 0.5 ? 32 : 36) : (rand() < 0.5 ? 20 : 24);
+    const decoTicks: TickInstance[] = [];
+    for (let tIdx = 0; tIdx < tickCount; tIdx++) {
+      const a = (tIdx * 360) / tickCount;
+      const majorTick = tIdx % 3 === 0;
+      const tStart = polarToCartesian(0, 0, r, a);
+      const tEnd = polarToCartesian(0, 0, majorTick ? innerRimR * 0.94 : r - r * 0.08, a);
+      decoTicks.push({
+        x1: Number(tStart.x.toFixed(2)),
+        y1: Number(tStart.y.toFixed(2)),
+        x2: Number(tEnd.x.toFixed(2)),
+        y2: Number(tEnd.y.toFixed(2)),
+        major: majorTick,
+      });
+    }
+
+    const runeCount = isMajor ? 10 + Math.floor(rand() * 4) : 7 + Math.floor(rand() * 4);
+    const runeOffset = Math.floor(rand() * ELDER_FUTHARK_GLYPHS.length);
+    const decoRuneScale = Number(Math.max(0.22, r * 0.0088).toFixed(3));
+    const decoRunes: GlyphPlacement[] = [];
+    for (let rIdx = 0; rIdx < runeCount; rIdx++) {
+      const a = (rIdx * 360) / runeCount;
+      const pt = polarToCartesian(0, 0, runeTrackR, a);
+      const glyph = ELDER_FUTHARK_GLYPHS[(runeOffset + rIdx * 2) % ELDER_FUTHARK_GLYPHS.length];
+      decoRunes.push({
+        glyphId: glyph.id,
+        x: Number(pt.x.toFixed(2)),
+        y: Number(pt.y.toFixed(2)),
+        angle: a,
+        scale: decoRuneScale,
+      });
+    }
+
+    const polyOptionsMajor = [3, 4, 5, 6];
+    const polyOptionsMinor = [0, 0, 3, 4];
+    const polySides = isMajor
+      ? polyOptionsMajor[Math.floor(rand() * polyOptionsMajor.length)]
+      : polyOptionsMinor[Math.floor(rand() * polyOptionsMinor.length)];
+    const polyAngle = rand() * 60;
+    const innerPolyPaths: string[] = [];
+    if (polySides === 6) {
+      innerPolyPaths.push(polygonPath(0, 0, innerTrackR, 3, polyAngle).d);
+      innerPolyPaths.push(polygonPath(0, 0, innerTrackR, 3, polyAngle + 180).d);
+    } else if (polySides === 5) {
+      innerPolyPaths.push(polygonPath(0, 0, innerTrackR, 5, polyAngle).d);
+    } else if (polySides === 4) {
+      innerPolyPaths.push(polygonPath(0, 0, innerTrackR, 4, polyAngle).d);
+      innerPolyPaths.push(polygonPath(0, 0, innerTrackR, 4, polyAngle + 45).d);
+    } else if (polySides === 3) {
+      innerPolyPaths.push(polygonPath(0, 0, innerTrackR, 3, polyAngle).d);
+      innerPolyPaths.push(polygonPath(0, 0, innerTrackR * 0.72, 3, polyAngle + 180).d);
+    }
+
+    let hasLobes = false;
+    if (isMajor) {
+      hasLobes = seenMajor === lobeCandidateMajor && (!isSubfolder || rand() < 0.65);
+      seenMajor++;
+    }
+    const lobeCount = rand() < 0.5 ? 3 : 4;
+    const lobes = hasLobes
+      ? Array.from({ length: lobeCount }, (_, li) => {
+          const lobeAngle = polyAngle + (li * 360) / lobeCount;
+          const lp = polarToCartesian(0, 0, r * 1.03, lobeAngle);
+          return {
+            x: Number(lp.x.toFixed(2)),
+            y: Number(lp.y.toFixed(2)),
+            r: Number((r * 0.23).toFixed(2)),
+          };
+        })
+      : [];
+
+    const outerDir = rand() < 0.5 ? 1 : -1;
+    const outerSpeed = Number((outerDir * (7.5 + rand() * 8.5)).toFixed(2));
+    const innerSpeed = Number((-outerDir * (13.0 + rand() * 11.5)).toFixed(2));
+    const crestGlyph = crestPool[idx % crestPool.length];
+
+    decoCircles.push({
+      id: idx,
+      tier,
+      cx: Number(epicenter.x.toFixed(2)),
+      cy: Number(epicenter.y.toFixed(2)),
+      r: Number(r.toFixed(2)),
+      innerRimR: Number(innerRimR.toFixed(2)),
+      runeTrackR: Number(runeTrackR.toFixed(2)),
+      innerTrackR: Number(innerTrackR.toFixed(2)),
+      coreR: Number(coreR.toFixed(2)),
+      outerSpeed,
+      innerSpeed,
+      glyphId: crestGlyph.id,
+      crestScale: Number(Math.max(0.32, r * 0.0155).toFixed(3)),
+      ticks: decoTicks,
+      runes: decoRunes,
+      innerPolyPaths,
+      lobes,
+    });
+  }
+
+  // Adaptive double-line sacred chord struts linking the major random epicenters
+  const majorIndices = decoCircles
+    .map((c, i) => (c.tier === 'major' ? i : -1))
+    .filter((i) => i >= 0);
+  const minorIndices = decoCircles
+    .map((c, i) => (c.tier === 'minor' ? i : -1))
+    .filter((i) => i >= 0);
+
+  const chordPairs: [number, number][] = [];
+  if (majorIndices.length >= 3) {
+    chordPairs.push(
+      [majorIndices[0], majorIndices[1]],
+      [majorIndices[1], majorIndices[2]],
+      [majorIndices[2], majorIndices[0]]
+    );
+  } else if (majorIndices.length === 2) {
+    chordPairs.push([majorIndices[0], majorIndices[1]]);
+    if (minorIndices.length >= 1) {
+      chordPairs.push([majorIndices[1], minorIndices[0]], [minorIndices[0], majorIndices[0]]);
+    }
+  }
+
+  const chordHalfGap = Math.max(1.8, outerR * 0.0115);
+  const decoChords: DecoChordInstance[] = [];
+  for (const [aIdx, bIdx] of chordPairs) {
+    const a = decoCircles[aIdx];
+    const b = decoCircles[bIdx];
+    if (!a || !b) continue;
+    const dx = b.cx - a.cx;
+    const dy = b.cy - a.cy;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = (-dy / len) * chordHalfGap;
+    const ny = (dx / len) * chordHalfGap;
+    decoChords.push({
+      x1a: Number((a.cx + nx).toFixed(2)),
+      y1a: Number((a.cy + ny).toFixed(2)),
+      x2a: Number((b.cx + nx).toFixed(2)),
+      y2a: Number((b.cy + ny).toFixed(2)),
+      x1b: Number((a.cx - nx).toFixed(2)),
+      y1b: Number((a.cy - ny).toFixed(2)),
+      x2b: Number((b.cx - nx).toFixed(2)),
+      y2b: Number((b.cy - ny).toFixed(2)),
+      midX: Number(((a.cx + b.cx) / 2).toFixed(2)),
+      midY: Number(((a.cy + b.cy) / 2).toFixed(2)),
+    });
+  }
+
+  return { decoCircles, decoChords };
+}
 
 const GEOMETRY_CACHE = new Map<string, ArcaneCircleGeometry>();
 const MAX_CACHE_ENTRIES = 16;
@@ -504,120 +628,6 @@ export function getCachedArcaneGeometry(size: number, hubRadiusOverride?: number
     };
   });
 
-  // Off-center asymmetric decorative arcane circles & sacred connecting chord struts
-  const decoCircles: DecoCircleInstance[] = DECO_CIRCLE_BLUEPRINTS.map((bp, idx) => {
-    const epicenter = polarToCartesian(center, center, outerR * bp.distRatio, bp.angleDeg);
-    const r = outerR * bp.radiusRatio;
-    const innerRimR = r * 0.89;
-    const runeTrackR = r * 0.74;
-    const innerTrackR = r * 0.56;
-    const coreR = r * 0.34;
-
-    const decoTicks: TickInstance[] = [];
-    for (let tIdx = 0; tIdx < bp.tickCount; tIdx++) {
-      const a = (tIdx * 360) / bp.tickCount;
-      const major = tIdx % 3 === 0;
-      const tStart = polarToCartesian(0, 0, r, a);
-      const tEnd = polarToCartesian(0, 0, major ? innerRimR * 0.94 : r - r * 0.08, a);
-      decoTicks.push({
-        x1: Number(tStart.x.toFixed(2)),
-        y1: Number(tStart.y.toFixed(2)),
-        x2: Number(tEnd.x.toFixed(2)),
-        y2: Number(tEnd.y.toFixed(2)),
-        major,
-      });
-    }
-
-    const decoRuneScale = Number(Math.max(0.22, r * 0.0088).toFixed(3));
-    const decoRunes: GlyphPlacement[] = [];
-    for (let rIdx = 0; rIdx < bp.runeCount; rIdx++) {
-      const a = (rIdx * 360) / bp.runeCount;
-      const pt = polarToCartesian(0, 0, runeTrackR, a);
-      const glyph = ELDER_FUTHARK_GLYPHS[(idx * 5 + rIdx * 2) % ELDER_FUTHARK_GLYPHS.length];
-      decoRunes.push({
-        glyphId: glyph.id,
-        x: Number(pt.x.toFixed(2)),
-        y: Number(pt.y.toFixed(2)),
-        angle: a,
-        scale: decoRuneScale,
-      });
-    }
-
-    const innerPolyPaths: string[] = [];
-    if (bp.polySides === 6) {
-      innerPolyPaths.push(polygonPath(0, 0, innerTrackR, 3, 0).d);
-      innerPolyPaths.push(polygonPath(0, 0, innerTrackR, 3, 180).d);
-    } else if (bp.polySides === 4) {
-      innerPolyPaths.push(polygonPath(0, 0, innerTrackR, 4, 0).d);
-      innerPolyPaths.push(polygonPath(0, 0, innerTrackR, 4, 45).d);
-    } else if (bp.polySides === 3) {
-      innerPolyPaths.push(polygonPath(0, 0, innerTrackR, 3, 25).d);
-      innerPolyPaths.push(polygonPath(0, 0, innerTrackR * 0.72, 3, 205).d);
-    }
-
-    const lobes = bp.hasLobes
-      ? [0, 90, 180, 270].map((lobeAngle) => {
-          const lp = polarToCartesian(0, 0, r * 1.03, lobeAngle);
-          return {
-            x: Number(lp.x.toFixed(2)),
-            y: Number(lp.y.toFixed(2)),
-            r: Number((r * 0.24).toFixed(2)),
-          };
-        })
-      : [];
-
-    return {
-      id: idx,
-      tier: bp.tier,
-      cx: Number(epicenter.x.toFixed(2)),
-      cy: Number(epicenter.y.toFixed(2)),
-      r: Number(r.toFixed(2)),
-      innerRimR: Number(innerRimR.toFixed(2)),
-      runeTrackR: Number(runeTrackR.toFixed(2)),
-      innerTrackR: Number(innerTrackR.toFixed(2)),
-      coreR: Number(coreR.toFixed(2)),
-      outerSpeed: bp.outerSpeed,
-      innerSpeed: bp.innerSpeed,
-      glyphId: bp.glyphId,
-      crestScale: Number(Math.max(0.32, r * 0.0155).toFixed(3)),
-      ticks: decoTicks,
-      runes: decoRunes,
-      innerPolyPaths,
-      lobes,
-    };
-  });
-
-  // Double-line sacred chord struts linking the 3 major auxiliary circle epicenters (0 <-> 1 <-> 2 <-> 0)
-  const chordPairs: readonly [number, number][] = [
-    [0, 1],
-    [1, 2],
-    [2, 0],
-  ];
-  const chordHalfGap = Math.max(1.8, outerR * 0.0115);
-  const decoChords: DecoChordInstance[] = [];
-  for (const [aIdx, bIdx] of chordPairs) {
-    const a = decoCircles[aIdx];
-    const b = decoCircles[bIdx];
-    if (!a || !b) continue;
-    const dx = b.cx - a.cx;
-    const dy = b.cy - a.cy;
-    const len = Math.hypot(dx, dy) || 1;
-    const nx = (-dy / len) * chordHalfGap;
-    const ny = (dx / len) * chordHalfGap;
-    decoChords.push({
-      x1a: Number((a.cx + nx).toFixed(2)),
-      y1a: Number((a.cy + ny).toFixed(2)),
-      x2a: Number((b.cx + nx).toFixed(2)),
-      y2a: Number((b.cy + ny).toFixed(2)),
-      x1b: Number((a.cx - nx).toFixed(2)),
-      y1b: Number((a.cy - ny).toFixed(2)),
-      x2b: Number((b.cx - nx).toFixed(2)),
-      y2b: Number((b.cy - ny).toFixed(2)),
-      midX: Number(((a.cx + b.cx) / 2).toFixed(2)),
-      midY: Number(((a.cy + b.cy) / 2).toFixed(2)),
-    });
-  }
-
   const result: ArcaneCircleGeometry = {
     size: key,
     center,
@@ -649,8 +659,6 @@ export function getCachedArcaneGeometry(size: number, hubRadiusOverride?: number
     astrolabeArcs,
     astrolabeFinials,
     innerConnectorLines,
-    decoCircles,
-    decoChords,
   };
 
   if (GEOMETRY_CACHE.size >= MAX_CACHE_ENTRIES) {

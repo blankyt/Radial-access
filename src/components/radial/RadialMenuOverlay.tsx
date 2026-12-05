@@ -1,7 +1,12 @@
 import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { RadialItem, RadialSettings } from '../../types/radial';
 import { hitTest, polarToCartesian } from '../../utils/radialMath';
-import { getCachedArcaneGeometry, ARCANE_GLYPH_PACK } from '../../utils/arcaneGeometry';
+import {
+  getCachedArcaneGeometry,
+  generateRandomDecoLayout,
+  createRandomDecoSeed,
+  ARCANE_GLYPH_PACK,
+} from '../../utils/arcaneGeometry';
 import { soundManager } from '../../utils/audio';
 import { THEME_CONFIG, hexToRgba, mixHex, normalizeThemeId } from '../../utils/themeConfig';
 import { ArcaneSigilNode } from './RadialSector';
@@ -54,6 +59,7 @@ interface MenuStackEntry {
   items: RadialItem[];
   epicenter?: { x: number; y: number };
   openedIndex?: number;
+  decoSeed: number;
 }
 
 interface SecondaryTooltipData {
@@ -82,8 +88,13 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
   onOpenSettings,
 }) => {
   const [lifecyclePhase, setLifecyclePhase] = useState<LifecyclePhase>('closed');
-  const [menuStack, setMenuStack] = useState<MenuStackEntry[]>([
-    { title: settings.customRadialName || 'Radial Access', icon: 'Compass', items },
+  const [menuStack, setMenuStack] = useState<MenuStackEntry[]>(() => [
+    {
+      title: settings.customRadialName || 'Radial Access',
+      icon: 'Compass',
+      items,
+      decoSeed: createRandomDecoSeed(),
+    },
   ]);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [isCenterHubHovered, setIsCenterHubHovered] = useState<boolean>(false);
@@ -153,11 +164,12 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
         title: settings.customRadialName || 'Radial Access',
         icon: settings.customRadialLogoIcon || 'Compass',
         items,
+        decoSeed: createRandomDecoSeed(),
       },
     ]);
   }, [items, settings.customRadialName, settings.customRadialLogoIcon]);
 
-  const currentLevel = menuStack[menuStack.length - 1] || { title: 'Menu', items };
+  const currentLevel = menuStack[menuStack.length - 1] || { title: 'Menu', items, decoSeed: 1 };
   const rawActiveItems = currentLevel.items;
 
   // Data-driven slot list including optional "+ Add Slot"
@@ -212,6 +224,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
     title: settings.customRadialName || 'Radial Access',
     icon: settings.customRadialLogoIcon || 'Compass',
     items,
+    decoSeed: 1,
   };
   const rootItems = useMemo(() => {
     const list = [...rootEntry.items];
@@ -284,6 +297,16 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
   const geom = useMemo(
     () => getCachedArcaneGeometry(activeCircleSize, isSubMenu ? regulatedSubHubR : regulatedRootHubR),
     [activeCircleSize, isSubMenu, regulatedSubHubR, regulatedRootHubR]
+  );
+  const rootDecoSeed = rootEntry.decoSeed;
+  const activeDecoSeed = currentLevel.decoSeed;
+  const rootDecoLayout = useMemo(
+    () => generateRandomDecoLayout(rootGeom.center, rootGeom.outerR, rootDecoSeed, false),
+    [rootGeom.center, rootGeom.outerR, rootDecoSeed]
+  );
+  const decoLayout = useMemo(
+    () => generateRandomDecoLayout(geom.center, geom.outerR, activeDecoSeed, isSubMenu),
+    [geom.center, geom.outerR, activeDecoSeed, isSubMenu]
   );
   const svgSize = geom.size;
   const svgCenter = geom.center;
@@ -376,7 +399,15 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
   const open = useCallback(() => {
     dispose();
     isClosingRef.current = false;
-    setMenuStack((prev) => (prev.length > 1 ? prev.slice(0, 1) : prev));
+    decoAnglesRef.current = { outer: [0, 0, 0, 0, 0, 0, 0], inner: [0, 0, 0, 0, 0, 0, 0] };
+    setMenuStack((prev) => {
+      const base = prev[0] || {
+        title: settings.customRadialName || 'Radial Access',
+        icon: settings.customRadialLogoIcon || 'Compass',
+        items,
+      };
+      return [{ ...base, decoSeed: createRandomDecoSeed() }];
+    });
     setHoveredIndex(null);
     setIsCenterHubHovered(false);
     setPendingFolderIndex(null);
@@ -394,7 +425,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
       lifecycleTimerRef.current = null;
       setLifecyclePhase((curr) => (curr === 'opening' ? 'open' : curr));
     }, ARCANE_CIRCLE_CONFIG.openDurationMs);
-  }, [dispose, isReducedMotion]);
+  }, [dispose, isReducedMotion, items, settings.customRadialName, settings.customRadialLogoIcon]);
 
   // Explicit close() lifecycle method -> reverse animation (~150ms) -> single dispose() -> unmount DOM
   const close = useCallback(
@@ -633,8 +664,8 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
 
       // Counter-rotate off-center decorative circles independently around each circle's own epicenter
       const decoAngles = decoAnglesRef.current;
-      for (let i = 0; i < geom.decoCircles.length; i++) {
-        const dc = geom.decoCircles[i];
+      for (let i = 0; i < decoLayout.decoCircles.length; i++) {
+        const dc = decoLayout.decoCircles[i];
         decoAngles.outer[i] = ((decoAngles.outer[i] ?? 0) + dc.outerSpeed * elapsedSec) % 360;
         decoAngles.inner[i] = ((decoAngles.inner[i] ?? 0) + dc.innerSpeed * elapsedSec) % 360;
         const dOut = decoOuterRefs.current[i];
@@ -707,7 +738,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
         if (el) el.style.willChange = 'auto';
       });
     };
-  }, [isMounted, lifecyclePhase, isReducedMotion, isDualRing, activeItems.length, geom]);
+  }, [isMounted, lifecyclePhase, isReducedMotion, isDualRing, activeItems.length, geom, decoLayout]);
 
   // Audio tick on sector hover change
   useEffect(() => {
@@ -839,6 +870,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
             items: item.children!,
             epicenter: dockEpicenter,
             openedIndex: slotIdx,
+            decoSeed: createRandomDecoSeed(currentLevel.decoSeed),
           },
         ]);
         setHoveredIndex(null);
@@ -855,6 +887,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
             color: item.color,
             epicenter: dockEpicenter,
             openedIndex: slotIdx,
+            decoSeed: createRandomDecoSeed(currentLevel.decoSeed),
             items: [
               {
                 id: `add-to-folder-${item.id}`,
@@ -875,7 +908,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
         close(true);
       }
     },
-    [onSelectItem, close, onAddSlotRequest, activeItems, getSlotCenterPosition, activeX, activeY]
+    [onSelectItem, close, onAddSlotRequest, activeItems, getSlotCenterPosition, activeX, activeY, currentLevel.decoSeed]
   );
 
   const handleBack = useCallback(() => {
@@ -1341,7 +1374,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
               r={rootGeom.outerR + 6}
               fill="url(#arcane-bg-disc-grad)"
             />
-            {rootGeom.decoChords.map((ch, idx) => (
+            {rootDecoLayout.decoChords.map((ch, idx) => (
               <line
                 key={`bg-ch-${idx}`}
                 x1={ch.x1a}
@@ -1352,7 +1385,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                 strokeWidth={0.9}
               />
             ))}
-            {rootGeom.decoCircles.map((dc) => (
+            {rootDecoLayout.decoCircles.map((dc) => (
               <g key={`bg-dc-${dc.id}`} transform={`translate(${dc.cx}, ${dc.cy})`}>
                 <circle
                   cx={0}
@@ -1665,7 +1698,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
 
             {/* =================================================================
                 LAYER 0: ASYMMETRIC OFF-CENTER DECORATIVE MAGIC CIRCLES & CHORDS
-                Purely ornamental multi-epicenter circles rotating independently
+                Purely ornamental multi-epicenter circles placed randomly per level
             ================================================================== */}
             <g
               className={`pointer-events-none ${isClosing ? 'arcane-ring-close' : 'arcane-ring-open-1'}`}
@@ -1675,8 +1708,8 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
               }}
             >
               {/* Sacred double-line geometric chord struts connecting major satellite epicenters */}
-              {geom.decoChords.map((chord, idx) => (
-                <g key={`deco-chord-${idx}`}>
+              {decoLayout.decoChords.map((chord, idx) => (
+                <g key={`deco-chord-${activeDecoSeed}-${idx}`}>
                   <line
                     x1={chord.x1a}
                     y1={chord.y1a}
@@ -1705,10 +1738,10 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
               ))}
 
               {/* Asymmetric cluster of off-center magic circles */}
-              {geom.decoCircles.map((dc, idx) => {
+              {decoLayout.decoCircles.map((dc, idx) => {
                 const isMajor = dc.tier === 'major';
                 return (
-                  <g key={`deco-${dc.id}`} transform={`translate(${dc.cx}, ${dc.cy})`}>
+                  <g key={`deco-${activeDecoSeed}-${dc.id}`} transform={`translate(${dc.cx}, ${dc.cy})`}>
                     {/* Ambient rim glow + pitch-black OLED disc backing */}
                     <circle
                       cx={0}
