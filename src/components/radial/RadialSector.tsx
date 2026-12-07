@@ -30,7 +30,12 @@ export interface RadialSectorProps {
   arcaneBright?: string;
   glowIntensity?: number;
   glowGradientId?: string;
-  onSelect: (item: RadialItem) => void;
+  /** RDR-style stacked slot preview props */
+  stackedChild?: RadialItem;
+  stackedIndex?: number;
+  stackedTotal?: number;
+  hasStackChildren?: boolean;
+  onSelect: (item: RadialItem, forceSubfolder?: boolean) => void;
   onHover: (index: number) => void;
 }
 
@@ -58,6 +63,10 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
   arcaneBright,
   glowIntensity = 0.72,
   glowGradientId = 'arcane-node-glow-grad',
+  stackedChild,
+  stackedIndex,
+  stackedTotal = 0,
+  hasStackChildren = false,
   onSelect,
   onHover,
 }) => {
@@ -81,8 +90,12 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
   const hubR = hubRadius ?? Math.max(36, innerRadius * 0.88);
   const nodePos = polarToCartesian(centerX, centerY, orbitR, centerAngle);
 
+  const isStackActive = Boolean(stackedChild && typeof stackedIndex === 'number' && stackedTotal > 0);
+  const displayItem = isStackActive && stackedChild ? stackedChild : item;
+
   const isFolder = item.type === 'folder' || item.type === 'sub_menu';
-  const isAddSlot = item.type === 'add_slot';
+  const isDisplayFolder = displayItem.type === 'folder' || displayItem.type === 'sub_menu';
+  const isAddSlot = displayItem.type === 'add_slot';
 
   // Primary theme-colored arcane highlight, keeping crisp OLED rim contrast
   const activeAccent = arcaneAccent || themeAccent || '#7b4fb0';
@@ -93,7 +106,7 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
 
   // Label sizing & truncation
   const maxLabelLength = isDualRing ? 9 : totalSectors > 10 ? 10 : 12;
-  const displayLabel = (item.shortLabel || item.label).replace(/^📁\s*/, '');
+  const displayLabel = (displayItem.shortLabel || displayItem.label).replace(/^📁\s*/, '');
   const truncatedLabel =
     displayLabel.length > maxLabelLength ? `${displayLabel.slice(0, maxLabelLength - 1)}…` : displayLabel;
 
@@ -121,6 +134,13 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
   const hintText = isDualRing
     ? `${compassHints[sectorIndexInRing] || ''}${ring === 1 ? '+' : ''}`
     : compassHints[Math.round((centerAngle / 45) % 8)] || '';
+
+  // RDR stack rim pips when folder has children
+  const stackPipCount = hasStackChildren ? Math.min(7, stackedTotal || (item.children?.length ?? 0)) : 0;
+  const mappedActivePip =
+    isStackActive && stackPipCount > 0 && stackedTotal > 0
+      ? Math.min(stackPipCount - 1, Math.floor((stackedIndex! / stackedTotal) * stackPipCount))
+      : -1;
 
   return (
     <g>
@@ -178,7 +198,7 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
         className="cursor-pointer select-none"
         onClick={(e) => {
           e.stopPropagation();
-          onSelect(item);
+          onSelect(item, e.shiftKey);
         }}
         onMouseEnter={() => onHover(index)}
       >
@@ -254,11 +274,54 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
           <line x1={-(rNode + 1.5)} y1={0} x2={-(rNode - 2.2)} y2={0} stroke={isHovered ? activeHighlight : hexToRgba(brightSilver, 0.48)} strokeWidth={1} />
           <line x1={rNode - 2.2} y1={0} x2={rNode + 1.5} y2={0} stroke={isHovered ? activeHighlight : hexToRgba(brightSilver, 0.48)} strokeWidth={1} />
 
-          {/* Folder orbital pips on top-left rim */}
-          {isFolder && (
+          {/* Folder orbital pips on top-left rim (idle/folder mode) */}
+          {isFolder && !isStackActive && (
             <g className="pointer-events-none">
               <circle cx={-rNode * 0.72} cy={-rNode * 0.72} r={Math.max(1.5, rNode * 0.09)} fill={isHovered ? activeHighlight : activeAccent} />
               <circle cx={-rNode * 0.5} cy={-rNode * 0.88} r={Math.max(1.0, rNode * 0.06)} fill={isHovered ? activeHighlight : brightSilver} opacity={0.8} />
+            </g>
+          )}
+
+          {/* RDR Stacked Item Pager Arc Pips & Flanking Chevrons */}
+          {hasStackChildren && stackPipCount > 1 && isStackActive && (
+            <g className="pointer-events-none">
+              {Array.from({ length: stackPipCount }).map((_, pipIdx) => {
+                const spreadDeg = Math.min(96, (stackPipCount - 1) * 18);
+                const pipDeg = stackPipCount === 1 ? 0 : -spreadDeg / 2 + (pipIdx / (stackPipCount - 1)) * spreadDeg;
+                const pipRad = ((pipDeg - 90) * Math.PI) / 180;
+                const pipR = rNode + 4.3;
+                const px = Math.cos(pipRad) * pipR;
+                const py = Math.sin(pipRad) * pipR;
+                const isActivePip = pipIdx === mappedActivePip;
+                return (
+                  <circle
+                    key={pipIdx}
+                    cx={px}
+                    cy={py}
+                    r={isActivePip ? Math.max(1.8, rNode * 0.095) : Math.max(1.1, rNode * 0.058)}
+                    fill={isActivePip ? '#ffffff' : hexToRgba(activeBright, 0.45)}
+                    stroke={isActivePip ? activeAccent : 'none'}
+                    strokeWidth={isActivePip ? 0.7 : 0}
+                  />
+                );
+              })}
+              {/* Flanking RDR left/right cycle chevrons */}
+              <path
+                d={`M ${-(rNode + 3.2)} -3.2 L ${-(rNode + 6.4)} 0 L ${-(rNode + 3.2)} 3.2`}
+                fill="none"
+                stroke={isHovered ? activeHighlight : hexToRgba(activeBright, 0.78)}
+                strokeWidth={1.35}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <path
+                d={`M ${rNode + 3.2} -3.2 L ${rNode + 6.4} 0 L ${rNode + 3.2} 3.2`}
+                fill="none"
+                stroke={isHovered ? activeHighlight : hexToRgba(activeBright, 0.78)}
+                strokeWidth={1.35}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
             </g>
           )}
 
@@ -273,13 +336,13 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
                   color: isHovered ? '#ffffff' : isAddSlot ? '#94a3b8' : brightSilver,
                 }}
               >
-                <DynamicIcon name={item.icon || (isFolder ? 'Folder' : 'Circle')} size={iconSize} />
+                <DynamicIcon name={displayItem.icon || (isDisplayFolder ? 'Folder' : 'Circle')} size={iconSize} />
               </div>
             </foreignObject>
           </g>
 
           {/* Shortcut Key Micro-Rune Badge */}
-          {item.shortcutKey && (
+          {displayItem.shortcutKey && (
             <g transform={`translate(${badgeOffset}, ${-badgeOffset})`} className="pointer-events-none">
               <circle
                 cx={0}
@@ -299,27 +362,57 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
                 fontFamily="var(--font-mono), monospace"
                 fontWeight="700"
               >
-                {item.shortcutKey}
+                {displayItem.shortcutKey}
               </text>
             </g>
           )}
 
-          {/* Optional subtle direction hint above node */}
-          {showDirectionHints && !isAddSlot && hintText && !isDualRing && (
-            <text
-              x={0}
-              y={hintYOffset}
-              textAnchor="middle"
-              dominantBaseline="central"
-              fill={isHovered ? activeHighlight : 'rgba(203, 213, 225, 0.44)'}
-              fontSize={hintFontSize}
-              fontFamily="var(--font-mono), monospace"
-              fontWeight="600"
-              style={{ paintOrder: 'stroke', stroke: 'rgba(5,5,9,0.9)', strokeWidth: 2.5 }}
-              className="pointer-events-none select-none"
-            >
-              {hintText}
-            </text>
+          {/* Top micro-badge: active RDR stack index capsule (e.g. 2/4), or subtle direction hint */}
+          {isStackActive ? (
+            <g transform={`translate(0, ${hintYOffset - 4.2})`} className="pointer-events-none">
+              <rect
+                x={-Math.max(13, rNode * 0.62)}
+                y={-Math.max(5.5, badgeFontSize * 0.75)}
+                width={Math.max(26, rNode * 1.24)}
+                height={Math.max(11, badgeFontSize * 1.5)}
+                rx={Math.max(5.5, badgeFontSize * 0.75)}
+                fill="rgba(4, 6, 12, 0.92)"
+                stroke={isHovered ? activeHighlight : hexToRgba(activeBright, 0.65)}
+                strokeWidth={0.85}
+              />
+              <text
+                x={0}
+                y={0.4}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fill="#ffffff"
+                fontSize={Math.max(6.2, hintFontSize)}
+                fontFamily="var(--font-mono), monospace"
+                fontWeight="700"
+              >
+                {`${stackedIndex! + 1}/${stackedTotal}`}
+              </text>
+            </g>
+          ) : (
+            showDirectionHints &&
+            !isAddSlot &&
+            hintText &&
+            !isDualRing && (
+              <text
+                x={0}
+                y={hintYOffset}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fill={isHovered ? activeHighlight : 'rgba(203, 213, 225, 0.44)'}
+                fontSize={hintFontSize}
+                fontFamily="var(--font-mono), monospace"
+                fontWeight="600"
+                style={{ paintOrder: 'stroke', stroke: 'rgba(5,5,9,0.9)', strokeWidth: 2.5 }}
+                className="pointer-events-none select-none"
+              >
+                {hasStackChildren && isHovered ? `↕ ${item.children?.length}` : hintText}
+              </text>
+            )
           )}
 
           {/* Slot Label cleanly beneath the node with dark contrast halo */}

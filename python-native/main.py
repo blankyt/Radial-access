@@ -1616,6 +1616,10 @@ class RadialMenuWidget(QWidget):
         self._suppressed_folder_depth: int = -1
         self._suppressed_folder_index: int = -1
         self._last_cursor_local: Optional[QPointF] = None
+        self._stacked_cursors: Dict[str, int] = {}
+        self._remembered_stack_cursors: Dict[str, int] = {}
+        self._wheel_accum: float = 0.0
+        self._wheel_last_time: float = 0.0
 
         # Arcane Ring & Inner Hub continuous rotation accumulators (zero snap on speed shifts)
         self._outer_angle = 0.0
@@ -2146,6 +2150,9 @@ class RadialMenuWidget(QWidget):
         self._pending_folder_index = -1
         self._suppressed_folder_depth = -1
         self._suppressed_folder_index = -1
+        self._stacked_cursors.clear()
+        self._wheel_accum = 0.0
+        self._wheel_last_time = 0.0
         self._last_cursor_local = None
         self.mouse_trail.clear()
         self._suppress_next_release = False
@@ -2208,6 +2215,9 @@ class RadialMenuWidget(QWidget):
         self._pending_folder_index = -1
         self._suppressed_folder_depth = -1
         self._suppressed_folder_index = -1
+        self._stacked_cursors.clear()
+        self._wheel_accum = 0.0
+        self._wheel_last_time = 0.0
         self._last_cursor_local = None
         self._node_hover_weights.clear()
         self._reticle_alpha = 0.0
@@ -2386,7 +2396,13 @@ class RadialMenuWidget(QWidget):
         ):
             hovered_item = self.current_items[self.hovered_index]
             children = hovered_item.get("children")
-            if hovered_item.get("type") in ("sub_menu", "folder") and children and len(children) > 0:
+            stack_key = self._slot_stack_key(hovered_item, self.hovered_index)
+            if (
+                hovered_item.get("type") in ("sub_menu", "folder")
+                and children
+                and len(children) > 0
+                and stack_key not in self._stacked_cursors
+            ):
                 sub_delay = max(0.15, float(self.settings.get("hover_subfolder_delay", 0.32)))
                 if (now - self.hover_start_time) >= sub_delay:
                     self._subfolder_dwell_triggered_for = self.hovered_index
@@ -2594,7 +2610,8 @@ class RadialMenuWidget(QWidget):
                     self.hide_menu()
             elif 0 <= slot < len(self.current_items):
                 self._suppress_next_release = True
-                self.trigger_slot(slot)
+                force_sub = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+                self.trigger_slot(slot, force_subfolder=force_sub)
             elif self.menu_stack and self._is_point_in_blurred_parent(pos):
                 self._suppress_next_release = True
                 self._pop_submenu()
@@ -2679,6 +2696,109 @@ class RadialMenuWidget(QWidget):
                         return
             super().keyPressEvent(event)
 
+    def _slot_stack_key(self, item: Dict[str, Any], index: int, depth: Optional[int] = None) -> str:
+        d = len(self.menu_stack) if depth is None else depth
+        raw_id = str(item.get("id", "")).strip()
+        return raw_id if raw_id else f"depth{d}-slot{index}-{item.get('label', '')}"
+
+    def _get_stacked_child_info(
+        self, item: Dict[str, Any], index: int, depth: Optional[int] = None
+    ) -> Optional[Tuple[Dict[str, Any], int, int]]:
+        children = item.get("children")
+        if item.get("type") in ("sub_menu", "folder") and isinstance(children, list) and len(children) > 0:
+            key = self._slot_stack_key(item, index, depth=depth)
+            if key in self._stacked_cursors:
+                total = len(children)
+                cidx = self._stacked_cursors[key] % total
+                return children[cidx], cidx, total
+        return None
+
+    def wheelEvent(self, event):
+        """RDR2-style mouse wheel: cycles stacked slot children when hovered, or steps wheel focus."""
+        if self._closing or not self.current_items:
+            event.ignore()
+            return
+
+        pixel_delta = event.pixelDelta()
+        angle_delta = event.angleDelta()
+
+        raw_step = 0.0
+        if not pixel_delta.isNull() and (pixel_delta.y() != 0 or pixel_delta.x() != 0):
+            px = pixel_delta.y() if abs(pixel_delta.y()) >= abs(pixel_delta.x()) else pixel_delta.x()
+            raw_step = -float(px) / 38.0
+        elif not angle_delta.isNull() and (angle_delta.y() != 0 or angle_delta.x() != 0):
+            ang = angle_delta.y() if abs(angle_delta.y()) >= abs(angle_delta.x()) else angle_delta.x()
+            raw_step = -float(ang) / 120.0
+
+        if raw_step == 0.0:
+            event.ignore()
+            return
+
+        now = time.time()
+        if (now - self._wheel_last_time) > 0.26 or (
+            self._wheel_accum != 0.0 and ((raw_step > 0) != (self._wheel_accum > 0))
+        ):
+            self._wheel_accum = 0.0
+        self._wheel_last_time = now
+        self._wheel_accum += raw_step
+
+        threshold = 0.85
+        if abs(self._wheel_accum) < threshold:
+            event.accept()
+            return
+
+        direction = 1 if self._wheel_accum > 0 else -1
+        self._wheel_accum = math.fmod(self._wheel_accum, threshold)
+
+        count = len(self.current_items)
+        if 0 <= self.hovered_index < count:
+            hov_item = self.current_items[self.hovered_index]
+            children = hov_item.get("children")
+            if hov_item.get("type") in ("sub_menu", "folder") and isinstance(children, list) and len(children) > 0:
+                self._pending_folder_index = -1
+                self._subfolder_dwell_triggered_for = self.hovered_index
+                key = self._slot_stack_key(hov_item, self.hovered_index)
+                total = len(children)
+                if key not in self._stacked_cursors:
+                    prev_mem = self._remembered_stack_cursors.get(key)
+                    if prev_mem is not None:
+                        next_idx = prev_mem % total
+                    else:
+                        next_idx = 0 if direction > 0 else (total - 1)
+                else:
+                    next_idx = (self._stacked_cursors[key] + direction) % total
+
+                self._stacked_cursors[key] = next_idx
+                self._remembered_stack_cursors[key] = next_idx
+                self.hover_start_time = now
+                self._tooltip_shown_for_hover = False
+                self.update()
+                event.accept()
+                return
+
+        if 0 <= self.hovered_index < count:
+            next_slot = (self.hovered_index + direction) % count
+        else:
+            next_slot = 0 if direction > 0 else (count - 1)
+
+        if (
+            self._suppressed_folder_index >= 0
+            and (
+                len(self.menu_stack) != self._suppressed_folder_depth
+                or next_slot != self._suppressed_folder_index
+            )
+        ):
+            self._suppressed_folder_depth = -1
+            self._suppressed_folder_index = -1
+
+        self.hovered_index = next_slot
+        self.hover_start_time = now
+        self._tooltip_shown_for_hover = False
+        self._subfolder_dwell_triggered_for = -1
+        self._pending_folder_index = -1
+        self.update()
+        event.accept()
+
     def _capture_blurred_wheel_pixmap(
         self,
         items: List[Dict[str, Any]],
@@ -2719,12 +2839,26 @@ class RadialMenuWidget(QWidget):
             .scaled(snap_dim, snap_dim, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
         )
 
-    def trigger_slot(self, index: int):
+    def trigger_slot(self, index: int, force_subfolder: bool = False):
         if not (0 <= index < len(self.current_items)):
             return
 
         item = self.current_items[index]
         children = item.get("children")
+
+        if not force_subfolder:
+            stack_info = self._get_stacked_child_info(item, index)
+            if stack_info is not None:
+                stacked_target = stack_info[0]
+                nested_children = stacked_target.get("children")
+                if stacked_target.get("type") in ("sub_menu", "folder") and nested_children and len(nested_children) > 0:
+                    item = stacked_target
+                    children = nested_children
+                else:
+                    ActionExecutor.execute(stacked_target, self.bridge)
+                    if self.settings.get("close_on_action", True):
+                        self.hide_menu()
+                    return
 
         if item.get("type") in ("sub_menu", "folder") and children and len(children) > 0:
             cur_count = len(self.current_items)
@@ -3364,6 +3498,14 @@ class RadialMenuWidget(QWidget):
 
         for i in node_order:
             item = items[i]
+            stack_info = None if is_frozen_bg else self._get_stacked_child_info(item, i)
+            display_item = stack_info[0] if stack_info is not None else item
+            raw_children = item.get("children")
+            has_stack_children = (
+                item.get("type") in ("sub_menu", "folder")
+                and isinstance(raw_children, list)
+                and len(raw_children) > 0
+            )
             if is_frozen_bg:
                 is_hovered = (i == opened_slot_idx)
                 is_pending = False
@@ -3386,7 +3528,7 @@ class RadialMenuWidget(QWidget):
             nx = cx + orbit_r * math.cos(rad)
             ny = cy + orbit_r * math.sin(rad)
 
-            item_color_hex = item.get("color", bright_hex)
+            item_color_hex = display_item.get("color", bright_hex)
             item_color = QColor(item_color_hex)
 
             if hover_w > 0.02:
@@ -3454,8 +3596,37 @@ class RadialMenuWidget(QWidget):
             painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), int(round(92 + 148 * hover_w))), 0.8 + 0.25 * hover_w))
             painter.drawEllipse(QPointF(0.0, 0.0), node_r - 3.2, node_r - 3.2)
 
+            # RDR stacked arc pips & flanking left/right chevrons when scrolled
+            if stack_info is not None:
+                _, s_idx, s_total = stack_info
+                pip_count = min(7, s_total)
+                if pip_count > 1:
+                    spread_deg = min(96.0, float(pip_count - 1) * 18.0)
+                    mapped_active_pip = min(pip_count - 1, int((s_idx / float(s_total)) * pip_count))
+                    pip_r = node_r + 4.3
+                    for p_i in range(pip_count):
+                        p_deg = -spread_deg / 2.0 + (p_i / float(pip_count - 1)) * spread_deg
+                        p_rad = math.radians(p_deg - 90.0)
+                        px, py = math.cos(p_rad) * pip_r, math.sin(p_rad) * pip_r
+                        if p_i == mapped_active_pip:
+                            painter.setPen(QPen(accent, 0.7))
+                            painter.setBrush(QBrush(QColor("#ffffff")))
+                            painter.drawEllipse(QPointF(px, py), max(1.8, node_r * 0.095), max(1.8, node_r * 0.095))
+                        else:
+                            painter.setPen(Qt.PenStyle.NoPen)
+                            painter.setBrush(QBrush(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 125)))
+                            painter.drawEllipse(QPointF(px, py), max(1.1, node_r * 0.058), max(1.1, node_r * 0.058))
+
+                chev_c = highlight_c if is_hovered else QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 196)
+                painter.setPen(QPen(chev_c, 1.35, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawLine(QPointF(-(node_r + 3.2), -3.2), QPointF(-(node_r + 6.4), 0.0))
+                painter.drawLine(QPointF(-(node_r + 6.4), 0.0), QPointF(-(node_r + 3.2), 3.2))
+                painter.drawLine(QPointF(node_r + 3.2, -3.2), QPointF(node_r + 6.4, 0.0))
+                painter.drawLine(QPointF(node_r + 6.4, 0.0), QPointF(node_r + 3.2, 3.2))
+
             icon_diam = max(14, int(round((node_r - max(2.4, node_r * 0.16)) * 2.0)))
-            custom_pix = self._get_slot_icon_pixmap(item, icon_diam)
+            custom_pix = self._get_slot_icon_pixmap(display_item, icon_diam)
             if custom_pix is not None:
                 painter.drawPixmap(QPointF(-icon_diam / 2.0, -icon_diam / 2.0), custom_pix)
             else:
@@ -3463,9 +3634,9 @@ class RadialMenuWidget(QWidget):
                 painter.setFont(self._get_scaled_font("Segoe UI Emoji", icon_pt))
                 painter.setPen(QPen(_mix_qcolor(item_color, QColor("#ffffff"), hover_w)))
                 ico_box = max(20.0, node_r * 1.45)
-                painter.drawText(QRectF(-ico_box / 2.0, -ico_box / 2.0, ico_box, ico_box), Qt.AlignmentFlag.AlignCenter, item.get("icon", "✦"))
+                painter.drawText(QRectF(-ico_box / 2.0, -ico_box / 2.0, ico_box, ico_box), Qt.AlignmentFlag.AlignCenter, display_item.get("icon", "✦"))
 
-            label_txt = item.get("label", "")
+            label_txt = display_item.get("label", "")
             max_chars = 9 if (is_dual or is_submenu_layer) else 11
             if len(label_txt) > max_chars:
                 label_txt = label_txt[:max_chars - 1] + "…"
@@ -3480,16 +3651,36 @@ class RadialMenuWidget(QWidget):
             painter.setPen(QPen(_mix_qcolor(text_primary_c, QColor("#ffffff"), hover_w)))
             painter.drawText(QRectF(-lbl_w / 2.0, lbl_y, lbl_w, lbl_h), Qt.AlignmentFlag.AlignCenter, label_txt)
 
-            if self.settings.get("show_direction_hints", True) and not is_dual and not is_frozen_bg:
+            if stack_info is not None:
+                _, s_idx, s_total = stack_info
+                stack_txt = f"{s_idx + 1}/{s_total}"
+                pill_pt = max(6, min(9, int(round(node_r * 0.34))))
+                pill_font = self._get_scaled_font("Consolas", pill_pt, int(QFont.Weight.Bold))
+                painter.setFont(pill_font)
+                pill_w = max(26.0, node_r * 1.24)
+                pill_h = max(11.0, float(pill_pt) * 1.55)
+                pill_y = -(node_r + max(13.0, node_r * 0.85))
+                pill_rect = QRectF(-pill_w / 2.0, pill_y, pill_w, pill_h)
+                painter.setBrush(QBrush(QColor(4, 6, 12, 236)))
+                pill_border = highlight_c if is_hovered else QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 165)
+                painter.setPen(QPen(pill_border, 0.85))
+                painter.drawRoundedRect(pill_rect, pill_h / 2.0, pill_h / 2.0)
+                painter.setPen(QPen(QColor("#ffffff")))
+                painter.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, stack_txt)
+            elif self.settings.get("show_direction_hints", True) and not is_dual and not is_frozen_bg:
                 dir_names = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
                 sk = str(item.get("shortcutKey", "")).strip()
-                badge_txt = dir_names[i] if count == 8 else sk
+                badge_txt = (
+                    f"↕ {len(raw_children)}"
+                    if (has_stack_children and is_hovered)
+                    else (dir_names[i] if count == 8 else sk)
+                )
                 if badge_txt:
                     badge_pt = max(6, min(9, int(round(node_r * 0.34))))
                     painter.setFont(self._get_scaled_font("Consolas", badge_pt, int(QFont.Weight.Bold)))
                     idle_hint_c = QColor(text_secondary_c.red(), text_secondary_c.green(), text_secondary_c.blue(), 145)
                     painter.setPen(QPen(_mix_qcolor(idle_hint_c, highlight_c, hover_w)))
-                    painter.drawText(QRectF(-18.0, -(node_r + max(12.0, node_r * 0.78)), 36.0, 12.0), Qt.AlignmentFlag.AlignCenter, badge_txt)
+                    painter.drawText(QRectF(-20.0, -(node_r + max(12.0, node_r * 0.78)), 40.0, 12.0), Qt.AlignmentFlag.AlignCenter, badge_txt)
 
             painter.restore()
 
@@ -3558,29 +3749,60 @@ class RadialMenuWidget(QWidget):
 
         if not is_frozen_bg and 0 <= self.hovered_index < count:
             hov_item = items[self.hovered_index]
+            hov_stack_info = self._get_stacked_child_info(hov_item, self.hovered_index)
+            disp_hov = hov_stack_info[0] if hov_stack_info is not None else hov_item
+            hov_children = hov_item.get("children")
+            hov_has_stack = (
+                hov_item.get("type") in ("sub_menu", "folder")
+                and isinstance(hov_children, list)
+                and len(hov_children) > 0
+            )
+
             hov_ico_diam = max(14, min(32, int(round(20 * hub_scale))))
-            hub_pix = self._get_slot_icon_pixmap(hov_item, hov_ico_diam)
+            hub_pix = self._get_slot_icon_pixmap(disp_hov, hov_ico_diam)
             if hub_pix is not None:
                 painter.drawPixmap(QPointF(cx - hov_ico_diam / 2.0, cy - 23.0 * hub_scale), hub_pix)
             else:
                 painter.setFont(self._get_scaled_font("Segoe UI Emoji", max(8, min(17, int(round(13 * hub_scale))))))
                 painter.setPen(QPen(_mix_qcolor(highlight_c, QColor("#ffffff"), 0.4)))
-                painter.drawText(QRectF(cx - 16.0 * hub_scale, cy - 23.5 * hub_scale, 32.0 * hub_scale, 20.0 * hub_scale), Qt.AlignmentFlag.AlignCenter, hov_item.get("icon", "✦"))
+                painter.drawText(QRectF(cx - 16.0 * hub_scale, cy - 23.5 * hub_scale, 32.0 * hub_scale, 20.0 * hub_scale), Qt.AlignmentFlag.AlignCenter, disp_hov.get("icon", "✦"))
 
-            hov_lbl = hov_item.get("label", "")
+            hov_lbl = disp_hov.get("label", "")
             if len(hov_lbl) > 11:
                 hov_lbl = hov_lbl[:10] + "…"
             painter.setFont(self._get_scaled_font("Segoe UI", max(8, min(13, int(round(9.4 * hub_scale)))), int(QFont.Weight.Bold)))
             _draw_hub_crisp_text(
-                QRectF(cx - 42.0 * hub_scale, cy - 2.5 * hub_scale, 84.0 * hub_scale, 16.0 * hub_scale),
+                QRectF(cx - 42.0 * hub_scale, cy - (4.5 if hov_stack_info is not None else 2.5) * hub_scale, 84.0 * hub_scale, 16.0 * hub_scale),
                 hov_lbl,
                 QColor("#ffffff"),
             )
 
-            sub_hint = "Hold to open…" if (self._pending_folder_index == self.hovered_index) else "Release / Click"
-            painter.setFont(self._get_scaled_font("Consolas", max(6, min(10, int(round(7.6 * hub_scale)))), int(QFont.Weight.Bold)))
+            if hov_stack_info is not None:
+                _, h_idx, h_tot = hov_stack_info
+                pager_txt = f"‹ {h_idx + 1}/{h_tot} ›"
+                pager_font = self._get_scaled_font("Consolas", max(6, min(10, int(round(7.4 * hub_scale)))), int(QFont.Weight.Bold))
+                painter.setFont(pager_font)
+                pager_fm = QFontMetrics(pager_font)
+                pager_pw = min(hub_r * 1.48, max(38.0 * hub_scale, float(pager_fm.horizontalAdvance(pager_txt)) + 12.0 * hub_scale))
+                pager_ph = max(11.0, 12.0 * hub_scale)
+                pager_rect = QRectF(cx - pager_pw / 2.0, cy + 10.5 * hub_scale, pager_pw, pager_ph)
+                painter.setBrush(QBrush(QColor(4, 6, 12, 224)))
+                painter.setPen(QPen(QColor(highlight_c.red(), highlight_c.green(), highlight_c.blue(), 168), 0.9))
+                painter.drawRoundedRect(pager_rect, pager_ph / 2.0, pager_ph / 2.0)
+                _draw_hub_crisp_text(pager_rect, pager_txt, QColor("#ffffff"))
+                sub_hint = "Click · Scroll ↕"
+                hint_y = cy + 23.0 * hub_scale
+            else:
+                sub_hint = (
+                    "Hold · Scroll ↕"
+                    if (self._pending_folder_index == self.hovered_index)
+                    else ("Click · Scroll ↕" if hov_has_stack else "Release / Click")
+                )
+                hint_y = cy + 12.5 * hub_scale
+
+            painter.setFont(self._get_scaled_font("Consolas", max(6, min(10, int(round(7.4 * hub_scale)))), int(QFont.Weight.Bold)))
             _draw_hub_crisp_text(
-                QRectF(cx - 42.0 * hub_scale, cy + 12.5 * hub_scale, 84.0 * hub_scale, 13.0 * hub_scale),
+                QRectF(cx - 42.0 * hub_scale, hint_y, 84.0 * hub_scale, 13.0 * hub_scale),
                 sub_hint,
                 bright_accent_text,
             )
@@ -3747,11 +3969,17 @@ class RadialMenuWidget(QWidget):
             now = time.time()
             delay = self.settings.get("hover_tooltip_delay", 0.35)
             if (now - self.hover_start_time) >= delay:
-                desc = (
-                    "Open User Settings & Customizer"
-                    if self.hovered_index == -3
-                    else items[self.hovered_index].get("description", items[self.hovered_index].get("label", ""))
-                )
+                if self.hovered_index == -3:
+                    desc = "Open User Settings & Customizer"
+                else:
+                    raw_tip_item = items[self.hovered_index]
+                    tip_stack = self._get_stacked_child_info(raw_tip_item, self.hovered_index)
+                    if tip_stack is not None:
+                        t_child, t_idx, t_tot = tip_stack
+                        base_desc = t_child.get("description", t_child.get("label", ""))
+                        desc = f"[{t_idx + 1}/{t_tot}] {t_child.get('label', '')} — {base_desc}"
+                    else:
+                        desc = raw_tip_item.get("description", raw_tip_item.get("label", ""))
                 if desc:
                     txt_w = min(float(self.dialog_w) - 16.0, self._fm_tooltip.horizontalAdvance(desc) + 24)
                     txt_h = 28

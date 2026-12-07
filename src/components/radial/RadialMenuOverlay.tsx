@@ -99,7 +99,8 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [isCenterHubHovered, setIsCenterHubHovered] = useState<boolean>(false);
   const [pendingFolderIndex, setPendingFolderIndex] = useState<number | null>(null);
-  const [secondaryTooltip, setSecondaryTooltip] = useState<SecondaryTooltipData | null>(null);
+  const [secondaryTooltip, setSecondaryTooltip] = useState<SecondaryTooltipData & { stackInfo?: string } | null>(null);
+  const [stackedIndices, setStackedIndices] = useState<Record<string, number>>({});
   const [rippleKey, setRippleKey] = useState<number>(0);
   const [osReducedMotion, setOsReducedMotion] = useState<boolean>(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -130,6 +131,9 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
   });
   const hoveredIndexRef = useRef<number | null>(null);
   const prevHoveredIndexRef = useRef<number | null>(null);
+  const stackedIndicesRef = useRef<Record<string, number>>({});
+  const rememberedStackIndicesRef = useRef<Record<string, number>>({});
+  const wheelAccumRef = useRef<{ accum: number; lastTime: number }>({ accum: 0, lastTime: 0 });
 
   const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const subfolderHoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -146,6 +150,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
   // Keep refs synced
   hoveredIndexRef.current = hoveredIndex;
   lifecyclePhaseRef.current = lifecyclePhase;
+  stackedIndicesRef.current = stackedIndices;
 
   // Listen to OS prefers-reduced-motion ONLY while menu is mounted
   useEffect(() => {
@@ -393,6 +398,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
     hoveredIndexRef.current = null;
     lastPointerPosRef.current = null;
     suppressedFolderRef.current = null;
+    wheelAccumRef.current = { accum: 0, lastTime: 0 };
   }, []);
 
   // Explicit open() lifecycle method
@@ -412,6 +418,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
     setIsCenterHubHovered(false);
     setPendingFolderIndex(null);
     setSecondaryTooltip(null);
+    setStackedIndices({});
     suppressedFolderRef.current = null;
     setRippleKey((k) => k + 1);
 
@@ -469,6 +476,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
       setPendingFolderIndex(null);
       setHoveredIndex(null);
       setIsCenterHubHovered(false);
+      setStackedIndices({});
 
       if (notifyParent) {
         onClose();
@@ -748,6 +756,24 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
     prevHoveredIndexRef.current = hoveredIndex;
   }, [hoveredIndex]);
 
+  // Helper to resolve active RDR-cycled child for a stacked folder/submenu slot
+  const getStackedChildInfo = useCallback(
+    (slotItem: RadialItem, map: Record<string, number> = stackedIndices) => {
+      if (
+        (slotItem.type === 'folder' || slotItem.type === 'sub_menu') &&
+        Array.isArray(slotItem.children) &&
+        slotItem.children.length > 0 &&
+        map[slotItem.id] !== undefined
+      ) {
+        const total = slotItem.children.length;
+        const idx = ((map[slotItem.id] % total) + total) % total;
+        return { child: slotItem.children[idx], index: idx, total };
+      }
+      return null;
+    },
+    [stackedIndices]
+  );
+
   // 500ms Hover Timer for Secondary Tooltip with full item description
   useEffect(() => {
     if (hoverTimerRef.current) {
@@ -759,7 +785,12 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
     if (!isMounted || lifecyclePhase === 'closing') return;
 
     if (hoveredIndex !== null && activeItems[hoveredIndex]) {
-      const targetItem = activeItems[hoveredIndex];
+      const rawTargetItem = activeItems[hoveredIndex];
+      const stackedInfo = getStackedChildInfo(rawTargetItem);
+      const targetItem = stackedInfo ? stackedInfo.child : rawTargetItem;
+      const stackLabel = stackedInfo
+        ? `Stacked ${stackedInfo.index + 1}/${stackedInfo.total} · ${rawTargetItem.label}`
+        : undefined;
       const targetIdx = hoveredIndex;
 
       hoverTimerRef.current = setTimeout(() => {
@@ -789,6 +820,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
           x: tooltipX,
           y: tooltipY,
           angle: centerAngle,
+          stackInfo: stackLabel,
         });
       }, 500);
     }
@@ -799,7 +831,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
         hoverTimerRef.current = null;
       }
     };
-  }, [hoveredIndex, activeItems, activeX, activeY, isDualRing, isMounted, lifecyclePhase, geom]);
+  }, [hoveredIndex, activeItems, activeX, activeY, isDualRing, isMounted, lifecyclePhase, geom, svgSize, getStackedChildInfo]);
 
   // Exact screen position of a slot's dock symbol on the currently active wheel
   const getSlotCenterPosition = useCallback(
@@ -823,7 +855,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
 
   // Handle item activation
   const handleItemClick = useCallback(
-    (item: RadialItem, fromSectorClick: boolean = false) => {
+    (item: RadialItem, fromSectorClick: boolean = false, forceSubfolder: boolean = false) => {
       if (Date.now() < submenuCooldownUntilRef.current) {
         return;
       }
@@ -843,6 +875,53 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
       }
       setPendingFolderIndex(null);
 
+      // If this folder slot has an active RDR-scrolled stacked child and Shift isn't forcing folder open, execute the cycled child!
+      const slotIdx = activeItems.findIndex((it) => it.id === item.id);
+      const dockEpicenter =
+        slotIdx >= 0 ? getSlotCenterPosition(slotIdx) : { x: activeX, y: activeY };
+
+      if (
+        !forceSubfolder &&
+        (item.type === 'folder' || item.type === 'sub_menu') &&
+        item.children &&
+        item.children.length > 0 &&
+        stackedIndicesRef.current[item.id] !== undefined
+      ) {
+        const total = item.children.length;
+        const cIdx = ((stackedIndicesRef.current[item.id] % total) + total) % total;
+        const stackedTarget = item.children[cIdx];
+        if (stackedTarget) {
+          if (
+            (stackedTarget.type === 'folder' || stackedTarget.type === 'sub_menu') &&
+            stackedTarget.children &&
+            stackedTarget.children.length > 0
+          ) {
+            suppressedFolderRef.current = null;
+            submenuCooldownUntilRef.current = Date.now() + 260;
+            ignoreNextClickRef.current = true;
+            soundManager.playActionChime(true);
+            setMenuStack((prev) => [
+              ...prev,
+              {
+                title: stackedTarget.label,
+                icon: stackedTarget.icon || 'Folder',
+                color: stackedTarget.color,
+                items: stackedTarget.children!,
+                epicenter: dockEpicenter,
+                openedIndex: slotIdx,
+                decoSeed: createRandomDecoSeed(currentLevel.decoSeed),
+              },
+            ]);
+            setHoveredIndex(null);
+            return;
+          }
+          soundManager.playActionChime(true);
+          onSelectItem(stackedTarget);
+          close(true);
+          return;
+        }
+      }
+
       if (item.type === 'add_slot') {
         soundManager.playActionChime(true);
         if (onAddSlotRequest) {
@@ -851,10 +930,6 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
         }
         return;
       }
-
-      const slotIdx = activeItems.findIndex((it) => it.id === item.id);
-      const dockEpicenter =
-        slotIdx >= 0 ? getSlotCenterPosition(slotIdx) : { x: activeX, y: activeY };
 
       if ((item.type === 'folder' || item.type === 'sub_menu') && item.children && item.children.length > 0) {
         suppressedFolderRef.current = null;
@@ -965,6 +1040,11 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
       }
 
       const targetItem = activeItems[hoveredIndex];
+      // Pause dwell-to-open subfolder once user enters RDR scroll stack preview on this slot
+      if (stackedIndices[targetItem.id] !== undefined) {
+        return;
+      }
+
       const isFolder =
         (targetItem.type === 'folder' || targetItem.type === 'sub_menu') &&
         Array.isArray(targetItem.children) &&
@@ -999,6 +1079,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
     menuStack.length,
     settings.hoverToOpenSubfolder,
     settings.subfolderHoverDelayMs,
+    stackedIndices,
     handleItemClick,
   ]);
 
@@ -1065,11 +1146,95 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
   );
 
   const handleSectorSelect = useCallback(
-    (item: RadialItem) => {
-      handleItemClick(item, true);
+    (item: RadialItem, forceSubfolder: boolean = false) => {
+      handleItemClick(item, true, forceSubfolder);
     },
     [handleItemClick]
   );
+
+  // RDR2 Weapon Wheel Scroll Feature:
+  // - Hovering a stacked folder/submenu slot cycles through its children seamlessly
+  // - Hovering anywhere else cycles slot focus step-by-step around the wheel
+  useEffect(() => {
+    if (!isMounted || lifecyclePhase === 'closing') return;
+
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (lifecyclePhaseRef.current === 'closing' || activeItems.length === 0) return;
+
+      const rawDelta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      if (rawDelta === 0) return;
+      const scale = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 400 : 1;
+      const pxDelta = rawDelta * scale;
+
+      const now = performance.now();
+      const acc = wheelAccumRef.current;
+      if (now - acc.lastTime > 260 || (acc.accum !== 0 && Math.sign(pxDelta) !== Math.sign(acc.accum))) {
+        acc.accum = 0;
+      }
+      acc.lastTime = now;
+      acc.accum += pxDelta;
+
+      const threshold = 36;
+      if (Math.abs(acc.accum) < threshold) return;
+      const dir = acc.accum > 0 ? 1 : -1;
+      acc.accum = acc.accum % threshold;
+
+      const curHover = hoveredIndexRef.current;
+      const hoveredSlot = curHover !== null ? activeItems[curHover] : null;
+      const hasChildren =
+        hoveredSlot &&
+        (hoveredSlot.type === 'folder' || hoveredSlot.type === 'sub_menu') &&
+        Array.isArray(hoveredSlot.children) &&
+        hoveredSlot.children.length > 0;
+
+      if (hoveredSlot && hasChildren) {
+        if (subfolderHoverTimerRef.current) {
+          clearTimeout(subfolderHoverTimerRef.current);
+          subfolderHoverTimerRef.current = null;
+        }
+        setPendingFolderIndex(null);
+
+        const len = hoveredSlot.children!.length;
+        const curIdx = stackedIndicesRef.current[hoveredSlot.id];
+        let nextIdx: number;
+        if (curIdx === undefined) {
+          const prevMem = rememberedStackIndicesRef.current[hoveredSlot.id];
+          nextIdx =
+            prevMem !== undefined
+              ? ((prevMem % len) + len) % len
+              : dir > 0
+              ? 0
+              : len - 1;
+        } else {
+          nextIdx = (((curIdx + dir) % len) + len) % len;
+        }
+        rememberedStackIndicesRef.current[hoveredSlot.id] = nextIdx;
+        setStackedIndices((prev) => ({ ...prev, [hoveredSlot.id]: nextIdx }));
+        soundManager.playHoverTick(nextIdx);
+        return;
+      }
+
+      const count = activeItems.length;
+      const nextSlot =
+        curHover === null
+          ? dir > 0
+            ? 0
+            : count - 1
+          : (((curHover + dir) % count) + count) % count;
+
+      const supp = suppressedFolderRef.current;
+      if (supp && supp.depth === menuStack.length && nextSlot !== supp.slotIndex) {
+        suppressedFolderRef.current = null;
+      }
+      setHoveredIndex(nextSlot);
+    };
+
+    window.addEventListener('wheel', handleWheel, { passive: false });
+    return () => window.removeEventListener('wheel', handleWheel);
+  }, [isMounted, lifecyclePhase, activeItems, menuStack.length]);
 
   const handleSectorHover = useCallback(
     (idx: number) => {
@@ -1242,6 +1407,14 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
   if (!isMounted) return null;
 
   const currentHoveredItem = hoveredIndex !== null ? activeItems[hoveredIndex] : null;
+  const hoveredStackedInfo = currentHoveredItem ? getStackedChildInfo(currentHoveredItem) : null;
+  const displayHoveredItem = hoveredStackedInfo ? hoveredStackedInfo.child : currentHoveredItem;
+  const hoveredHasStack = Boolean(
+    currentHoveredItem &&
+      (currentHoveredItem.type === 'folder' || currentHoveredItem.type === 'sub_menu') &&
+      Array.isArray(currentHoveredItem.children) &&
+      currentHoveredItem.children.length > 0
+  );
   const isClosing = lifecyclePhase === 'closing';
   const nodeR = isSubMenu
     ? isDualRing
@@ -2223,6 +2396,12 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                     )
                     .map(({ item, slotIdx }) => {
                       const isOuter = slotIdx >= 8;
+                      const stackInfo = getStackedChildInfo(item);
+                      const hasStack = Boolean(
+                        (item.type === 'folder' || item.type === 'sub_menu') &&
+                          Array.isArray(item.children) &&
+                          item.children.length > 0
+                      );
                       return (
                         <ArcaneSigilNode
                           key={isOuter ? `outer-${item.id}` : `inner-${item.id}`}
@@ -2250,6 +2429,10 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                           arcaneBright={activeBright}
                           glowIntensity={ARCANE_CIRCLE_CONFIG.glowIntensity}
                           glowGradientId="arcane-node-glow-grad"
+                          stackedChild={stackInfo?.child}
+                          stackedIndex={stackInfo?.index}
+                          stackedTotal={stackInfo?.total ?? (item.children?.length || 0)}
+                          hasStackChildren={hasStack}
                           onSelect={handleSectorSelect}
                           onHover={handleSectorHover}
                         />
@@ -2262,36 +2445,48 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                   .sort((a, b) =>
                     a.index === hoveredIndex ? 1 : b.index === hoveredIndex ? -1 : a.index - b.index
                   )
-                  .map(({ item, index }) => (
-                    <ArcaneSigilNode
-                      key={item.id}
-                      item={item}
-                      index={index}
-                      totalSectors={activeItems.length}
-                      innerRadius={geom.hubR}
-                      outerRadius={geom.outerR}
-                      centerX={svgCenter}
-                      centerY={svgCenter}
-                      isHovered={hoveredIndex === index}
-                      themeAccent={activeAccent}
-                      themeSectorNormal={activeSectorNormal}
-                      themeSectorHover={activeSectorHover}
-                      themeSectorActive={activeSectorActive}
-                      textColor={theme.textHex}
-                      showDirectionHints={settings.showDirectionHints ?? true}
-                      reducedMotion={isReducedMotion}
-                      isDualRing={false}
-                      nodeOrbitRadius={geom.nodeOrbitSingleR}
-                      nodeRadius={nodeR}
-                      hubRadius={geom.hubR}
-                      arcaneAccent={activeAccent}
-                      arcaneBright={activeBright}
-                      glowIntensity={ARCANE_CIRCLE_CONFIG.glowIntensity}
-                      glowGradientId="arcane-node-glow-grad"
-                      onSelect={handleSectorSelect}
-                      onHover={handleSectorHover}
-                    />
-                  ))
+                  .map(({ item, index }) => {
+                    const stackInfo = getStackedChildInfo(item);
+                    const hasStack = Boolean(
+                      (item.type === 'folder' || item.type === 'sub_menu') &&
+                        Array.isArray(item.children) &&
+                        item.children.length > 0
+                    );
+                    return (
+                      <ArcaneSigilNode
+                        key={item.id}
+                        item={item}
+                        index={index}
+                        totalSectors={activeItems.length}
+                        innerRadius={geom.hubR}
+                        outerRadius={geom.outerR}
+                        centerX={svgCenter}
+                        centerY={svgCenter}
+                        isHovered={hoveredIndex === index}
+                        themeAccent={activeAccent}
+                        themeSectorNormal={activeSectorNormal}
+                        themeSectorHover={activeSectorHover}
+                        themeSectorActive={activeSectorActive}
+                        textColor={theme.textHex}
+                        showDirectionHints={settings.showDirectionHints ?? true}
+                        reducedMotion={isReducedMotion}
+                        isDualRing={false}
+                        nodeOrbitRadius={geom.nodeOrbitSingleR}
+                        nodeRadius={nodeR}
+                        hubRadius={geom.hubR}
+                        arcaneAccent={activeAccent}
+                        arcaneBright={activeBright}
+                        glowIntensity={ARCANE_CIRCLE_CONFIG.glowIntensity}
+                        glowGradientId="arcane-node-glow-grad"
+                        stackedChild={stackInfo?.child}
+                        stackedIndex={stackInfo?.index}
+                        stackedTotal={stackInfo?.total ?? (item.children?.length || 0)}
+                        hasStackChildren={hasStack}
+                        onSelect={handleSectorSelect}
+                        onHover={handleSectorHover}
+                      />
+                    );
+                  })
               )}
             </g>
           </svg>
@@ -2372,29 +2567,43 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
             />
           </div>
 
-          {currentHoveredItem ? (
+          {displayHoveredItem ? (
             <div className="relative z-10 flex flex-col items-center justify-center text-center px-1.5 select-none">
               <DynamicIcon
-                name={currentHoveredItem.icon || (currentHoveredItem.type === 'folder' ? 'Folder' : 'Circle')}
-                size={Math.max(13, Math.round(17 * hubScale))}
+                name={displayHoveredItem.icon || (displayHoveredItem.type === 'folder' ? 'Folder' : 'Circle')}
+                size={Math.max(13, Math.round(16 * hubScale))}
                 className="mb-0.5 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]"
                 color={mixHex(activeHighlight, '#ffffff', 0.4)}
               />
               <span
                 className="font-bold text-white tracking-tight line-clamp-1"
                 style={{
-                  fontSize: `${Math.max(9, Math.min(14.5, 10.8 * hubScale)).toFixed(1)}px`,
+                  fontSize: `${Math.max(9, Math.min(14.5, 10.6 * hubScale)).toFixed(1)}px`,
                   maxWidth: `${Math.round(hubDiameter * 0.84)}px`,
                   textShadow:
                     '0 1px 2px rgba(0,0,0,0.98), 0 0 6px rgba(0,0,0,0.95), 0 0 12px rgba(0,0,0,0.88)',
                 }}
               >
-                {currentHoveredItem.label}
+                {displayHoveredItem.label}
               </span>
+              {hoveredStackedInfo && (
+                <span
+                  className="font-mono font-bold tabular-nums px-1.5 py-[0.5px] mt-0.5 rounded-full border"
+                  style={{
+                    fontSize: `${Math.max(7.2, Math.min(10.5, 8.2 * hubScale)).toFixed(1)}px`,
+                    color: '#ffffff',
+                    backgroundColor: 'rgba(4, 6, 12, 0.86)',
+                    borderColor: hexToRgba(activeHighlight, 0.62),
+                    textShadow: '0 1px 2px rgba(0,0,0,0.98)',
+                  }}
+                >
+                  {`‹ ${hoveredStackedInfo.index + 1}/${hoveredStackedInfo.total} ›`}
+                </span>
+              )}
               <span
                 className="font-mono font-semibold mt-0.5 flex items-center gap-0.5"
                 style={{
-                  fontSize: `${Math.max(7.4, Math.min(11.5, 8.6 * hubScale)).toFixed(1)}px`,
+                  fontSize: `${Math.max(7.2, Math.min(11, 8.3 * hubScale)).toFixed(1)}px`,
                   color: mixHex(activeHighlight, '#ffffff', 0.65),
                   textShadow:
                     '0 1px 2px rgba(0,0,0,0.98), 0 0 6px rgba(0,0,0,0.95)',
@@ -2402,12 +2611,18 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
               >
                 <MousePointerClick
                   style={{
-                    width: `${Math.max(8, Math.round(10 * hubScale))}px`,
-                    height: `${Math.max(8, Math.round(10 * hubScale))}px`,
+                    width: `${Math.max(8, Math.round(9.5 * hubScale))}px`,
+                    height: `${Math.max(8, Math.round(9.5 * hubScale))}px`,
                   }}
                   className="inline"
                 />{' '}
-                {pendingFolderIndex === hoveredIndex ? 'Hold to open...' : 'Click to open'}
+                {hoveredStackedInfo
+                  ? 'Click · Scroll ↕'
+                  : pendingFolderIndex === hoveredIndex
+                  ? 'Hold · Scroll ↕'
+                  : hoveredHasStack
+                  ? 'Click · Scroll ↕'
+                  : 'Click to open'}
               </span>
             </div>
           ) : isSubMenu ? (
@@ -2523,7 +2738,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
           className="absolute -bottom-9 left-1/2 -translate-x-1/2 whitespace-nowrap px-3.5 py-1 bg-[#07070c]/90 border rounded-full text-[11px] text-zinc-300 flex items-center gap-2 pointer-events-none select-none"
           style={{ borderColor: hexToRgba(activeAccent, 0.42) }}
         >
-          <span className="font-medium text-zinc-200">Hold &amp; Flick or Click Node</span>
+          <span className="font-medium text-zinc-200">Hold &amp; Flick, Scroll ↕ Stack, or Click</span>
           <span className="text-zinc-500 font-mono text-[10px]">[Esc]</span>
         </div>
       </div>
@@ -2564,7 +2779,9 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                   {secondaryTooltip.item.label}
                 </h4>
                 <span className="text-[10px] text-zinc-400 font-mono mt-0.5 block">
-                  {secondaryTooltip.item.type === 'folder'
+                  {secondaryTooltip.stackInfo
+                    ? secondaryTooltip.stackInfo
+                    : secondaryTooltip.item.type === 'folder'
                     ? `Folder · ${secondaryTooltip.item.children?.length || 0} suboptions`
                     : secondaryTooltip.item.type === 'file'
                     ? 'Custom Document'
@@ -2623,13 +2840,15 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
 
           <div className="text-zinc-300 flex items-center gap-2">
             <MousePointerClick className="w-3.5 h-3.5 shrink-0" style={{ color: activeBright }} />
-            {currentHoveredItem ? (
+            {displayHoveredItem ? (
               <span>
-                <strong className="text-white">{currentHoveredItem.label}</strong>
-                {currentHoveredItem.type === 'folder'
-                  ? ' — Click to open folder suboptions'
-                  : currentHoveredItem.description
-                  ? ` — ${currentHoveredItem.description}`
+                <strong className="text-white">{displayHoveredItem.label}</strong>
+                {hoveredStackedInfo
+                  ? ` — Stacked ${hoveredStackedInfo.index + 1}/${hoveredStackedInfo.total} · Scroll ↕ or Click to run`
+                  : displayHoveredItem.type === 'folder'
+                  ? ' — Scroll ↕ to cycle items or Click to open subfolder'
+                  : displayHoveredItem.description
+                  ? ` — ${displayHoveredItem.description}`
                   : ' — Click to select'}
               </span>
             ) : isSubMenu ? (
