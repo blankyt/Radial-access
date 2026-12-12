@@ -1,7 +1,8 @@
 import React from 'react';
-import { RadialItem } from '../../types/radial';
+import { RadialItem, RadialWheelStyle } from '../../types/radial';
 import { polarToCartesian } from '../../utils/radialMath';
-import { hexToRgba, mixHex } from '../../utils/themeConfig';
+import { chamferedOctagonPathD, gearCirclePathD } from '../../utils/arcaneGeometry';
+import { hexToRgba, mixHex, normalizeWheelStyle } from '../../utils/themeConfig';
 import { DynamicIcon } from '../common/DynamicIcon';
 
 export interface RadialSectorProps {
@@ -30,6 +31,8 @@ export interface RadialSectorProps {
   arcaneBright?: string;
   glowIntensity?: number;
   glowGradientId?: string;
+  /** Visual architecture style */
+  wheelStyle?: RadialWheelStyle;
   /** RDR-style stacked slot preview props */
   stackedChild?: RadialItem;
   stackedIndex?: number;
@@ -63,6 +66,7 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
   arcaneBright,
   glowIntensity = 0.72,
   glowGradientId = 'arcane-node-glow-grad',
+  wheelStyle = 'arcana',
   stackedChild,
   stackedIndex,
   stackedTotal = 0,
@@ -70,6 +74,7 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
   onSelect,
   onHover,
 }) => {
+  const styleId = normalizeWheelStyle(wheelStyle);
   const sectorsInRing = isDualRing ? 8 : Math.max(1, totalSectors);
   const sectorIndexInRing = isDualRing ? index % 8 : index;
   const sectorSpan = 360 / sectorsInRing;
@@ -170,25 +175,29 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
             strokeLinecap="round"
             className={reducedMotion ? '' : 'arcane-beam-draw'}
           />
-          {/* Delicate twin harmonic arcs */}
-          <path
-            d={`M ${beamStart.x} ${beamStart.y} Q ${arcCtrlA.x} ${arcCtrlA.y} ${beamEnd.x} ${beamEnd.y}`}
-            fill="none"
-            pathLength={100}
-            stroke={activeBright}
-            strokeOpacity={0.86}
-            strokeWidth={0.95}
-            className={reducedMotion ? '' : 'arcane-beam-draw'}
-          />
-          <path
-            d={`M ${beamStart.x} ${beamStart.y} Q ${arcCtrlB.x} ${arcCtrlB.y} ${beamEnd.x} ${beamEnd.y}`}
-            fill="none"
-            pathLength={100}
-            stroke={activeAccent}
-            strokeOpacity={0.68}
-            strokeWidth={0.8}
-            className={reducedMotion ? '' : 'arcane-beam-draw'}
-          />
+          {/* Twin harmonic arcs for Arcana / Soulslike */}
+          {(styleId === 'arcana' || styleId === 'soulslike') && (
+            <>
+              <path
+                d={`M ${beamStart.x} ${beamStart.y} Q ${arcCtrlA.x} ${arcCtrlA.y} ${beamEnd.x} ${beamEnd.y}`}
+                fill="none"
+                pathLength={100}
+                stroke={activeBright}
+                strokeOpacity={0.86}
+                strokeWidth={0.95}
+                className={reducedMotion ? '' : 'arcane-beam-draw'}
+              />
+              <path
+                d={`M ${beamStart.x} ${beamStart.y} Q ${arcCtrlB.x} ${arcCtrlB.y} ${beamEnd.x} ${beamEnd.y}`}
+                fill="none"
+                pathLength={100}
+                stroke={activeAccent}
+                strokeOpacity={0.68}
+                strokeWidth={0.8}
+                className={reducedMotion ? '' : 'arcane-beam-draw'}
+              />
+            </>
+          )}
         </g>
       )}
 
@@ -235,44 +244,178 @@ const ArcaneSigilNodeBase: React.FC<RadialSectorProps> = ({
           {/* Hit target cushion */}
           <circle cx={0} cy={0} r={rNode + 6} fill="transparent" />
 
-          {/* Outer Sigil Circle */}
-          <circle
-            cx={0}
-            cy={0}
-            r={rNode}
-            fill={isHovered ? themeSectorHover || 'rgba(18, 8, 28, 0.98)' : themeSectorNormal || 'rgba(3, 3, 6, 0.97)'}
-            stroke={isHovered ? mixHex(activeBright, '#ffffff', 0.28) : idleStroke}
-            strokeWidth={isHovered ? 2.25 : isAddSlot ? 1.1 : 1.3}
-            strokeDasharray={isAddSlot && !isHovered ? '3.5 2.5' : undefined}
-            className={reducedMotion ? '' : 'transition-[fill,stroke,stroke-width] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]'}
-          />
-
-          {/* Subtle Inner Theme Aura Sheen (extra vibrant on hover) */}
-          <circle
-            cx={0}
-            cy={0}
-            r={Math.max(2, rNode - 1.5)}
-            fill={activeAccent}
-            fillOpacity={isHovered ? 0.22 : 0.04}
-            className="pointer-events-none"
-          />
-
-          {/* Inner Glyph Border Ring + Cardinal Sigil Ticks */}
-          <circle
-            cx={0}
-            cy={0}
-            r={innerRingR}
-            fill="none"
-            stroke={isHovered ? activeBright : hexToRgba(activeBright, 0.34)}
-            strokeWidth={isHovered ? 1.05 : 0.85}
-            strokeDasharray="2.4 2.2"
-          />
-
-          {/* 4 Engraved Cardinal Micro-Marks on the Inner Glyph Border */}
-          <line x1={0} y1={-(rNode + 1.5)} x2={0} y2={-(rNode - 2.2)} stroke={isHovered ? activeHighlight : hexToRgba(brightSilver, 0.48)} strokeWidth={1} />
-          <line x1={0} y1={rNode - 2.2} x2={0} y2={rNode + 1.5} stroke={isHovered ? activeHighlight : hexToRgba(brightSilver, 0.48)} strokeWidth={1} />
-          <line x1={-(rNode + 1.5)} y1={0} x2={-(rNode - 2.2)} y2={0} stroke={isHovered ? activeHighlight : hexToRgba(brightSilver, 0.48)} strokeWidth={1} />
-          <line x1={rNode - 2.2} y1={0} x2={rNode + 1.5} y2={0} stroke={isHovered ? activeHighlight : hexToRgba(brightSilver, 0.48)} strokeWidth={1} />
+          {/* Style-specific Outer Node Frame */}
+          {styleId === 'futuristic' ? (
+            <>
+              <path
+                d={chamferedOctagonPathD(0, 0, rNode * 1.04, 22.5)}
+                fill={isHovered ? themeSectorHover || 'rgba(18, 8, 28, 0.98)' : themeSectorNormal || 'rgba(3, 3, 6, 0.97)'}
+                stroke={isHovered ? mixHex(activeBright, '#ffffff', 0.28) : idleStroke}
+                strokeWidth={isHovered ? 2.15 : isAddSlot ? 1.1 : 1.3}
+                strokeDasharray={isAddSlot && !isHovered ? '3.5 2.5' : undefined}
+                className={reducedMotion ? '' : 'transition-[fill,stroke,stroke-width] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]'}
+              />
+              <path
+                d={chamferedOctagonPathD(0, 0, innerRingR * 1.02, 22.5)}
+                fill={activeAccent}
+                fillOpacity={isHovered ? 0.2 : 0.04}
+                stroke={isHovered ? activeBright : hexToRgba(activeBright, 0.36)}
+                strokeWidth={isHovered ? 0.95 : 0.7}
+                className="pointer-events-none"
+              />
+              {/* 4 Corner HUD Target Lock-on Brackets */}
+              {[0, 90, 180, 270].map((deg) => {
+                const br = rNode + 2.4;
+                return (
+                  <path
+                    key={deg}
+                    d={`M ${-br * 0.36} ${-br} L ${-br} ${-br} L ${-br} ${-br * 0.36}`}
+                    transform={`rotate(${deg})`}
+                    fill="none"
+                    stroke={isHovered ? activeHighlight : hexToRgba(activeBright, 0.5)}
+                    strokeWidth={isHovered ? 1.4 : 0.9}
+                    strokeLinecap="square"
+                    className="pointer-events-none"
+                  />
+                );
+              })}
+            </>
+          ) : styleId === 'steampunk' ? (
+            <>
+              {/* Notched Clockwork Cog Bezel */}
+              <path
+                d={gearCirclePathD(0, 0, rNode + 2.2, rNode - 0.6, 12, 15)}
+                fill={isHovered ? themeSectorHover || 'rgba(18, 8, 28, 0.98)' : themeSectorNormal || 'rgba(3, 3, 6, 0.97)'}
+                stroke={isHovered ? mixHex(activeBright, '#ffffff', 0.28) : idleStroke}
+                strokeWidth={isHovered ? 1.85 : isAddSlot ? 1.05 : 1.25}
+                strokeLinejoin="round"
+                className={reducedMotion ? '' : 'transition-[fill,stroke,stroke-width] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]'}
+              />
+              <circle
+                cx={0}
+                cy={0}
+                r={Math.max(2, rNode - 2.4)}
+                fill={activeAccent}
+                fillOpacity={isHovered ? 0.22 : 0.05}
+                stroke={isHovered ? activeBright : hexToRgba(activeBright, 0.44)}
+                strokeWidth={0.95}
+                className="pointer-events-none"
+              />
+              {/* 4 Diagonal Brass Rivet Studs */}
+              {[45, 135, 225, 315].map((deg) => {
+                const rad = (deg * Math.PI) / 180;
+                const rr = rNode - 1.6;
+                return (
+                  <circle
+                    key={deg}
+                    cx={Math.cos(rad) * rr}
+                    cy={Math.sin(rad) * rr}
+                    r={Math.max(0.95, rNode * 0.055)}
+                    fill={isHovered ? activeHighlight : brightSilver}
+                    opacity={isHovered ? 0.95 : 0.72}
+                    className="pointer-events-none"
+                  />
+                );
+              })}
+            </>
+          ) : styleId === 'minimalistic' ? (
+            <>
+              <circle
+                cx={0}
+                cy={0}
+                r={rNode}
+                fill={isHovered ? themeSectorHover || 'rgba(18, 8, 28, 0.98)' : themeSectorNormal || 'rgba(3, 3, 6, 0.97)'}
+                stroke={isHovered ? mixHex(activeBright, '#ffffff', 0.28) : idleStroke}
+                strokeWidth={isHovered ? 2.0 : isAddSlot ? 1.0 : 1.15}
+                strokeDasharray={isAddSlot && !isHovered ? '3.5 2.5' : undefined}
+                className={reducedMotion ? '' : 'transition-[fill,stroke,stroke-width] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]'}
+              />
+              <circle
+                cx={0}
+                cy={0}
+                r={Math.max(2, rNode - 1.5)}
+                fill={activeAccent}
+                fillOpacity={isHovered ? 0.18 : 0.025}
+                className="pointer-events-none"
+              />
+            </>
+          ) : styleId === 'soulslike' ? (
+            <>
+              <circle
+                cx={0}
+                cy={0}
+                r={rNode}
+                fill={isHovered ? themeSectorHover || 'rgba(18, 8, 28, 0.98)' : themeSectorNormal || 'rgba(3, 3, 6, 0.97)'}
+                stroke={isHovered ? mixHex(activeBright, '#ffffff', 0.28) : idleStroke}
+                strokeWidth={isHovered ? 2.25 : isAddSlot ? 1.1 : 1.4}
+                strokeDasharray={isAddSlot && !isHovered ? '3.5 2.5' : undefined}
+                className={reducedMotion ? '' : 'transition-[fill,stroke,stroke-width] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]'}
+              />
+              <circle
+                cx={0}
+                cy={0}
+                r={Math.max(2, rNode - 1.5)}
+                fill={activeAccent}
+                fillOpacity={isHovered ? 0.22 : 0.04}
+                className="pointer-events-none"
+              />
+              <circle
+                cx={0}
+                cy={0}
+                r={innerRingR}
+                fill="none"
+                stroke={isHovered ? activeBright : hexToRgba(activeBright, 0.42)}
+                strokeWidth={0.95}
+              />
+              {/* 4 Gothic Cardinal Diamond Spurs */}
+              {[0, 90, 180, 270].map((deg) => (
+                <path
+                  key={deg}
+                  d={`M 0 ${-(rNode + 3.8)} L 2.2 ${-rNode} L 0 ${-(rNode - 2.6)} L -2.2 ${-rNode} Z`}
+                  transform={`rotate(${deg})`}
+                  fill="rgba(4, 4, 8, 0.96)"
+                  stroke={isHovered ? activeHighlight : hexToRgba(brightSilver, 0.72)}
+                  strokeWidth={0.95}
+                  className="pointer-events-none"
+                />
+              ))}
+            </>
+          ) : (
+            <>
+              {/* Arcana: Outer Sigil Circle + Dashed Inner Border + Engraved Cardinal Marks */}
+              <circle
+                cx={0}
+                cy={0}
+                r={rNode}
+                fill={isHovered ? themeSectorHover || 'rgba(18, 8, 28, 0.98)' : themeSectorNormal || 'rgba(3, 3, 6, 0.97)'}
+                stroke={isHovered ? mixHex(activeBright, '#ffffff', 0.28) : idleStroke}
+                strokeWidth={isHovered ? 2.25 : isAddSlot ? 1.1 : 1.3}
+                strokeDasharray={isAddSlot && !isHovered ? '3.5 2.5' : undefined}
+                className={reducedMotion ? '' : 'transition-[fill,stroke,stroke-width] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]'}
+              />
+              <circle
+                cx={0}
+                cy={0}
+                r={Math.max(2, rNode - 1.5)}
+                fill={activeAccent}
+                fillOpacity={isHovered ? 0.22 : 0.04}
+                className="pointer-events-none"
+              />
+              <circle
+                cx={0}
+                cy={0}
+                r={innerRingR}
+                fill="none"
+                stroke={isHovered ? activeBright : hexToRgba(activeBright, 0.34)}
+                strokeWidth={isHovered ? 1.05 : 0.85}
+                strokeDasharray="2.4 2.2"
+              />
+              <line x1={0} y1={-(rNode + 1.5)} x2={0} y2={-(rNode - 2.2)} stroke={isHovered ? activeHighlight : hexToRgba(brightSilver, 0.48)} strokeWidth={1} />
+              <line x1={0} y1={rNode - 2.2} x2={0} y2={rNode + 1.5} stroke={isHovered ? activeHighlight : hexToRgba(brightSilver, 0.48)} strokeWidth={1} />
+              <line x1={-(rNode + 1.5)} y1={0} x2={-(rNode - 2.2)} y2={0} stroke={isHovered ? activeHighlight : hexToRgba(brightSilver, 0.48)} strokeWidth={1} />
+              <line x1={rNode - 2.2} y1={0} x2={rNode + 1.5} y2={0} stroke={isHovered ? activeHighlight : hexToRgba(brightSilver, 0.48)} strokeWidth={1} />
+            </>
+          )}
 
           {/* Folder orbital pips on top-left rim (idle/folder mode) */}
           {isFolder && !isStackActive && (

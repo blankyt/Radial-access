@@ -1,4 +1,4 @@
-import { RadialTheme } from '../types/radial';
+import { RadialTheme, RadialWheelStyle } from '../types/radial';
 
 export interface ThemeColors {
   name: string;
@@ -385,4 +385,58 @@ export function normalizeThemeId(raw?: string): RadialTheme {
     return clean as RadialTheme;
   }
   return LEGACY_THEME_MAP[clean] || 'solar_grimoire';
+}
+
+export interface WheelStylePreset {
+  id: RadialWheelStyle;
+  name: string;
+  tagline: string;
+  desc: string;
+}
+
+export const WHEEL_STYLE_PRESETS: readonly WheelStylePreset[] = [
+  {
+    id: 'arcana',
+    name: 'Arcana',
+    tagline: 'Occult Grimoire',
+    desc: 'Ornate Elder Futhark runes, sacred octagram, satellites & off-center magic circles',
+  },
+  {
+    id: 'minimalistic',
+    name: 'Minimalistic',
+    tagline: 'Pure Precision',
+    desc: 'Ultra-clean OLED rings, razor hairline guides & zero visual clutter',
+  },
+  {
+    id: 'soulslike',
+    name: 'Soulslike',
+    tagline: 'Cathedral Covenant',
+    desc: 'Gothic pointed arches, barbed iron thorns, solemn Roman crests & ember core',
+  },
+  {
+    id: 'steampunk',
+    name: 'Steampunk',
+    tagline: 'Clockwork Astrolabe',
+    desc: 'Interlocking cogwheel teeth, riveted bezels, vernier ticks & escapement gears',
+  },
+  {
+    id: 'futuristic',
+    name: 'Futuristic',
+    tagline: 'Orbital HUD',
+    desc: 'Segmented targeting arcs, chamfered hex nodes, corner lock-ons & telemetry',
+  },
+];
+
+export function normalizeWheelStyle(raw?: string): RadialWheelStyle {
+  const clean = (raw || '').trim().toLowerCase();
+  if (
+    clean === 'arcana' ||
+    clean === 'minimalistic' ||
+    clean === 'soulslike' ||
+    clean === 'steampunk' ||
+    clean === 'futuristic'
+  ) {
+    return clean;
+  }
+  return 'arcana';
 }

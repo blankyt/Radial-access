@@ -35,7 +35,8 @@ try:
     from PyQt6.QtCore import Qt, QPoint, QPointF, QRectF, QTimer, pyqtSignal, QObject, QSize
     from PyQt6.QtGui import (
         QPainter, QPainterPath, QColor, QPen, QBrush, QFont, QPolygonF,
-        QCursor, QIcon, QPixmap, QLinearGradient, QRadialGradient, QFontMetrics
+        QCursor, QIcon, QPixmap, QLinearGradient, QRadialGradient, QFontMetrics,
+        QTransform
     )
     from PyQt6.QtWidgets import (
         QApplication, QWidget, QSystemTrayIcon, QMenu, QMessageBox, QDialog,
@@ -281,6 +282,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "inner_radius": 56,
         "center_deadzone": 44,
         "fps_limit": 60,
+        "wheel_style": "arcana",
         "theme": {
             "name": "Solar Grimoire & Lapis Lazuli",
             "background": "#000000",
@@ -903,6 +905,49 @@ def resolve_theme_name(raw_name: str) -> str:
     return "Solar Grimoire & Lapis Lazuli"
 
 
+WHEEL_STYLE_PRESETS: List[Dict[str, str]] = [
+    {
+        "id": "arcana",
+        "name": "Arcana",
+        "tag": "Occult Seal",
+        "desc": "Elder Futhark runes, sacred octagram lotus & asymmetric satellite sigils",
+    },
+    {
+        "id": "minimalistic",
+        "name": "Minimalistic",
+        "tag": "Clean OLED",
+        "desc": "Pure razor-thin concentric rings with zero decorative clutter",
+    },
+    {
+        "id": "soulslike",
+        "name": "Soulslike",
+        "tag": "Dark Fantasy",
+        "desc": "Spiked gothic cathedral ironwork, pointed lancet arches & covenant crest",
+    },
+    {
+        "id": "steampunk",
+        "name": "Steampunk",
+        "tag": "Clockwork",
+        "desc": "Interlocking spur gears, riveted brass bezels & mechanical pinions",
+    },
+    {
+        "id": "futuristic",
+        "name": "Futuristic",
+        "tag": "Orbital HUD",
+        "desc": "Segmented telemetry arcs, chamfered octagons & azimuth readouts",
+    },
+]
+
+_VALID_WHEEL_STYLES = {s["id"] for s in WHEEL_STYLE_PRESETS}
+
+
+def resolve_wheel_style(raw_style: Any) -> str:
+    clean = str(raw_style or "").strip().lower()
+    if clean in _VALID_WHEEL_STYLES:
+        return clean
+    return "arcana"
+
+
 
 # ============================================================================
 # MEMORY MANAGEMENT HELPERS
@@ -1366,6 +1411,68 @@ def _mix_qcolor(c1: QColor, c2: QColor, t: float) -> QColor:
 _GLYPH_DEFS_BY_ID: Dict[str, Dict[str, Any]] = {
     g["id"]: g for g in (ELDER_FUTHARK_DEFS + ALCHEMICAL_DEFS)
 }
+
+
+def _build_gear_qpath(outer_r: float, tooth_depth: float, teeth: int) -> QPainterPath:
+    """Builds a crisp closed spur gear perimeter QPainterPath around origin (0,0)."""
+    path = QPainterPath()
+    inner_r = max(2.0, outer_r - tooth_depth)
+    step = (2.0 * math.pi) / max(4, teeth)
+    pts: List[QPointF] = []
+    for i in range(max(4, teeth)):
+        base = i * step - math.pi / 2.0
+        a0 = base + step * 0.14
+        a1 = base + step * 0.34
+        a2 = base + step * 0.60
+        a3 = base + step * 0.80
+        pts.append(QPointF(inner_r * math.cos(a0), inner_r * math.sin(a0)))
+        pts.append(QPointF(outer_r * math.cos(a1), outer_r * math.sin(a1)))
+        pts.append(QPointF(outer_r * math.cos(a2), outer_r * math.sin(a2)))
+        pts.append(QPointF(inner_r * math.cos(a3), inner_r * math.sin(a3)))
+    if pts:
+        path.moveTo(pts[0])
+        for p in pts[1:]:
+            path.lineTo(p)
+        path.closeSubpath()
+    return path
+
+
+def _build_chamfer_oct_qpath(radius: float, chamfer_ratio: float = 0.34) -> QPainterPath:
+    """Builds a symmetrical chamfered octagon perimeter QPainterPath around origin (0,0)."""
+    r = max(2.0, radius)
+    d = r * (1.0 - max(0.12, min(0.46, chamfer_ratio)))
+    coords = [
+        (-d, -r), (d, -r),
+        (r, -d), (r, d),
+        (d, r), (-d, r),
+        (-r, d), (-r, -d),
+    ]
+    path = QPainterPath()
+    path.moveTo(coords[0][0], coords[0][1])
+    for x, y in coords[1:]:
+        path.lineTo(x, y)
+    path.closeSubpath()
+    return path
+
+
+def _build_gothic_thorn_qpath(radius: float, spikes: int, spike_depth: float) -> QPainterPath:
+    """Builds a dark-fantasy spiked gothic thorn ring QPainterPath around origin (0,0)."""
+    path = QPainterPath()
+    valley_r = max(2.0, radius - spike_depth)
+    step = (2.0 * math.pi) / max(4, spikes)
+    pts: List[QPointF] = []
+    for i in range(max(4, spikes)):
+        base = i * step - math.pi / 2.0
+        pts.append(QPointF(valley_r * math.cos(base), valley_r * math.sin(base)))
+        tip_ang = base + step * 0.5
+        pts.append(QPointF(radius * math.cos(tip_ang), radius * math.sin(tip_ang)))
+    if pts:
+        path.moveTo(pts[0])
+        for p in pts[1:]:
+            path.lineTo(p)
+        path.closeSubpath()
+    return path
+
 
 DECO_MAX_CIRCLES = 8
 
@@ -1976,6 +2083,122 @@ class RadialMenuWidget(QWidget):
             roman_font = QFont("Georgia", roman_pt, QFont.Weight.DemiBold)
         roman_font.setBold(True)
 
+        mono_pt = max(6, min(10, int(round(wheel_r * 0.032))))
+        unit_mono_font = QFont("Consolas", mono_pt, QFont.Weight.Bold)
+
+        # Steampunk cached clockwork geometry
+        gear_outer_path = _build_gear_qpath(outer_r + max(2.2, wheel_r * 0.014), max(4.2, wheel_r * 0.025), 36)
+        gear_middle_path = _build_gear_qpath(middle_outer_r, max(4.0, wheel_r * 0.022), 24)
+        gear_inner_hub_path = _build_gear_qpath(inner_geom_r, max(3.6, wheel_r * 0.020), 16)
+        gear_sat_path = _build_gear_qpath(sat_r * 1.02, max(2.0, sat_r * 0.24), 10)
+        rivet_r = (outer_r + outer_inner_r) / 2.0
+        gear_rivets = [
+            QPointF(rivet_r * math.cos(math.radians(i * 30.0 - 90.0)), rivet_r * math.sin(math.radians(i * 30.0 - 90.0)))
+            for i in range(12)
+        ]
+        gear_spokes_path = QPainterPath()
+        for deg in (45.0, 135.0, 225.0, 315.0):
+            r_ang = math.radians(deg - 90.0)
+            r_in_sp = hub_collar_r + 1.5
+            r_out_sp = inner_geom_r - max(4.0, wheel_r * 0.024)
+            gear_spokes_path.moveTo(r_in_sp * math.cos(r_ang), r_in_sp * math.sin(r_ang))
+            gear_spokes_path.lineTo(r_out_sp * math.cos(r_ang), r_out_sp * math.sin(r_ang))
+
+        # Soulslike cached gothic cathedral geometry
+        gothic_thorn_outer_path = _build_gothic_thorn_qpath(outer_r + max(2.0, wheel_r * 0.012), 16, max(5.2, wheel_r * 0.028))
+        gothic_arches_path = QPainterPath()
+        arch_base_r = inner_geom_r * 0.86
+        arch_tip_r = middle_inner_r * 0.99
+        for i in range(8):
+            a_mid = math.radians(i * 45.0 - 90.0)
+            a_l = math.radians(i * 45.0 - 19.0 - 90.0)
+            a_r = math.radians(i * 45.0 + 19.0 - 90.0)
+            p_l = QPointF(arch_base_r * math.cos(a_l), arch_base_r * math.sin(a_l))
+            p_r = QPointF(arch_base_r * math.cos(a_r), arch_base_r * math.sin(a_r))
+            p_tip = QPointF(arch_tip_r * math.cos(a_mid), arch_tip_r * math.sin(a_mid))
+            ctrl_l = QPointF((arch_tip_r * 0.90) * math.cos(a_mid - 0.14), (arch_tip_r * 0.90) * math.sin(a_mid - 0.14))
+            ctrl_r = QPointF((arch_tip_r * 0.90) * math.cos(a_mid + 0.14), (arch_tip_r * 0.90) * math.sin(a_mid + 0.14))
+            gothic_arches_path.moveTo(p_l)
+            gothic_arches_path.quadTo(ctrl_l, p_tip)
+            gothic_arches_path.quadTo(ctrl_r, p_r)
+
+        gothic_tracery_oct_path = QPainterPath()
+        oct_r = middle_outer_r * 0.97
+        for i in range(8):
+            a = math.radians(i * 45.0 - 90.0)
+            pt = QPointF(oct_r * math.cos(a), oct_r * math.sin(a))
+            if i == 0:
+                gothic_tracery_oct_path.moveTo(pt)
+            else:
+                gothic_tracery_oct_path.lineTo(pt)
+        gothic_tracery_oct_path.closeSubpath()
+
+        gothic_tracery_diamond_path = QPainterPath()
+        for i in range(8):
+            a = math.radians(i * 45.0 + 22.5 - 90.0)
+            pt = QPointF((middle_inner_r * 0.98) * math.cos(a), (middle_inner_r * 0.98) * math.sin(a))
+            if i == 0:
+                gothic_tracery_diamond_path.moveTo(pt)
+            else:
+                gothic_tracery_diamond_path.lineTo(pt)
+        gothic_tracery_diamond_path.closeSubpath()
+
+        # Futuristic cached orbital HUD geometry
+        futuristic_outer_arcs_path = QPainterPath()
+        f_out_rect = QRectF(-outer_r, -outer_r, outer_r * 2.0, outer_r * 2.0)
+        f_out_in_rect = QRectF(-outer_inner_r, -outer_inner_r, outer_inner_r * 2.0, outer_inner_r * 2.0)
+        for i in range(8):
+            start_qt = -(i * 45.0 + 13.0) + 90.0
+            futuristic_outer_arcs_path.arcMoveTo(f_out_rect, start_qt)
+            futuristic_outer_arcs_path.arcTo(f_out_rect, start_qt, -26.0)
+            futuristic_outer_arcs_path.arcMoveTo(f_out_in_rect, start_qt)
+            futuristic_outer_arcs_path.arcTo(f_out_in_rect, start_qt, -26.0)
+
+        futuristic_middle_arcs_path = QPainterPath()
+        f_mid_rect = QRectF(-middle_outer_r, -middle_outer_r, middle_outer_r * 2.0, middle_outer_r * 2.0)
+        for i in range(6):
+            start_qt = -(i * 60.0 + 19.0) + 90.0
+            futuristic_middle_arcs_path.arcMoveTo(f_mid_rect, start_qt)
+            futuristic_middle_arcs_path.arcTo(f_mid_rect, start_qt, -38.0)
+
+        futuristic_inner_oct_path = _build_chamfer_oct_qpath(inner_geom_r, 0.32)
+        futuristic_sat_hex_path = QPainterPath()
+        hex_r = sat_r * 0.88
+        for i in range(6):
+            a = math.radians(i * 60.0 - 90.0)
+            pt = QPointF(hex_r * math.cos(a), hex_r * math.sin(a))
+            if i == 0:
+                futuristic_sat_hex_path.moveTo(pt)
+            else:
+                futuristic_sat_hex_path.lineTo(pt)
+        futuristic_sat_hex_path.closeSubpath()
+
+        futuristic_corner_rails_path = QPainterPath()
+        rail_r = outer_r + max(5.0, wheel_r * 0.032)
+        rail_span = max(10.0, wheel_r * 0.085)
+        for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+            cx_r, cy_r = sx * rail_r * 0.78, sy * rail_r * 0.78
+            futuristic_corner_rails_path.moveTo(cx_r - sx * rail_span, cy_r)
+            futuristic_corner_rails_path.lineTo(cx_r, cy_r)
+            futuristic_corner_rails_path.lineTo(cx_r, cy_r - sy * rail_span)
+
+        futuristic_azimuth_marks = []
+        for idx in range(8):
+            deg = idx * 45.0
+            rad = math.radians(deg - 90.0)
+            futuristic_azimuth_marks.append({
+                "label": f"{int(deg):03d}°",
+                "angle": deg,
+                "x": roman_r * math.cos(rad),
+                "y": roman_r * math.sin(rad),
+            })
+
+        # Unit scale (radius=1.0) cached paths for Layer 4 slot node frames
+        unit_node_gear_path = _build_gear_qpath(1.13, 0.145, 12)
+        unit_node_oct_path = _build_chamfer_oct_qpath(1.0, 0.34)
+        unit_node_oct_inner_path = _build_chamfer_oct_qpath(0.84, 0.32)
+        unit_node_gothic_outer_path = _build_gothic_thorn_qpath(1.16, 12, 0.14)
+
         geom = {
             "outer_r": outer_r,
             "outer_inner_r": outer_inner_r,
@@ -1998,6 +2221,7 @@ class RadialMenuWidget(QWidget):
             "outer_runes": outer_runes,
             "roman_marks": roman_marks,
             "roman_font": roman_font,
+            "unit_mono_font": unit_mono_font,
             "middle_runes": middle_runes,
             "satellites": satellites,
             "sq_a_path": sq_a_path,
@@ -2008,6 +2232,26 @@ class RadialMenuWidget(QWidget):
             "astrolabe_arcs_path": astrolabe_arcs_path,
             "finial_unit": finial_unit,
             "astrolabe_finials": astrolabe_finials,
+            "gear_outer_path": gear_outer_path,
+            "gear_middle_path": gear_middle_path,
+            "gear_inner_hub_path": gear_inner_hub_path,
+            "gear_sat_path": gear_sat_path,
+            "gear_rivets": gear_rivets,
+            "gear_spokes_path": gear_spokes_path,
+            "gothic_thorn_outer_path": gothic_thorn_outer_path,
+            "gothic_arches_path": gothic_arches_path,
+            "gothic_tracery_oct_path": gothic_tracery_oct_path,
+            "gothic_tracery_diamond_path": gothic_tracery_diamond_path,
+            "futuristic_outer_arcs_path": futuristic_outer_arcs_path,
+            "futuristic_middle_arcs_path": futuristic_middle_arcs_path,
+            "futuristic_inner_oct_path": futuristic_inner_oct_path,
+            "futuristic_sat_hex_path": futuristic_sat_hex_path,
+            "futuristic_corner_rails_path": futuristic_corner_rails_path,
+            "futuristic_azimuth_marks": futuristic_azimuth_marks,
+            "unit_node_gear_path": unit_node_gear_path,
+            "unit_node_oct_path": unit_node_oct_path,
+            "unit_node_oct_inner_path": unit_node_oct_inner_path,
+            "unit_node_gothic_outer_path": unit_node_gothic_outer_path,
         }
         if len(self._arcane_caches) >= 8:
             self._arcane_caches.pop(next(iter(self._arcane_caches)))
@@ -2986,11 +3230,13 @@ class RadialMenuWidget(QWidget):
         bg_color: QColor,
         hovered_slot_angle: Optional[float],
         dim_core_for_label: bool,
+        wheel_style: str = "arcana",
     ):
         """
-        Multi-layered animated alchemical inner-hub sigil replacing the static center icon.
-        Layers counter-rotate and pulse smoothly with state-reactive velocity multipliers.
+        Multi-layered animated inner-hub sigil adapting cleanly across all 5 styles:
+        Arcana, Minimalistic, Soulslike, Steampunk, Futuristic.
         """
+        style = resolve_wheel_style(wheel_style)
         hub_state = self._current_hub_state()
         is_hovering = hub_state in ("hovering", "pending_folder")
         is_pending = hub_state == "pending_folder"
@@ -3002,7 +3248,7 @@ class RadialMenuWidget(QWidget):
 
         scale_unit = (hub_r - 1.5) / 50.0
         pulse_wave = 0.5 + 0.5 * math.sin(self._hub_pulse_phase)
-        pulse_scale = 0.96 + 0.08 * pulse_wave
+        pulse_scale = 1.0 if style == "minimalistic" else (0.96 + 0.08 * pulse_wave)
 
         painter.save()
         painter.translate(cx, cy)
@@ -3012,19 +3258,27 @@ class RadialMenuWidget(QWidget):
         painter.save()
         painter.scale(pulse_scale, pulse_scale)
         aura_grad = QRadialGradient(0.0, 0.0, 48.0)
-        c_alpha = 165 if is_pending else (138 if is_hovering else (130 if is_settings_hover else 94))
+        if style == "minimalistic":
+            c_alpha = 95 if is_pending else (72 if is_hovering else (64 if is_settings_hover else 34))
+        else:
+            c_alpha = 165 if is_pending else (138 if is_hovering else (130 if is_settings_hover else 94))
         aura_grad.setColorAt(0.0, QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), c_alpha))
-        aura_grad.setColorAt(0.55, QColor(accent.red(), accent.green(), accent.blue(), 82 if is_hovering else 44))
+        aura_grad.setColorAt(0.55, QColor(accent.red(), accent.green(), accent.blue(), 68 if (is_hovering and style != "minimalistic") else 30))
         aura_grad.setColorAt(1.0, QColor(accent.red(), accent.green(), accent.blue(), 0))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(aura_grad)
         painter.drawEllipse(QPointF(0.0, 0.0), 47.0, 47.0)
 
-        halo_color = QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 180 if is_hovering else 86)
-        halo_pen = QPen(halo_color, 1.15 if is_hovering else 0.75, Qt.PenStyle.DashLine)
-        painter.setPen(halo_pen)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawEllipse(QPointF(0.0, 0.0), 48.2, 48.2)
+        if style == "arcana":
+            halo_color = QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 180 if is_hovering else 86)
+            painter.setPen(QPen(halo_color, 1.15 if is_hovering else 0.75, Qt.PenStyle.DashLine))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(QPointF(0.0, 0.0), 48.2, 48.2)
+        elif style == "soulslike":
+            halo_color = QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 165 if is_hovering else 76)
+            painter.setPen(QPen(halo_color, 1.1 if is_hovering else 0.75))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(QPointF(0.0, 0.0), 48.4, 48.4)
         painter.restore()
 
         primary_c = QColor(accent_bright) if (is_hovering or is_settings_hover) else QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 192)
@@ -3034,56 +3288,122 @@ class RadialMenuWidget(QWidget):
         reticle_alpha = (1.0 if is_hovering else 0.0) if self.is_safe_mode else self._reticle_alpha
         reticle_ang = hovered_slot_angle if self.is_safe_mode else self._reticle_angle
 
-        # Layer 1: Outer Alchemical Astrolabe Degree Ring (CW)
+        # Layer 1: Outer Hub Frame
         painter.save()
-        painter.rotate(self._hub_outer_angle)
+        if style != "minimalistic":
+            painter.rotate(self._hub_outer_angle)
         painter.setOpacity(1.0 - 0.14 * dim_alpha)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(primary_c.red(), primary_c.green(), primary_c.blue(), 200 if is_hovering else 128), 0.95))
-        painter.drawEllipse(QPointF(0.0, 0.0), 46.8, 46.8)
-        painter.setPen(QPen(QColor(secondary_c.red(), secondary_c.green(), secondary_c.blue(), 145 if is_hovering else 92), 0.7))
-        painter.drawEllipse(QPointF(0.0, 0.0), 41.4, 41.4)
 
-        for i in range(24):
-            rad = math.radians(i * 15.0 - 90.0)
-            major = (i % 6 == 0)
-            medium = (not major) and (i % 2 == 0)
-            r_in = 41.6 if major else (43.4 if medium else 44.8)
-            tc = accent_bright if major else primary_c
-            painter.setPen(QPen(QColor(tc.red(), tc.green(), tc.blue(), 225 if major else 115), 1.1 if major else 0.65))
-            painter.drawLine(QPointF(46.8 * math.cos(rad), 46.8 * math.sin(rad)), QPointF(r_in * math.cos(rad), r_in * math.sin(rad)))
+        if style == "minimalistic":
+            painter.setPen(QPen(QColor(primary_c.red(), primary_c.green(), primary_c.blue(), 185 if is_hovering else 110), 1.0))
+            painter.drawEllipse(QPointF(0.0, 0.0), 46.2, 46.2)
+            painter.setPen(QPen(QColor(secondary_c.red(), secondary_c.green(), secondary_c.blue(), 105 if is_hovering else 52), 0.7))
+            painter.drawEllipse(QPointF(0.0, 0.0), 39.5, 39.5)
+        elif style == "soulslike":
+            thorn_hub = _build_gothic_thorn_qpath(47.2, 16, 4.0)
+            painter.setPen(QPen(QColor(primary_c.red(), primary_c.green(), primary_c.blue(), 205 if is_hovering else 142), 1.05))
+            painter.drawPath(thorn_hub)
+            painter.setPen(QPen(QColor(secondary_c.red(), secondary_c.green(), secondary_c.blue(), 158 if is_hovering else 96), 0.8))
+            painter.drawEllipse(QPointF(0.0, 0.0), 40.5, 40.5)
+            for deg in (0.0, 90.0, 180.0, 270.0):
+                painter.save()
+                painter.rotate(deg)
+                painter.setPen(QPen(accent_bright, 1.0))
+                painter.drawLine(QPointF(0.0, -47.0), QPointF(0.0, -39.0))
+                painter.drawLine(QPointF(-2.4, -43.0), QPointF(2.4, -43.0))
+                painter.restore()
+        elif style == "steampunk":
+            hub_gear = _build_gear_qpath(47.0, 4.2, 16)
+            painter.setPen(QPen(QColor(primary_c.red(), primary_c.green(), primary_c.blue(), 210 if is_hovering else 146), 1.05))
+            painter.drawPath(hub_gear)
+            painter.setPen(QPen(QColor(secondary_c.red(), secondary_c.green(), secondary_c.blue(), 155 if is_hovering else 98), 0.85))
+            painter.drawEllipse(QPointF(0.0, 0.0), 39.0, 39.0)
+            for deg in (45.0, 135.0, 225.0, 315.0):
+                rad = math.radians(deg - 90.0)
+                painter.setBrush(QBrush(QColor(core_bg.red(), core_bg.green(), core_bg.blue(), 240)))
+                painter.setPen(QPen(accent_bright, 0.9))
+                painter.drawEllipse(QPointF(41.8 * math.cos(rad), 41.8 * math.sin(rad)), 1.6, 1.6)
+        elif style == "futuristic":
+            arc_r = QRectF(-46.6, -46.6, 93.2, 93.2)
+            painter.setPen(QPen(QColor(primary_c.red(), primary_c.green(), primary_c.blue(), 220 if is_hovering else 150), 1.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+            for q in range(4):
+                st = -(q * 90.0 + 13.0) + 90.0
+                painter.drawArc(arc_r, int(st * 16), int(-64.0 * 16))
+            painter.setPen(QPen(QColor(secondary_c.red(), secondary_c.green(), secondary_c.blue(), 145 if is_hovering else 86), 0.8))
+            for q in range(4):
+                rad = math.radians(q * 90.0 + 45.0 - 90.0)
+                painter.drawLine(QPointF(42.0 * math.cos(rad), 42.0 * math.sin(rad)), QPointF(47.4 * math.cos(rad), 47.4 * math.sin(rad)))
+        else:
+            painter.setPen(QPen(QColor(primary_c.red(), primary_c.green(), primary_c.blue(), 200 if is_hovering else 128), 0.95))
+            painter.drawEllipse(QPointF(0.0, 0.0), 46.8, 46.8)
+            painter.setPen(QPen(QColor(secondary_c.red(), secondary_c.green(), secondary_c.blue(), 145 if is_hovering else 92), 0.7))
+            painter.drawEllipse(QPointF(0.0, 0.0), 41.4, 41.4)
 
-        for deg in (45.0, 135.0, 225.0, 315.0):
+            for i in range(24):
+                rad = math.radians(i * 15.0 - 90.0)
+                major = (i % 6 == 0)
+                medium = (not major) and (i % 2 == 0)
+                r_in = 41.6 if major else (43.4 if medium else 44.8)
+                tc = accent_bright if major else primary_c
+                painter.setPen(QPen(QColor(tc.red(), tc.green(), tc.blue(), 225 if major else 115), 1.1 if major else 0.65))
+                painter.drawLine(QPointF(46.8 * math.cos(rad), 46.8 * math.sin(rad)), QPointF(r_in * math.cos(rad), r_in * math.sin(rad)))
+
+            for deg in (45.0, 135.0, 225.0, 315.0):
+                painter.save()
+                painter.rotate(deg)
+                painter.translate(0.0, -44.1)
+                pip = QPolygonF([QPointF(0.0, -1.9), QPointF(1.5, 0.0), QPointF(0.0, 1.9), QPointF(-1.5, 0.0)])
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(accent_bright if is_hovering else QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 178)))
+                painter.drawPolygon(pip)
+                painter.restore()
+        painter.restore()
+
+        # Layer 2: Mid Seal (skip on minimalistic)
+        if style != "minimalistic":
             painter.save()
-            painter.rotate(deg)
-            painter.translate(0.0, -44.1)
-            pip = QPolygonF([QPointF(0.0, -1.9), QPointF(1.5, 0.0), QPointF(0.0, 1.9), QPointF(-1.5, 0.0)])
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QBrush(accent_bright if is_hovering else QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 178)))
-            painter.drawPolygon(pip)
+            painter.rotate(self._hub_hex_angle)
+            painter.setOpacity(0.94 - 0.62 * dim_alpha)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            if style == "soulslike":
+                dia_a = QPolygonF([QPointF(0.0, -35.8), QPointF(14.5, 0.0), QPointF(0.0, 35.8), QPointF(-14.5, 0.0)])
+                dia_b = QPolygonF([QPointF(-35.8, 0.0), QPointF(0.0, -14.5), QPointF(35.8, 0.0), QPointF(0.0, 14.5)])
+                painter.setPen(QPen(QColor(primary_c.red(), primary_c.green(), primary_c.blue(), 200 if is_hovering else 128), 0.95))
+                painter.drawPolygon(dia_a)
+                painter.setPen(QPen(QColor(secondary_c.red(), secondary_c.green(), secondary_c.blue(), 215 if is_hovering else 142), 0.95))
+                painter.drawPolygon(dia_b)
+                painter.setPen(QPen(QColor(secondary_c.red(), secondary_c.green(), secondary_c.blue(), 135), 0.75))
+                painter.drawEllipse(QPointF(0.0, 0.0), 27.6, 27.6)
+            elif style == "steampunk":
+                ratchet = _build_gear_qpath(32.5, 3.0, 12)
+                painter.setPen(QPen(QColor(primary_c.red(), primary_c.green(), primary_c.blue(), 196 if is_hovering else 124), 0.95))
+                painter.drawPath(ratchet)
+                painter.setPen(QPen(QColor(secondary_c.red(), secondary_c.green(), secondary_c.blue(), 175 if is_hovering else 112), 1.0))
+                painter.drawLine(QPointF(-28.0, 0.0), QPointF(28.0, 0.0))
+                painter.drawLine(QPointF(0.0, -28.0), QPointF(0.0, 28.0))
+            elif style == "futuristic":
+                oct_mid = _build_chamfer_oct_qpath(34.0, 0.34)
+                painter.setPen(QPen(QColor(secondary_c.red(), secondary_c.green(), secondary_c.blue(), 205 if is_hovering else 132), 0.95))
+                painter.drawPath(oct_mid)
+                painter.setPen(QPen(QColor(primary_c.red(), primary_c.green(), primary_c.blue(), 120), 0.75, Qt.PenStyle.DashLine))
+                painter.drawEllipse(QPointF(0.0, 0.0), 26.5, 26.5)
+            else:
+                tri_up = QPolygonF([QPointF(0.0, -35.2), QPointF(30.5, 17.6), QPointF(-30.5, 17.6)])
+                tri_dn = QPolygonF([QPointF(0.0, 35.2), QPointF(30.5, -17.6), QPointF(-30.5, -17.6)])
+                painter.setPen(QPen(QColor(primary_c.red(), primary_c.green(), primary_c.blue(), 218 if is_hovering else 135), 0.95, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+                painter.drawPolygon(tri_up)
+                painter.setPen(QPen(QColor(secondary_c.red(), secondary_c.green(), secondary_c.blue(), 228 if is_hovering else 150), 0.95, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+                painter.drawPolygon(tri_dn)
+                painter.setPen(QPen(QColor(secondary_c.red(), secondary_c.green(), secondary_c.blue(), 185 if is_hovering else 105), 0.7, Qt.PenStyle.DotLine))
+                painter.drawEllipse(QPointF(0.0, 0.0), 28.2, 28.2)
+                for deg in (0.0, 60.0, 120.0, 180.0, 240.0, 300.0):
+                    rad = math.radians(deg - 90.0)
+                    vx, vy = 35.2 * math.cos(rad), 35.2 * math.sin(rad)
+                    painter.setBrush(QBrush(QColor(core_bg.red(), core_bg.green(), core_bg.blue(), 245)))
+                    painter.setPen(QPen(primary_c if int(deg) % 120 == 0 else accent_bright, 0.9))
+                    painter.drawEllipse(QPointF(vx, vy), 1.55, 1.55)
             painter.restore()
-        painter.restore()
-
-        # Layer 2: Counter-Rotating Hexagram Seal (Ignis △ + Aqua ▽, CCW)
-        painter.save()
-        painter.rotate(self._hub_hex_angle)
-        painter.setOpacity(0.94 - 0.62 * dim_alpha)
-        tri_up = QPolygonF([QPointF(0.0, -35.2), QPointF(30.5, 17.6), QPointF(-30.5, 17.6)])
-        tri_dn = QPolygonF([QPointF(0.0, 35.2), QPointF(30.5, -17.6), QPointF(-30.5, -17.6)])
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(primary_c.red(), primary_c.green(), primary_c.blue(), 218 if is_hovering else 135), 0.95, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-        painter.drawPolygon(tri_up)
-        painter.setPen(QPen(QColor(secondary_c.red(), secondary_c.green(), secondary_c.blue(), 228 if is_hovering else 150), 0.95, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-        painter.drawPolygon(tri_dn)
-        painter.setPen(QPen(QColor(secondary_c.red(), secondary_c.green(), secondary_c.blue(), 185 if is_hovering else 105), 0.7, Qt.PenStyle.DotLine))
-        painter.drawEllipse(QPointF(0.0, 0.0), 28.2, 28.2)
-        for deg in (0.0, 60.0, 120.0, 180.0, 240.0, 300.0):
-            rad = math.radians(deg - 90.0)
-            vx, vy = 35.2 * math.cos(rad), 35.2 * math.sin(rad)
-            painter.setBrush(QBrush(QColor(core_bg.red(), core_bg.green(), core_bg.blue(), 245)))
-            painter.setPen(QPen(primary_c if int(deg) % 120 == 0 else accent_bright, 0.9))
-            painter.drawEllipse(QPointF(vx, vy), 1.55, 1.55)
-        painter.restore()
 
         # Directional Target Reticle smoothly aligned to hovered slot angle
         if reticle_alpha > 0.02 and reticle_ang is not None:
@@ -3095,10 +3415,11 @@ class RadialMenuWidget(QWidget):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             ret_rect = QRectF(-47.6, -47.6, 95.2, 95.2)
             painter.drawArc(ret_rect, int((90.0 - 8.0) * 16), int(16.0 * 16))
-            spear = QPolygonF([QPointF(0.0, -51.5), QPointF(2.5, -46.2), QPointF(-2.5, -46.2)])
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QBrush(highlight_c))
-            painter.drawPolygon(spear)
+            if style != "minimalistic":
+                spear = QPolygonF([QPointF(0.0, -51.5), QPointF(2.5, -46.2), QPointF(-2.5, -46.2)])
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(highlight_c))
+                painter.drawPolygon(spear)
             painter.restore()
 
         # High-contrast OLED black veil when hovered item label or subfolder text is foregrounded
@@ -3107,66 +3428,149 @@ class RadialMenuWidget(QWidget):
             painter.setBrush(QBrush(QColor(0, 0, 0, int(round(232 * dim_alpha)))))
             painter.drawEllipse(QPointF(0.0, 0.0), 33.0, 33.0)
 
-        # Layers 3 & 4: Inner Tri-Prima Orbital Ring & Central Philosopher's Core
+        # Layers 3 & 4: Inner Orbital Ring & Center Core
         core_opacity = max(0.11, 1.0 - 0.89 * dim_alpha)
         painter.save()
         painter.setOpacity(core_opacity)
 
-        # Layer 3: Tri-Prima Escapement Ring (CW)
-        painter.save()
-        painter.rotate(self._hub_tri_angle)
-        inner_orb_bg = _mix_qcolor(core_bg, accent, 0.08)
-        painter.setBrush(QBrush(QColor(inner_orb_bg.red(), inner_orb_bg.green(), inner_orb_bg.blue(), 224)))
-        painter.setPen(QPen(secondary_c, 1.05))
-        painter.drawEllipse(QPointF(0.0, 0.0), 20.6, 20.6)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(primary_c.red(), primary_c.green(), primary_c.blue(), 120), 0.7))
-        painter.drawEllipse(QPointF(0.0, 0.0), 16.2, 16.2)
-
-        for deg in (0, 45, 90, 135, 180, 225, 270, 315):
-            rad = math.radians(deg - 90.0)
-            tc = accent_bright if (deg % 90 == 0) else primary_c
-            painter.setPen(QPen(QColor(tc.red(), tc.green(), tc.blue(), 200), 1.15 if (deg % 90 == 0) else 0.8))
-            painter.drawLine(QPointF(16.4 * math.cos(rad), 16.4 * math.sin(rad)), QPointF(19.4 * math.cos(rad), 19.4 * math.sin(rad)))
-
-        for idx, deg in enumerate((0.0, 120.0, 240.0)):
-            rad = math.radians(deg - 90.0)
-            nx, ny = 20.6 * math.cos(rad), 20.6 * math.sin(rad)
-            painter.setBrush(QBrush(QColor(core_bg.red(), core_bg.green(), core_bg.blue(), 245)))
-            painter.setPen(QPen(highlight_c if idx == 0 else accent_bright, 0.95))
-            painter.drawEllipse(QPointF(nx, ny), 2.1, 2.1)
+        if style == "minimalistic":
+            painter.setBrush(QBrush(QColor(0, 0, 0, 210)))
+            painter.setPen(QPen(QColor(secondary_c.red(), secondary_c.green(), secondary_c.blue(), 135), 0.9))
+            painter.drawEllipse(QPointF(0.0, 0.0), 17.5, 17.5)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QBrush(highlight_c))
-            painter.drawEllipse(QPointF(nx, ny), 0.75, 0.75)
-        painter.restore()
+            painter.drawEllipse(QPointF(0.0, 0.0), 2.1, 2.1)
+        elif style == "steampunk":
+            # Layer 3: Inner Pinion Gear
+            painter.save()
+            painter.rotate(self._hub_tri_angle)
+            esc_gear = _build_gear_qpath(21.2, 2.6, 10)
+            inner_orb_bg = _mix_qcolor(core_bg, accent, 0.08)
+            painter.setBrush(QBrush(QColor(inner_orb_bg.red(), inner_orb_bg.green(), inner_orb_bg.blue(), 224)))
+            painter.setPen(QPen(secondary_c, 1.05))
+            painter.drawPath(esc_gear)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(primary_c, 0.8))
+            painter.drawEllipse(QPointF(0.0, 0.0), 14.2, 14.2)
+            painter.restore()
+            # Layer 4: Jewel Pivot Core
+            painter.save()
+            painter.rotate(self._hub_core_angle)
+            painter.setBrush(QBrush(QColor(accent.red(), accent.green(), accent.blue(), 92)))
+            painter.setPen(QPen(accent_bright, 1.1))
+            painter.drawEllipse(QPointF(0.0, 0.0), 7.4, 7.4)
+            painter.setPen(QPen(highlight_c, 0.95))
+            painter.drawLine(QPointF(-10.2, 0.0), QPointF(10.2, 0.0))
+            painter.drawLine(QPointF(0.0, -10.2), QPointF(0.0, 10.2))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(highlight_c))
+            painter.drawEllipse(QPointF(0.0, 0.0), 2.2, 2.2)
+            painter.restore()
+        elif style == "futuristic":
+            # Layer 3: Tactical Core Octagon
+            painter.save()
+            painter.rotate(self._hub_tri_angle)
+            inner_oct = _build_chamfer_oct_qpath(20.2, 0.34)
+            inner_orb_bg = _mix_qcolor(core_bg, accent, 0.08)
+            painter.setBrush(QBrush(QColor(inner_orb_bg.red(), inner_orb_bg.green(), inner_orb_bg.blue(), 220)))
+            painter.setPen(QPen(secondary_c, 1.05))
+            painter.drawPath(inner_oct)
+            painter.restore()
+            # Layer 4: Razor Crosshair & Lock Dot
+            painter.save()
+            painter.setPen(QPen(highlight_c, 1.0))
+            painter.drawLine(QPointF(-13.5, 0.0), QPointF(-4.5, 0.0))
+            painter.drawLine(QPointF(4.5, 0.0), QPointF(13.5, 0.0))
+            painter.drawLine(QPointF(0.0, -13.5), QPointF(0.0, -4.5))
+            painter.drawLine(QPointF(0.0, 4.5), QPointF(0.0, 13.5))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(QPointF(0.0, 0.0), 5.6, 5.6)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(highlight_c))
+            painter.drawEllipse(QPointF(0.0, 0.0), 1.9, 1.9)
+            painter.restore()
+        elif style == "soulslike":
+            # Layer 3: Gothic Covenant Ring
+            painter.save()
+            painter.rotate(self._hub_tri_angle)
+            inner_orb_bg = _mix_qcolor(core_bg, accent, 0.08)
+            painter.setBrush(QBrush(QColor(inner_orb_bg.red(), inner_orb_bg.green(), inner_orb_bg.blue(), 228)))
+            painter.setPen(QPen(secondary_c, 1.1))
+            painter.drawEllipse(QPointF(0.0, 0.0), 20.6, 20.6)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(primary_c, 0.85))
+            painter.drawEllipse(QPointF(0.0, 0.0), 15.8, 15.8)
+            painter.restore()
+            # Layer 4: Ember Cross & Thorn Core
+            painter.save()
+            painter.rotate(self._hub_core_angle)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(primary_c.red(), primary_c.green(), primary_c.blue(), 215), 1.0))
+            diamond_sq = QPolygonF([QPointF(0.0, -12.0), QPointF(12.0, 0.0), QPointF(0.0, 12.0), QPointF(-12.0, 0.0)])
+            painter.drawPolygon(diamond_sq)
+            painter.setPen(QPen(highlight_c, 1.15))
+            painter.drawLine(QPointF(-12.0, 0.0), QPointF(12.0, 0.0))
+            painter.drawLine(QPointF(0.0, -12.0), QPointF(0.0, 12.0))
+            painter.setBrush(QBrush(QColor(accent.red(), accent.green(), accent.blue(), 96)))
+            painter.setPen(QPen(accent_bright, 1.0))
+            painter.drawEllipse(QPointF(0.0, 0.0), 4.8, 4.8)
+            painter.restore()
+        else:
+            # Layer 3: Tri-Prima Escapement Ring (CW)
+            painter.save()
+            painter.rotate(self._hub_tri_angle)
+            inner_orb_bg = _mix_qcolor(core_bg, accent, 0.08)
+            painter.setBrush(QBrush(QColor(inner_orb_bg.red(), inner_orb_bg.green(), inner_orb_bg.blue(), 224)))
+            painter.setPen(QPen(secondary_c, 1.05))
+            painter.drawEllipse(QPointF(0.0, 0.0), 20.6, 20.6)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(primary_c.red(), primary_c.green(), primary_c.blue(), 120), 0.7))
+            painter.drawEllipse(QPointF(0.0, 0.0), 16.2, 16.2)
 
-        # Layer 4: Central Philosopher's Stone Core (CCW)
-        painter.save()
-        painter.rotate(self._hub_core_angle)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(primary_c.red(), primary_c.green(), primary_c.blue(), 215), 0.95))
-        diamond_sq = QPolygonF([QPointF(0.0, -10.4), QPointF(10.4, 0.0), QPointF(0.0, 10.4), QPointF(-10.4, 0.0)])
-        painter.drawPolygon(diamond_sq)
+            for deg in (0, 45, 90, 135, 180, 225, 270, 315):
+                rad = math.radians(deg - 90.0)
+                tc = accent_bright if (deg % 90 == 0) else primary_c
+                painter.setPen(QPen(QColor(tc.red(), tc.green(), tc.blue(), 200), 1.15 if (deg % 90 == 0) else 0.8))
+                painter.drawLine(QPointF(16.4 * math.cos(rad), 16.4 * math.sin(rad)), QPointF(19.4 * math.cos(rad), 19.4 * math.sin(rad)))
 
-        inner_tri = QPolygonF([QPointF(0.0, -9.8), QPointF(8.5, 5.0), QPointF(-8.5, 5.0)])
-        painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 210), 0.85))
-        painter.drawPolygon(inner_tri)
+            for idx, deg in enumerate((0.0, 120.0, 240.0)):
+                rad = math.radians(deg - 90.0)
+                nx, ny = 20.6 * math.cos(rad), 20.6 * math.sin(rad)
+                painter.setBrush(QBrush(QColor(core_bg.red(), core_bg.green(), core_bg.blue(), 245)))
+                painter.setPen(QPen(highlight_c if idx == 0 else accent_bright, 0.95))
+                painter.drawEllipse(QPointF(nx, ny), 2.1, 2.1)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(highlight_c))
+                painter.drawEllipse(QPointF(nx, ny), 0.75, 0.75)
+            painter.restore()
 
-        painter.setBrush(QBrush(QColor(accent.red(), accent.green(), accent.blue(), 78)))
-        painter.setPen(QPen(accent_bright, 1.05))
-        painter.drawEllipse(QPointF(0.0, 0.0), 5.2, 5.2)
+            # Layer 4: Central Philosopher's Stone Core (CCW)
+            painter.save()
+            painter.rotate(self._hub_core_angle)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(primary_c.red(), primary_c.green(), primary_c.blue(), 215), 0.95))
+            diamond_sq = QPolygonF([QPointF(0.0, -10.4), QPointF(10.4, 0.0), QPointF(0.0, 10.4), QPointF(-10.4, 0.0)])
+            painter.drawPolygon(diamond_sq)
 
-        cross_pen = QPen(QColor(highlight_c.red(), highlight_c.green(), highlight_c.blue(), 225), 0.95, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
-        painter.setPen(cross_pen)
-        painter.drawLine(QPointF(-11.5, 0.0), QPointF(-5.5, 0.0))
-        painter.drawLine(QPointF(5.5, 0.0), QPointF(11.5, 0.0))
-        painter.drawLine(QPointF(0.0, -11.5), QPointF(0.0, -5.5))
-        painter.drawLine(QPointF(0.0, 5.5), QPointF(0.0, 11.5))
+            inner_tri = QPolygonF([QPointF(0.0, -9.8), QPointF(8.5, 5.0), QPointF(-8.5, 5.0)])
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 210), 0.85))
+            painter.drawPolygon(inner_tri)
 
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QBrush(highlight_c))
-        painter.drawEllipse(QPointF(0.0, 0.0), 1.85, 1.85)
-        painter.restore()
+            painter.setBrush(QBrush(QColor(accent.red(), accent.green(), accent.blue(), 78)))
+            painter.setPen(QPen(accent_bright, 1.05))
+            painter.drawEllipse(QPointF(0.0, 0.0), 5.2, 5.2)
+
+            cross_pen = QPen(QColor(highlight_c.red(), highlight_c.green(), highlight_c.blue(), 225), 0.95, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            painter.setPen(cross_pen)
+            painter.drawLine(QPointF(-11.5, 0.0), QPointF(-5.5, 0.0))
+            painter.drawLine(QPointF(5.5, 0.0), QPointF(11.5, 0.0))
+            painter.drawLine(QPointF(0.0, -11.5), QPointF(0.0, -5.5))
+            painter.drawLine(QPointF(0.0, 5.5), QPointF(0.0, 11.5))
+
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(highlight_c))
+            painter.drawEllipse(QPointF(0.0, 0.0), 1.85, 1.85)
+            painter.restore()
 
         painter.restore()
         painter.restore()
@@ -3190,6 +3594,7 @@ class RadialMenuWidget(QWidget):
             return
 
         theme = self.settings.get("theme", {})
+        wheel_style = resolve_wheel_style(self.settings.get("wheel_style", "arcana"))
         geom = self._get_arcane_geometry(wheel_r, hub_r, is_dual)
 
         # Subfolders use the theme's Secondary / Alternate Accent while blurred main wheel keeps Primary Accent
@@ -3231,243 +3636,508 @@ class RadialMenuWidget(QWidget):
             hovered_slot_angle = (opened_slot_idx % 8) * 45.0 if is_dual else opened_slot_idx * (360.0 / count)
 
         # =====================================================================
-        # LAYER 0: ASYMMETRIC OFF-CENTER DECORATIVE MAGIC CIRCLES & CHORDS
+        # LAYER 0: OFF-CENTER DECORATIVE SATELLITES (style-adapted, skipped on Minimalistic)
         # =====================================================================
-        deco_layout = self._get_deco_layout(wheel_r, self._active_deco_seed, is_submenu_layer)
+        if wheel_style != "minimalistic":
+            deco_layout = self._get_deco_layout(wheel_r, self._active_deco_seed, is_submenu_layer)
+            painter.save()
+            painter.translate(cx, cy)
+            deco_alpha = 0.56 if is_submenu_layer else 0.84
+            if wheel_style == "soulslike":
+                deco_alpha *= 0.74
+            if is_frozen_bg:
+                deco_alpha *= 0.72
+            painter.setOpacity(painter.opacity() * deco_alpha)
+
+            for chord in deco_layout["deco_chords"]:
+                if wheel_style == "futuristic":
+                    painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 82), 0.9, Qt.PenStyle.DashLine))
+                    painter.drawLine(QPointF(chord["x1a"], chord["y1a"]), QPointF(chord["x2a"], chord["y2a"]))
+                    painter.setBrush(QBrush(highlight_c))
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.drawRect(QRectF(chord["mid_x"] - 2.0, chord["mid_y"] - 2.0, 4.0, 4.0))
+                else:
+                    painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 86), 0.95))
+                    painter.drawLine(QPointF(chord["x1a"], chord["y1a"]), QPointF(chord["x2a"], chord["y2a"]))
+                    painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 72), 0.85))
+                    painter.drawLine(QPointF(chord["x1b"], chord["y1b"]), QPointF(chord["x2b"], chord["y2b"]))
+                    painter.setBrush(QBrush(QColor(0, 0, 0, 232)))
+                    painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 142), 0.85))
+                    painter.drawEllipse(QPointF(chord["mid_x"], chord["mid_y"]), 2.4, 2.4)
+
+            deco_disc_center = _mix_qcolor(QColor("#000000"), accent, 0.08)
+            for d_idx, dc in enumerate(deco_layout["deco_circles"]):
+                is_major = (dc["tier"] == "major")
+                dr = dc["r"]
+                painter.save()
+                painter.translate(dc["cx"], dc["cy"])
+
+                bg_r = dr + (7.0 if is_major else 4.0)
+                deco_grad = QRadialGradient(0.0, 0.0, bg_r)
+                deco_grad.setColorAt(0.0, QColor(deco_disc_center.red(), deco_disc_center.green(), deco_disc_center.blue(), 240))
+                deco_grad.setColorAt(0.72, QColor(0, 0, 0, 224))
+                deco_grad.setColorAt(1.0, QColor(0, 0, 0, 0))
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(deco_grad)
+                painter.drawEllipse(QPointF(0.0, 0.0), bg_r, bg_r)
+
+                if wheel_style == "steampunk":
+                    painter.save()
+                    painter.rotate(self._deco_outer_angles[d_idx])
+                    d_gear = _build_gear_qpath(dr, max(3.2, dr * 0.11), 16 if is_major else 12)
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 184 if is_major else 150), 1.1))
+                    painter.drawPath(d_gear)
+                    painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 132), 0.9))
+                    painter.drawEllipse(QPointF(0.0, 0.0), dc["inner_rim_r"], dc["inner_rim_r"])
+                    for sp_deg in (0.0, 90.0, 180.0, 270.0):
+                        sp_rad = math.radians(sp_deg)
+                        painter.drawLine(QPointF(0.0, 0.0), QPointF(dc["inner_rim_r"] * math.cos(sp_rad), dc["inner_rim_r"] * math.sin(sp_rad)))
+                    painter.restore()
+                    painter.save()
+                    painter.rotate(self._deco_inner_angles[d_idx])
+                    painter.setBrush(QBrush(QColor(0, 0, 0, 232)))
+                    painter.setPen(QPen(accent_bright, 1.0))
+                    painter.drawEllipse(QPointF(0.0, 0.0), dc["core_r"], dc["core_r"])
+                    painter.restore()
+                elif wheel_style == "futuristic":
+                    painter.save()
+                    painter.rotate(self._deco_outer_angles[d_idx])
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    d_rect = QRectF(-dr, -dr, dr * 2.0, dr * 2.0)
+                    painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 175), 1.05))
+                    for q in range(4):
+                        st = -(q * 90.0 + 16.0) + 90.0
+                        painter.drawArc(d_rect, int(st * 16), int(-56.0 * 16))
+                    d_oct = _build_chamfer_oct_qpath(dc["inner_rim_r"], 0.34)
+                    painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 125), 0.85))
+                    painter.drawPath(d_oct)
+                    painter.restore()
+                    painter.setBrush(QBrush(QColor(0, 0, 0, 224)))
+                    painter.setPen(QPen(accent_bright, 0.9))
+                    painter.drawEllipse(QPointF(0.0, 0.0), max(2.2, dc["core_r"] * 0.55), max(2.2, dc["core_r"] * 0.55))
+                elif wheel_style == "soulslike":
+                    painter.save()
+                    painter.rotate(self._deco_outer_angles[d_idx])
+                    d_thorn = _build_gothic_thorn_qpath(dr, 12, max(3.0, dr * 0.10))
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 165), 1.0))
+                    painter.drawPath(d_thorn)
+                    painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 120), 0.85))
+                    painter.drawEllipse(QPointF(0.0, 0.0), dc["inner_rim_r"], dc["inner_rim_r"])
+                    painter.restore()
+                    painter.save()
+                    painter.rotate(self._deco_inner_angles[d_idx])
+                    for p_idx, poly_p in enumerate(dc["poly_paths"]):
+                        poly_c = accent_bright if p_idx == 0 else silver_etched
+                        painter.setPen(QPen(QColor(poly_c.red(), poly_c.green(), poly_c.blue(), 118), 0.85))
+                        painter.drawPath(poly_p)
+                    painter.restore()
+                else:
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 62 if is_major else 46), 6.0 if is_major else 4.0))
+                    painter.drawEllipse(QPointF(0.0, 0.0), dr, dr)
+
+                    painter.save()
+                    painter.rotate(self._deco_outer_angles[d_idx])
+                    for lobe in dc["lobes"]:
+                        lr = lobe["r"]
+                        painter.setBrush(QBrush(QColor(0, 0, 0, 218)))
+                        painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 142), 0.9))
+                        painter.drawEllipse(QPointF(lobe["x"], lobe["y"]), lr, lr)
+                        painter.setBrush(Qt.BrushStyle.NoBrush)
+                        painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 108), 0.7))
+                        painter.drawEllipse(QPointF(lobe["x"], lobe["y"]), lr * 0.66, lr * 0.66)
+
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 184 if is_major else 154), 1.15 if is_major else 0.95))
+                    painter.drawEllipse(QPointF(0.0, 0.0), dr, dr)
+                    painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 134 if is_major else 108), 0.85))
+                    painter.drawEllipse(QPointF(0.0, 0.0), dc["inner_rim_r"], dc["inner_rim_r"])
+                    painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 92), 0.75, Qt.PenStyle.SolidLine if is_major else Qt.PenStyle.DotLine))
+                    painter.drawEllipse(QPointF(0.0, 0.0), dc["inner_track_r"], dc["inner_track_r"])
+
+                    painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 196), 1.0))
+                    painter.drawPath(dc["major_ticks_path"])
+                    painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 96), 0.65))
+                    painter.drawPath(dc["minor_ticks_path"])
+
+                    deco_rune_c = QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 198 if is_major else 172)
+                    for mr in dc["runes"]:
+                        self._draw_vector_glyph(painter, mr["def"], mr["x"], mr["y"], mr["angle"], mr["scale"], deco_rune_c, 1.55)
+                    painter.restore()
+
+                    painter.save()
+                    painter.rotate(self._deco_inner_angles[d_idx])
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    for p_idx, poly_p in enumerate(dc["poly_paths"]):
+                        poly_c = accent_bright if p_idx == 0 else silver_etched
+                        painter.setPen(QPen(QColor(poly_c.red(), poly_c.green(), poly_c.blue(), 128), 0.9))
+                        painter.drawPath(poly_p)
+                    painter.setBrush(QBrush(QColor(0, 0, 0, 224)))
+                    painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 168), 0.95))
+                    painter.drawEllipse(QPointF(0.0, 0.0), dc["core_r"], dc["core_r"])
+                    self._draw_vector_glyph(
+                        painter,
+                        dc["crest_def"],
+                        0.0,
+                        0.0,
+                        0.0,
+                        dc["crest_scale"],
+                        QColor(highlight_c.red(), highlight_c.green(), highlight_c.blue(), 234),
+                        1.6,
+                    )
+                    painter.restore()
+                painter.restore()
+            painter.restore()
+
+        # =====================================================================
+        # LAYER 1, 2, 3: ARCHITECTURAL CONCENTRIC RINGS BY STYLE
+        # =====================================================================
         painter.save()
         painter.translate(cx, cy)
-        deco_alpha = 0.56 if is_submenu_layer else 0.84
-        if is_frozen_bg:
-            deco_alpha *= 0.72
-        painter.setOpacity(painter.opacity() * deco_alpha)
 
-        for chord in deco_layout["deco_chords"]:
-            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 86), 0.95))
-            painter.drawLine(QPointF(chord["x1a"], chord["y1a"]), QPointF(chord["x2a"], chord["y2a"]))
-            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 72), 0.85))
-            painter.drawLine(QPointF(chord["x1b"], chord["y1b"]), QPointF(chord["x2b"], chord["y2b"]))
-            painter.setBrush(QBrush(QColor(0, 0, 0, 232)))
-            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 142), 0.85))
-            painter.drawEllipse(QPointF(chord["mid_x"], chord["mid_y"]), 2.4, 2.4)
-
-        deco_disc_center = _mix_qcolor(QColor("#000000"), accent, 0.08)
-        for d_idx, dc in enumerate(deco_layout["deco_circles"]):
-            is_major = (dc["tier"] == "major")
-            dr = dc["r"]
-            painter.save()
-            painter.translate(dc["cx"], dc["cy"])
-
-            # OLED pitch-black radial disc backing + subtle theme rim bloom
-            bg_r = dr + (7.0 if is_major else 4.0)
-            deco_grad = QRadialGradient(0.0, 0.0, bg_r)
-            deco_grad.setColorAt(0.0, QColor(deco_disc_center.red(), deco_disc_center.green(), deco_disc_center.blue(), 240))
-            deco_grad.setColorAt(0.72, QColor(0, 0, 0, 224))
-            deco_grad.setColorAt(1.0, QColor(0, 0, 0, 0))
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(deco_grad)
-            painter.drawEllipse(QPointF(0.0, 0.0), bg_r, bg_r)
-
+        if wheel_style == "minimalistic":
+            # Static ultra-clean OLED rings & minimal radial hairlines
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 62 if is_major else 46), 6.0 if is_major else 4.0))
-            painter.drawEllipse(QPointF(0.0, 0.0), dr, dr)
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 110), 1.0))
+            painter.drawEllipse(QPointF(0.0, 0.0), geom["hub_collar_r"], geom["hub_collar_r"])
 
-            # Outer rotating ring around this off-center circle's epicenter
+            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 66), 0.85))
+            painter.drawEllipse(QPointF(0.0, 0.0), geom["middle_outer_r"], geom["middle_outer_r"])
+
+            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 138), 1.15))
+            painter.drawEllipse(QPointF(0.0, 0.0), geom["outer_r"], geom["outer_r"])
+            painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 58), 0.75))
+            painter.drawEllipse(QPointF(0.0, 0.0), geom["outer_inner_r"], geom["outer_inner_r"])
+
+            for deg in (0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0):
+                r_ang = math.radians(deg - 90.0)
+                is_card = (int(deg) % 90 == 0)
+                painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 135 if is_card else 62), 1.0 if is_card else 0.75))
+                painter.drawLine(
+                    QPointF(geom["outer_inner_r"] * math.cos(r_ang), geom["outer_inner_r"] * math.sin(r_ang)),
+                    QPointF(geom["outer_r"] * math.cos(r_ang), geom["outer_r"] * math.sin(r_ang)),
+                )
+
+        elif wheel_style == "soulslike":
+            # Layer 1: Dark Gothic Cathedral Lancet Arches + Cardinal Spear Spurs
+            collar_pen = QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 165), 1.2)
+            painter.setPen(collar_pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(QPointF(0.0, 0.0), geom["hub_collar_r"], geom["hub_collar_r"])
+
             painter.save()
-            painter.rotate(self._deco_outer_angles[d_idx])
-            for lobe in dc["lobes"]:
-                lr = lobe["r"]
-                painter.setBrush(QBrush(QColor(0, 0, 0, 218)))
-                painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 142), 0.9))
-                painter.drawEllipse(QPointF(lobe["x"], lobe["y"]), lr, lr)
+            painter.rotate(self._inner_angle)
+            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 125), 1.05))
+            painter.drawPath(geom["gothic_arches_path"])
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 105), 0.9))
+            painter.drawPath(geom["sq_a_path"])
+            painter.drawPath(geom["sq_b_path"])
+            painter.restore()
+
+            painter.save()
+            painter.rotate(self._astrolabe_angle)
+            finial_fill = _mix_qcolor(bg_color, accent, 0.16)
+            for fin in geom["astrolabe_finials"]:
+                painter.save()
+                painter.translate(fin["x"], fin["y"])
+                painter.rotate(fin["angle"])
+                painter.setBrush(QBrush(QColor(finial_fill.red(), finial_fill.green(), finial_fill.blue(), 242)))
+                painter.setPen(QPen(accent_bright, 1.15))
+                painter.drawPath(geom["finial_unit"])
+                painter.restore()
+            painter.restore()
+
+            # Layer 2: Cathedral Octagon Tracery (CCW)
+            painter.save()
+            painter.rotate(self._middle_angle)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 118), 1.1))
+            painter.drawPath(geom["gothic_tracery_oct_path"])
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 92), 0.9))
+            painter.drawPath(geom["gothic_tracery_diamond_path"])
+            painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 80), 0.8))
+            painter.drawEllipse(QPointF(0.0, 0.0), geom["middle_inner_r"], geom["middle_inner_r"])
+            painter.restore()
+
+            # Layer 3: Spiked Gothic Thorn Outer Bezel + Cinzel Roman Numerals (CW)
+            painter.save()
+            painter.rotate(self._outer_angle)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 175), 1.25))
+            painter.drawPath(geom["gothic_thorn_outer_path"])
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 115), 1.0))
+            painter.drawEllipse(QPointF(0.0, 0.0), geom["outer_inner_r"], geom["outer_inner_r"])
+            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 145), 1.0))
+            painter.drawPath(geom["major_ticks_path"])
+
+            painter.setFont(geom["roman_font"])
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 205)))
+            rm_w = max(26.0, wheel_r * 0.15)
+            rm_h = max(11.0, wheel_r * 0.068)
+            for rm in geom["roman_marks"]:
+                painter.save()
+                painter.translate(rm["x"], rm["y"])
+                painter.rotate(rm["angle"])
+                painter.drawText(QRectF(-rm_w / 2.0, -rm_h / 2.0, rm_w, rm_h), Qt.AlignmentFlag.AlignCenter, rm["label"])
+                painter.restore()
+            painter.restore()
+
+        elif wheel_style == "steampunk":
+            # Layer 1: Inner Brass Pinion Gear + Balance Spokes
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 175), 1.3))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(QPointF(0.0, 0.0), geom["hub_collar_r"], geom["hub_collar_r"])
+
+            painter.save()
+            painter.rotate(self._inner_angle)
+            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 132), 1.1))
+            painter.drawPath(geom["gear_inner_hub_path"])
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 118), 1.35))
+            painter.drawPath(geom["gear_spokes_path"])
+            painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 86), 0.9))
+            painter.drawEllipse(QPointF(0.0, 0.0), geom["inner_core_r"], geom["inner_core_r"])
+            painter.restore()
+
+            # Layer 2: Counter-Rotating 24-Tooth Brass Spur Gear + 6 Spoked Mini-Pinions (CCW)
+            painter.save()
+            painter.rotate(self._middle_angle)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 145), 1.15))
+            painter.drawPath(geom["gear_middle_path"])
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 98), 0.9))
+            painter.drawEllipse(QPointF(0.0, 0.0), geom["middle_inner_r"], geom["middle_inner_r"])
+
+            sat_fill = _mix_qcolor(slice_default_c, bg_color, 0.45)
+            for sat in geom["satellites"]:
+                sr = sat["r"]
+                painter.save()
+                painter.translate(sat["x"], sat["y"])
+                painter.setBrush(QBrush(QColor(sat_fill.red(), sat_fill.green(), sat_fill.blue(), 242)))
+                painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 170), 1.05))
+                painter.drawPath(geom["gear_sat_path"])
+                painter.setPen(QPen(accent_bright, 0.95))
+                painter.drawLine(QPointF(-sr * 0.52, 0.0), QPointF(sr * 0.52, 0.0))
+                painter.drawLine(QPointF(0.0, -sr * 0.52), QPointF(0.0, sr * 0.52))
+                painter.setBrush(QBrush(accent_bright))
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.drawEllipse(QPointF(0.0, 0.0), max(1.6, sr * 0.22), max(1.6, sr * 0.22))
+                painter.restore()
+            painter.restore()
+
+            # Layer 3: Outer 36-Tooth Clockwork Bezel + 12 Bezel Rivets + Vernier Ticks (CW)
+            painter.save()
+            painter.rotate(self._outer_angle)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 175), 1.3))
+            painter.drawPath(geom["gear_outer_path"])
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 118), 1.0))
+            painter.drawEllipse(QPointF(0.0, 0.0), geom["outer_inner_r"], geom["outer_inner_r"])
+            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 165), 1.1))
+            painter.drawPath(geom["major_ticks_path"])
+            painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 75), 0.7))
+            painter.drawPath(geom["minor_ticks_path"])
+            for rv in geom["gear_rivets"]:
+                painter.setBrush(QBrush(QColor(0, 0, 0, 240)))
+                painter.setPen(QPen(accent_bright, 0.95))
+                painter.drawEllipse(rv, 2.2, 2.2)
+            painter.restore()
+
+        elif wheel_style == "futuristic":
+            # Layer 1: Inner Chamfered Octagon + Tactical Reticle
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 185), 1.25))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(QPointF(0.0, 0.0), geom["hub_collar_r"], geom["hub_collar_r"])
+
+            painter.save()
+            painter.rotate(self._inner_angle)
+            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 118), 1.1))
+            painter.drawPath(geom["futuristic_inner_oct_path"])
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 135), 0.95))
+            painter.drawPath(geom["connectors_path"])
+            painter.restore()
+
+            # Layer 2: Segmented Middle HUD Arcs + 6 Hexagonal Sensor Nodes (CCW)
+            painter.save()
+            painter.rotate(self._middle_angle)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 145), 1.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+            painter.drawPath(geom["futuristic_middle_arcs_path"])
+            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 72), 0.75, Qt.PenStyle.DashLine))
+            painter.drawEllipse(QPointF(0.0, 0.0), geom["middle_inner_r"], geom["middle_inner_r"])
+
+            sat_fill = _mix_qcolor(slice_default_c, bg_color, 0.45)
+            for sat in geom["satellites"]:
+                painter.save()
+                painter.translate(sat["x"], sat["y"])
+                painter.setBrush(QBrush(QColor(sat_fill.red(), sat_fill.green(), sat_fill.blue(), 240)))
+                painter.setPen(QPen(accent_bright, 1.0))
+                painter.drawPath(geom["futuristic_sat_hex_path"])
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(highlight_c))
+                painter.drawEllipse(QPointF(0.0, 0.0), 1.6, 1.6)
+                painter.restore()
+            painter.restore()
+
+            # Layer 3: Outer Segmented Orbital Arc Brackets + Corner Brackets + 000°..315° Telemetry (CW)
+            painter.save()
+            painter.rotate(self._outer_angle)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 168), 1.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+            painter.drawPath(geom["futuristic_outer_arcs_path"])
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 125), 1.05))
+            painter.drawPath(geom["futuristic_corner_rails_path"])
+            painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 105), 0.9))
+            painter.drawPath(geom["major_ticks_path"])
+
+            painter.setFont(geom["unit_mono_font"])
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 210)))
+            az_w = max(28.0, wheel_r * 0.16)
+            az_h = max(11.0, wheel_r * 0.068)
+            for az in geom["futuristic_azimuth_marks"]:
+                painter.save()
+                painter.translate(az["x"], az["y"])
+                painter.rotate(az["angle"])
+                painter.drawText(QRectF(-az_w / 2.0, -az_h / 2.0, az_w, az_h), Qt.AlignmentFlag.AlignCenter, az["label"])
+                painter.restore()
+            painter.restore()
+
+        else:
+            # DEFAULT: ARCANA MAGIC CIRCLE (Layers 1, 2, 3)
+            collar_pen = QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 155), 1.15)
+            collar_pen.setDashPattern([6.0, 4.0, 2.0, 3.5])
+            collar_pen.setDashOffset(-self._hub_pulse_phase * 4.0)
+            painter.setPen(collar_pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(QPointF(0.0, 0.0), geom["hub_collar_r"], geom["hub_collar_r"])
+
+            painter.save()
+            painter.rotate(self._inner_angle)
+            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 78), 1.0))
+            painter.drawEllipse(QPointF(0.0, 0.0), geom["inner_geom_r"], geom["inner_geom_r"])
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 86), 0.9, Qt.PenStyle.DotLine))
+            painter.drawEllipse(QPointF(0.0, 0.0), geom["inner_core_r"], geom["inner_core_r"])
+            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 82), 1.0))
+            painter.drawPath(geom["sq_a_path"])
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 105), 0.95))
+            painter.drawPath(geom["sq_b_path"])
+            painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 70), 0.85))
+            painter.drawPath(geom["petals_path"])
+            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 46), 0.75))
+            painter.drawPath(geom["connectors_path"])
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 200)))
+            for pt in geom["diamond_pts"]:
+                painter.drawEllipse(pt, 1.7, 1.7)
+            painter.restore()
+
+            painter.save()
+            painter.rotate(self._astrolabe_angle)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 138), 1.15, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawPath(geom["astrolabe_arcs_path"])
+            finial_fill = _mix_qcolor(bg_color, accent, 0.16)
+            for fin in geom["astrolabe_finials"]:
+                painter.save()
+                painter.translate(fin["x"], fin["y"])
+                painter.rotate(fin["angle"])
+                painter.setBrush(QBrush(QColor(finial_fill.red(), finial_fill.green(), finial_fill.blue(), 242)))
+                painter.setPen(QPen(accent_bright, 1.05))
+                painter.drawPath(geom["finial_unit"])
+                painter.restore()
+            painter.restore()
+
+            # LAYER 2: MIDDLE RING (Alchemical/Runic Glyphs + 6 Satellite Circles, CCW)
+            painter.save()
+            painter.rotate(self._middle_angle)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 96), 1.0))
+            painter.drawEllipse(QPointF(0.0, 0.0), geom["middle_outer_r"], geom["middle_outer_r"])
+            painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 84), 0.9))
+            painter.drawEllipse(QPointF(0.0, 0.0), geom["middle_inner_r"], geom["middle_inner_r"])
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 58), 0.7, Qt.PenStyle.DotLine))
+            painter.drawEllipse(QPointF(0.0, 0.0), (geom["middle_outer_r"] + geom["middle_inner_r"]) / 2.0, (geom["middle_outer_r"] + geom["middle_inner_r"]) / 2.0)
+
+            for mr in geom["middle_runes"]:
+                alpha = 148
+                glyph_c = QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), alpha)
+                if hovered_slot_angle is not None:
+                    world_ang = (mr["angle"] + self._middle_angle) % 360.0
+                    if _shortest_angle_diff(world_ang, hovered_slot_angle) <= 34.0:
+                        flicker = 0.5 + 0.5 * math.sin(self._hub_pulse_phase * 2.8 + mr["angle"])
+                        alpha = int(165 + 90 * flicker)
+                        lit_c = _mix_qcolor(ring_tint, highlight_c, 0.65)
+                        glyph_c = QColor(lit_c.red(), lit_c.green(), lit_c.blue(), alpha)
+                self._draw_vector_glyph(painter, mr["def"], mr["x"], mr["y"], mr["angle"], mr["scale"], glyph_c, 1.6)
+
+            sat_fill = _mix_qcolor(slice_default_c, bg_color, 0.5)
+            for sat in geom["satellites"]:
+                sr = sat["r"]
+                painter.save()
+                painter.translate(sat["x"], sat["y"])
+                painter.setBrush(QBrush(QColor(sat_fill.red(), sat_fill.green(), sat_fill.blue(), 242)))
+                painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 155), 1.05))
+                painter.drawEllipse(QPointF(0.0, 0.0), sr, sr)
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 108), 0.7))
-                painter.drawEllipse(QPointF(lobe["x"], lobe["y"]), lr * 0.66, lr * 0.66)
+                painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 115), 0.7))
+                painter.drawEllipse(QPointF(0.0, 0.0), sr - 2.3, sr - 2.3)
+                self._draw_vector_glyph(
+                    painter,
+                    sat["def"],
+                    0.0,
+                    0.0,
+                    sat["angle"],
+                    sr * 0.056,
+                    QColor(highlight_c.red(), highlight_c.green(), highlight_c.blue(), 208),
+                    1.5,
+                )
+                painter.restore()
+            painter.restore()
 
+            # LAYER 3: OUTER RING (Double Hairline, Ticks, Roman Marks & Elder Futhark, CW)
+            painter.save()
+            painter.rotate(self._outer_angle)
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 184 if is_major else 154), 1.15 if is_major else 0.95))
-            painter.drawEllipse(QPointF(0.0, 0.0), dr, dr)
-            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 134 if is_major else 108), 0.85))
-            painter.drawEllipse(QPointF(0.0, 0.0), dc["inner_rim_r"], dc["inner_rim_r"])
-            painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 92), 0.75, Qt.PenStyle.SolidLine if is_major else Qt.PenStyle.DotLine))
-            painter.drawEllipse(QPointF(0.0, 0.0), dc["inner_track_r"], dc["inner_track_r"])
+            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 148), 1.2))
+            painter.drawEllipse(QPointF(0.0, 0.0), geom["outer_r"], geom["outer_r"])
+            painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 108), 0.95))
+            painter.drawEllipse(QPointF(0.0, 0.0), geom["outer_inner_r"], geom["outer_inner_r"])
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 72), 0.8))
+            painter.drawEllipse(QPointF(0.0, 0.0), geom["outer_rune_r"] - max(7.0, wheel_r * 0.052), geom["outer_rune_r"] - max(7.0, wheel_r * 0.052))
 
-            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 196), 1.0))
-            painter.drawPath(dc["major_ticks_path"])
-            painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 96), 0.65))
-            painter.drawPath(dc["minor_ticks_path"])
+            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 168), 1.15))
+            painter.drawPath(geom["major_ticks_path"])
+            painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 78), 0.75))
+            painter.drawPath(geom["minor_ticks_path"])
 
-            deco_rune_c = QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 198 if is_major else 172)
-            for mr in dc["runes"]:
-                self._draw_vector_glyph(painter, mr["def"], mr["x"], mr["y"], mr["angle"], mr["scale"], deco_rune_c, 1.55)
+            painter.setFont(geom["roman_font"])
+            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 190)))
+            rm_w = max(26.0, wheel_r * 0.15)
+            rm_h = max(11.0, wheel_r * 0.068)
+            for rm in geom["roman_marks"]:
+                painter.save()
+                painter.translate(rm["x"], rm["y"])
+                painter.rotate(rm["angle"])
+                painter.drawText(QRectF(-rm_w / 2.0, -rm_h / 2.0, rm_w, rm_h), Qt.AlignmentFlag.AlignCenter, rm["label"])
+                painter.restore()
+
+            for rune in geom["outer_runes"]:
+                alpha = 166
+                rune_c = QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), alpha)
+                if hovered_slot_angle is not None:
+                    world_ang = (rune["angle"] + self._outer_angle) % 360.0
+                    if _shortest_angle_diff(world_ang, hovered_slot_angle) <= 32.0:
+                        flicker = 0.5 + 0.5 * math.sin(self._hub_pulse_phase * 2.6 + rune["angle"])
+                        alpha = int(168 + 87 * flicker)
+                        lit_c = _mix_qcolor(silver_etched, accent_bright, 0.72)
+                        rune_c = QColor(lit_c.red(), lit_c.green(), lit_c.blue(), alpha)
+                self._draw_vector_glyph(painter, rune["def"], rune["x"], rune["y"], rune["angle"], rune["scale"], rune_c, 1.65)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 138)))
+                painter.drawEllipse(QPointF(rune["dot_x"], rune["dot_y"]), 1.05, 1.05)
             painter.restore()
 
-            # Inner counter-rotating sacred geometry & crest sigil
-            painter.save()
-            painter.rotate(self._deco_inner_angles[d_idx])
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            for p_idx, poly_p in enumerate(dc["poly_paths"]):
-                poly_c = accent_bright if p_idx == 0 else silver_etched
-                painter.setPen(QPen(QColor(poly_c.red(), poly_c.green(), poly_c.blue(), 128), 0.9))
-                painter.drawPath(poly_p)
-            painter.setBrush(QBrush(QColor(0, 0, 0, 224)))
-            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 168), 0.95))
-            painter.drawEllipse(QPointF(0.0, 0.0), dc["core_r"], dc["core_r"])
-            self._draw_vector_glyph(
-                painter,
-                dc["crest_def"],
-                0.0,
-                0.0,
-                0.0,
-                dc["crest_scale"],
-                QColor(highlight_c.red(), highlight_c.green(), highlight_c.blue(), 234),
-                1.6,
-            )
-            painter.restore()
-            painter.restore()
-        painter.restore()
-
-        # =====================================================================
-        # LAYER 1: CENTER SACRED MANDALA + ASTROLABE + FLOWING COLLAR
-        # =====================================================================
-        painter.save()
-        painter.translate(cx, cy)
-
-        collar_pen = QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 155), 1.15)
-        collar_pen.setDashPattern([6.0, 4.0, 2.0, 3.5])
-        collar_pen.setDashOffset(-self._hub_pulse_phase * 4.0)
-        painter.setPen(collar_pen)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawEllipse(QPointF(0.0, 0.0), geom["hub_collar_r"], geom["hub_collar_r"])
-
-        painter.save()
-        painter.rotate(self._inner_angle)
-        painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 78), 1.0))
-        painter.drawEllipse(QPointF(0.0, 0.0), geom["inner_geom_r"], geom["inner_geom_r"])
-        painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 86), 0.9, Qt.PenStyle.DotLine))
-        painter.drawEllipse(QPointF(0.0, 0.0), geom["inner_core_r"], geom["inner_core_r"])
-        painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 82), 1.0))
-        painter.drawPath(geom["sq_a_path"])
-        painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 105), 0.95))
-        painter.drawPath(geom["sq_b_path"])
-        painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 70), 0.85))
-        painter.drawPath(geom["petals_path"])
-        painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 46), 0.75))
-        painter.drawPath(geom["connectors_path"])
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QBrush(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 200)))
-        for pt in geom["diamond_pts"]:
-            painter.drawEllipse(pt, 1.7, 1.7)
-        painter.restore()
-
-        painter.save()
-        painter.rotate(self._astrolabe_angle)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 138), 1.15, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        painter.drawPath(geom["astrolabe_arcs_path"])
-        finial_fill = _mix_qcolor(bg_color, accent, 0.16)
-        for fin in geom["astrolabe_finials"]:
-            painter.save()
-            painter.translate(fin["x"], fin["y"])
-            painter.rotate(fin["angle"])
-            painter.setBrush(QBrush(QColor(finial_fill.red(), finial_fill.green(), finial_fill.blue(), 242)))
-            painter.setPen(QPen(accent_bright, 1.05))
-            painter.drawPath(geom["finial_unit"])
-            painter.restore()
-        painter.restore()
-
-        # =====================================================================
-        # LAYER 2: MIDDLE RING (Alchemical/Runic Glyphs + 6 Satellite Circles, CCW)
-        # =====================================================================
-        painter.save()
-        painter.rotate(self._middle_angle)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 96), 1.0))
-        painter.drawEllipse(QPointF(0.0, 0.0), geom["middle_outer_r"], geom["middle_outer_r"])
-        painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 84), 0.9))
-        painter.drawEllipse(QPointF(0.0, 0.0), geom["middle_inner_r"], geom["middle_inner_r"])
-        painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 58), 0.7, Qt.PenStyle.DotLine))
-        painter.drawEllipse(QPointF(0.0, 0.0), (geom["middle_outer_r"] + geom["middle_inner_r"]) / 2.0, (geom["middle_outer_r"] + geom["middle_inner_r"]) / 2.0)
-
-        for mr in geom["middle_runes"]:
-            alpha = 148
-            glyph_c = QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), alpha)
-            if hovered_slot_angle is not None:
-                world_ang = (mr["angle"] + self._middle_angle) % 360.0
-                if _shortest_angle_diff(world_ang, hovered_slot_angle) <= 34.0:
-                    flicker = 0.5 + 0.5 * math.sin(self._hub_pulse_phase * 2.8 + mr["angle"])
-                    alpha = int(165 + 90 * flicker)
-                    lit_c = _mix_qcolor(ring_tint, highlight_c, 0.65)
-                    glyph_c = QColor(lit_c.red(), lit_c.green(), lit_c.blue(), alpha)
-            self._draw_vector_glyph(painter, mr["def"], mr["x"], mr["y"], mr["angle"], mr["scale"], glyph_c, 1.6)
-
-        sat_fill = _mix_qcolor(slice_default_c, bg_color, 0.5)
-        for sat in geom["satellites"]:
-            sr = sat["r"]
-            painter.save()
-            painter.translate(sat["x"], sat["y"])
-            painter.setBrush(QBrush(QColor(sat_fill.red(), sat_fill.green(), sat_fill.blue(), 242)))
-            painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 155), 1.05))
-            painter.drawEllipse(QPointF(0.0, 0.0), sr, sr)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 115), 0.7))
-            painter.drawEllipse(QPointF(0.0, 0.0), sr - 2.3, sr - 2.3)
-            self._draw_vector_glyph(
-                painter,
-                sat["def"],
-                0.0,
-                0.0,
-                sat["angle"],
-                sr * 0.056,
-                QColor(highlight_c.red(), highlight_c.green(), highlight_c.blue(), 208),
-                1.5,
-            )
-            painter.restore()
-        painter.restore()
-
-        # =====================================================================
-        # LAYER 3: OUTER RING (Double Hairline, Ticks, Roman Marks & Elder Futhark, CW)
-        # =====================================================================
-        painter.save()
-        painter.rotate(self._outer_angle)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 148), 1.2))
-        painter.drawEllipse(QPointF(0.0, 0.0), geom["outer_r"], geom["outer_r"])
-        painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 108), 0.95))
-        painter.drawEllipse(QPointF(0.0, 0.0), geom["outer_inner_r"], geom["outer_inner_r"])
-        painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 72), 0.8))
-        painter.drawEllipse(QPointF(0.0, 0.0), geom["outer_rune_r"] - max(7.0, wheel_r * 0.052), geom["outer_rune_r"] - max(7.0, wheel_r * 0.052))
-
-        painter.setPen(QPen(QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), 168), 1.15))
-        painter.drawPath(geom["major_ticks_path"])
-        painter.setPen(QPen(QColor(ring_tint.red(), ring_tint.green(), ring_tint.blue(), 78), 0.75))
-        painter.drawPath(geom["minor_ticks_path"])
-
-        painter.setFont(geom["roman_font"])
-        painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 190)))
-        rm_w = max(26.0, wheel_r * 0.15)
-        rm_h = max(11.0, wheel_r * 0.068)
-        for rm in geom["roman_marks"]:
-            painter.save()
-            painter.translate(rm["x"], rm["y"])
-            painter.rotate(rm["angle"])
-            painter.drawText(QRectF(-rm_w / 2.0, -rm_h / 2.0, rm_w, rm_h), Qt.AlignmentFlag.AlignCenter, rm["label"])
-            painter.restore()
-
-        for rune in geom["outer_runes"]:
-            alpha = 166
-            rune_c = QColor(silver_etched.red(), silver_etched.green(), silver_etched.blue(), alpha)
-            if hovered_slot_angle is not None:
-                world_ang = (rune["angle"] + self._outer_angle) % 360.0
-                if _shortest_angle_diff(world_ang, hovered_slot_angle) <= 32.0:
-                    flicker = 0.5 + 0.5 * math.sin(self._hub_pulse_phase * 2.6 + rune["angle"])
-                    alpha = int(168 + 87 * flicker)
-                    lit_c = _mix_qcolor(silver_etched, accent_bright, 0.72)
-                    rune_c = QColor(lit_c.red(), lit_c.green(), lit_c.blue(), alpha)
-            self._draw_vector_glyph(painter, rune["def"], rune["x"], rune["y"], rune["angle"], rune["scale"], rune_c, 1.65)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QBrush(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), 138)))
-            painter.drawEllipse(QPointF(rune["dot_x"], rune["dot_y"]), 1.05, 1.05)
-        painter.restore()
         painter.restore()  # End (cx, cy) transform for background rings
 
         # =====================================================================
@@ -3565,36 +4235,119 @@ class RadialMenuWidget(QWidget):
             painter.translate(nx, ny)
             painter.scale(cur_scale, cur_scale)
 
-            if hover_w > 0.02:
-                halo_r = node_r + max(2.2, node_r * 0.13)
-                halo_w = max(3.6, node_r * 0.26)
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), int(round(156 * hover_w))), halo_w))
-                painter.drawEllipse(QPointF(0.0, 0.0), halo_r, halo_r)
-
-            outer_sigil_pen = QPen(
-                _mix_qcolor(idle_outer_sigil_c, highlight_c, hover_w),
-                0.8 + 0.45 * hover_w,
-                Qt.PenStyle.DashLine,
-            )
-            painter.setPen(outer_sigil_pen)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawEllipse(QPointF(0.0, 0.0), node_r + 3.2, node_r + 3.2)
-
             node_fill = _mix_qcolor(idle_node_fill_c, hover_node_fill_c, hover_w)
             hover_rim_c = _mix_qcolor(accent_bright, QColor("#ffffff"), 0.28)
             node_border = highlight_c if is_pending else _mix_qcolor(idle_node_border_c, hover_rim_c, hover_w)
-            painter.setBrush(QBrush(node_fill))
-            painter.setPen(QPen(node_border, 1.25 + 1.0 * hover_w))
-            painter.drawEllipse(QPointF(0.0, 0.0), node_r, node_r)
 
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QBrush(QColor(accent.red(), accent.green(), accent.blue(), int(round(10 + 46 * hover_w)))))
-            painter.drawEllipse(QPointF(0.0, 0.0), max(2.0, node_r - 1.5), max(2.0, node_r - 1.5))
+            if wheel_style == "minimalistic":
+                if hover_w > 0.02:
+                    halo_r = node_r + max(1.8, node_r * 0.11)
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), int(round(105 * hover_w))), max(2.2, node_r * 0.14)))
+                    painter.drawEllipse(QPointF(0.0, 0.0), halo_r, halo_r)
+                painter.setBrush(QBrush(node_fill))
+                painter.setPen(QPen(node_border, 1.1 + 0.85 * hover_w))
+                painter.drawEllipse(QPointF(0.0, 0.0), node_r, node_r)
+                if hover_w > 0.05:
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), int(round(125 * hover_w))), 0.8))
+                    painter.drawEllipse(QPointF(0.0, 0.0), node_r - 2.6, node_r - 2.6)
+            elif wheel_style == "soulslike":
+                if hover_w > 0.02:
+                    halo_r = node_r + max(2.4, node_r * 0.14)
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), int(round(156 * hover_w))), max(3.6, node_r * 0.26)))
+                    painter.drawEllipse(QPointF(0.0, 0.0), halo_r, halo_r)
+                node_scale_tx = QTransform().scale(node_r, node_r)
+                thorn_outline = node_scale_tx.map(geom["unit_node_gothic_outer_path"])
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(_mix_qcolor(idle_outer_sigil_c, highlight_c, hover_w), 0.9 + 0.45 * hover_w))
+                painter.drawPath(thorn_outline)
+                painter.setBrush(QBrush(node_fill))
+                painter.setPen(QPen(node_border, 1.45 + 0.9 * hover_w))
+                painter.drawEllipse(QPointF(0.0, 0.0), node_r, node_r)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), int(round(115 + 125 * hover_w))), 0.9))
+                painter.drawEllipse(QPointF(0.0, 0.0), node_r - 3.2, node_r - 3.2)
+                for s_deg in (0.0, 90.0, 180.0, 270.0):
+                    s_rad = math.radians(s_deg - 90.0)
+                    sx, sy = (node_r + 1.5) * math.cos(s_rad), (node_r + 1.5) * math.sin(s_rad)
+                    painter.setBrush(QBrush(highlight_c if is_hovered else accent_bright))
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    spur = QPolygonF([QPointF(sx, sy - 2.1), QPointF(sx + 2.1, sy), QPointF(sx, sy + 2.1), QPointF(sx - 2.1, sy)])
+                    painter.drawPolygon(spur)
+            elif wheel_style == "steampunk":
+                if hover_w > 0.02:
+                    halo_r = node_r + max(2.2, node_r * 0.13)
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), int(round(150 * hover_w))), max(3.4, node_r * 0.24)))
+                    painter.drawEllipse(QPointF(0.0, 0.0), halo_r, halo_r)
+                node_scale_tx = QTransform().scale(node_r, node_r)
+                cog_outline = node_scale_tx.map(geom["unit_node_gear_path"])
+                painter.setBrush(QBrush(node_fill))
+                painter.setPen(QPen(_mix_qcolor(idle_outer_sigil_c, highlight_c, hover_w), 1.05 + 0.45 * hover_w))
+                painter.drawPath(cog_outline)
+                painter.setBrush(QBrush(node_fill))
+                painter.setPen(QPen(node_border, 1.3 + 0.85 * hover_w))
+                painter.drawEllipse(QPointF(0.0, 0.0), node_r - 1.2, node_r - 1.2)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), int(round(108 + 135 * hover_w))), 0.85))
+                painter.drawEllipse(QPointF(0.0, 0.0), max(2.0, node_r - 4.0), max(2.0, node_r - 4.0))
+                for r_deg in (45.0, 135.0, 225.0, 315.0):
+                    r_rad = math.radians(r_deg)
+                    rx, ry = (node_r - 2.6) * math.cos(r_rad), (node_r - 2.6) * math.sin(r_rad)
+                    painter.setBrush(QBrush(accent_bright if is_hovered else silver_etched))
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.drawEllipse(QPointF(rx, ry), 1.15, 1.15)
+            elif wheel_style == "futuristic":
+                if hover_w > 0.02:
+                    halo_r = node_r + max(2.0, node_r * 0.12)
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), int(round(146 * hover_w))), max(3.2, node_r * 0.22)))
+                    painter.drawEllipse(QPointF(0.0, 0.0), halo_r, halo_r)
+                node_scale_tx = QTransform().scale(node_r, node_r)
+                oct_path = node_scale_tx.map(geom["unit_node_oct_path"])
+                oct_in_path = node_scale_tx.map(geom["unit_node_oct_inner_path"])
+                painter.setBrush(QBrush(node_fill))
+                painter.setPen(QPen(node_border, 1.3 + 0.9 * hover_w))
+                painter.drawPath(oct_path)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), int(round(105 + 145 * hover_w))), 0.85))
+                painter.drawPath(oct_in_path)
+                br_d = node_r + 2.8
+                br_arm = max(3.2, node_r * 0.28)
+                painter.setPen(QPen(_mix_qcolor(idle_outer_sigil_c, highlight_c, hover_w), 1.1))
+                for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                    painter.drawLine(QPointF(sx * (br_d - br_arm), sy * br_d), QPointF(sx * br_d, sy * br_d))
+                    painter.drawLine(QPointF(sx * br_d, sy * br_d), QPointF(sx * br_d, sy * (br_d - br_arm)))
+            else:
+                if hover_w > 0.02:
+                    halo_r = node_r + max(2.2, node_r * 0.13)
+                    halo_w = max(3.6, node_r * 0.26)
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), int(round(156 * hover_w))), halo_w))
+                    painter.drawEllipse(QPointF(0.0, 0.0), halo_r, halo_r)
 
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), int(round(92 + 148 * hover_w))), 0.8 + 0.25 * hover_w))
-            painter.drawEllipse(QPointF(0.0, 0.0), node_r - 3.2, node_r - 3.2)
+                outer_sigil_pen = QPen(
+                    _mix_qcolor(idle_outer_sigil_c, highlight_c, hover_w),
+                    0.8 + 0.45 * hover_w,
+                    Qt.PenStyle.DashLine,
+                )
+                painter.setPen(outer_sigil_pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawEllipse(QPointF(0.0, 0.0), node_r + 3.2, node_r + 3.2)
+
+                painter.setBrush(QBrush(node_fill))
+                painter.setPen(QPen(node_border, 1.25 + 1.0 * hover_w))
+                painter.drawEllipse(QPointF(0.0, 0.0), node_r, node_r)
+
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(QColor(accent.red(), accent.green(), accent.blue(), int(round(10 + 46 * hover_w)))))
+                painter.drawEllipse(QPointF(0.0, 0.0), max(2.0, node_r - 1.5), max(2.0, node_r - 1.5))
+
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(QColor(accent_bright.red(), accent_bright.green(), accent_bright.blue(), int(round(92 + 148 * hover_w))), 0.8 + 0.25 * hover_w))
+                painter.drawEllipse(QPointF(0.0, 0.0), node_r - 3.2, node_r - 3.2)
 
             # RDR stacked arc pips & flanking left/right chevrons when scrolled
             if stack_info is not None:
@@ -3735,6 +4488,7 @@ class RadialMenuWidget(QWidget):
             bg_color,
             hovered_slot_angle if not is_frozen_bg else None,
             dim_core,
+            wheel_style=wheel_style,
         )
 
         def _draw_hub_crisp_text(rect: QRectF, text_val: str, fg_color: QColor):
@@ -4007,12 +4761,14 @@ class WheelPreviewWidget(QWidget):
         slot_count: int = 8,
         items: Optional[List[Dict[str, Any]]] = None,
         accent_color: str = "#a855f7",
+        wheel_style: str = "arcana",
         parent=None,
     ):
         super().__init__(parent)
         self.slot_count = max(4, min(16, int(slot_count)))
         self.items = items or []
         self.accent_color = accent_color or "#a855f7"
+        self.wheel_style = resolve_wheel_style(wheel_style)
         self.setFixedSize(112, 112)
 
     def set_preview_state(
@@ -4020,12 +4776,15 @@ class WheelPreviewWidget(QWidget):
         slot_count: int,
         items: Optional[List[Dict[str, Any]]] = None,
         accent_color: Optional[str] = None,
+        wheel_style: Optional[str] = None,
     ):
         self.slot_count = max(4, min(16, int(slot_count)))
         if items is not None:
             self.items = items
         if accent_color:
             self.accent_color = accent_color
+        if wheel_style:
+            self.wheel_style = resolve_wheel_style(wheel_style)
         self.update()
 
     def paintEvent(self, event):
@@ -4037,17 +4796,43 @@ class WheelPreviewWidget(QWidget):
         if not accent_q.isValid():
             accent_q = QColor("#a855f7")
 
+        style = resolve_wheel_style(self.wheel_style)
+        painter.save()
+        painter.translate(cx, cy)
+
         # Outer obsidian disc matching Web Preview
         painter.setBrush(QBrush(QColor(7, 7, 12, 235)))
-        painter.setPen(QPen(QColor(226, 232, 240, 88), 1.0))
-        painter.drawEllipse(QPointF(cx, cy), 49.0, 49.0)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawEllipse(QPointF(0.0, 0.0), 49.0, 49.0)
 
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(226, 232, 240, 44), 0.7))
-        painter.drawEllipse(QPointF(cx, cy), 45.0, 45.0)
-
-        painter.setPen(QPen(QColor(accent_q.red(), accent_q.green(), accent_q.blue(), 86), 0.8, Qt.PenStyle.DashLine))
-        painter.drawEllipse(QPointF(cx, cy), 24.0, 24.0)
+        if style == "steampunk":
+            painter.setPen(QPen(QColor(accent_q.red(), accent_q.green(), accent_q.blue(), 135), 1.0))
+            painter.drawPath(_build_gear_qpath(49.5, 3.2, 24))
+            painter.setPen(QPen(QColor(226, 232, 240, 56), 0.7))
+            painter.drawEllipse(QPointF(0.0, 0.0), 44.0, 44.0)
+        elif style == "soulslike":
+            painter.setPen(QPen(QColor(accent_q.red(), accent_q.green(), accent_q.blue(), 145), 1.05))
+            painter.drawPath(_build_gothic_thorn_qpath(49.5, 16, 3.5))
+            painter.setPen(QPen(QColor(226, 232, 240, 56), 0.75))
+            painter.drawEllipse(QPointF(0.0, 0.0), 44.5, 44.5)
+        elif style == "futuristic":
+            painter.setPen(QPen(QColor(accent_q.red(), accent_q.green(), accent_q.blue(), 155), 1.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+            f_r = QRectF(-49.0, -49.0, 98.0, 98.0)
+            for q in range(8):
+                painter.drawArc(f_r, int((-(q * 45.0 + 11.0) + 90.0) * 16), int(-26.0 * 16))
+            painter.setPen(QPen(QColor(226, 232, 240, 62), 0.8))
+            painter.drawPath(_build_chamfer_oct_qpath(23.5, 0.34))
+        elif style == "minimalistic":
+            painter.setPen(QPen(QColor(accent_q.red(), accent_q.green(), accent_q.blue(), 110), 0.9))
+            painter.drawEllipse(QPointF(0.0, 0.0), 49.0, 49.0)
+        else:
+            painter.setPen(QPen(QColor(226, 232, 240, 88), 1.0))
+            painter.drawEllipse(QPointF(0.0, 0.0), 49.0, 49.0)
+            painter.setPen(QPen(QColor(226, 232, 240, 44), 0.7))
+            painter.drawEllipse(QPointF(0.0, 0.0), 45.0, 45.0)
+            painter.setPen(QPen(QColor(accent_q.red(), accent_q.green(), accent_q.blue(), 86), 0.8, Qt.PenStyle.DashLine))
+            painter.drawEllipse(QPointF(0.0, 0.0), 24.0, 24.0)
 
         is_dual = self.slot_count >= 13
         is_expanded = 9 <= self.slot_count <= 12
@@ -4055,7 +4840,7 @@ class WheelPreviewWidget(QWidget):
         if is_dual:
             pen_dash = QPen(QColor(226, 232, 240, 58), 1.0, Qt.PenStyle.DashLine)
             painter.setPen(pen_dash)
-            painter.drawEllipse(QPointF(cx, cy), 29.0, 29.0)
+            painter.drawEllipse(QPointF(0.0, 0.0), 29.0, 29.0)
 
         for idx in range(self.slot_count):
             sectors = 8 if is_dual else self.slot_count
@@ -4064,22 +4849,161 @@ class WheelPreviewWidget(QWidget):
             step = (2.0 * math.pi) / sectors
             angle = s * step
             r = (19.0 if ring == 0 else 38.0) if is_dual else (36.0 if is_expanded else 33.0)
-            px = cx + r * math.sin(angle)
-            py = cy - r * math.cos(angle)
+            px = r * math.sin(angle)
+            py = -r * math.cos(angle)
 
             item = self.items[idx] if idx < len(self.items) else None
             border_c = QColor(accent_q.red(), accent_q.green(), accent_q.blue(), 220) if item else QColor(226, 232, 240, 76)
             dot_r = 4.4 if (is_dual or self.slot_count > 10) else 5.4
 
+            painter.save()
+            painter.translate(px, py)
             painter.setBrush(QBrush(QColor(10, 10, 16, 242)))
             painter.setPen(QPen(border_c, 1.1))
-            painter.drawEllipse(QPointF(px, py), dot_r, dot_r)
+            if style == "futuristic":
+                painter.drawPath(_build_chamfer_oct_qpath(dot_r, 0.34))
+            elif style == "steampunk":
+                painter.drawPath(_build_gear_qpath(dot_r * 1.12, dot_r * 0.22, 8))
+            else:
+                painter.drawEllipse(QPointF(0.0, 0.0), dot_r, dot_r)
+            painter.restore()
 
         # Center hub
         painter.setBrush(QBrush(QColor("#09090b")))
         painter.setPen(QPen(QColor(accent_q.red(), accent_q.green(), accent_q.blue(), 175), 1.2))
-        painter.drawEllipse(QPointF(cx, cy), 9.5, 9.5)
+        if style == "futuristic":
+            painter.drawPath(_build_chamfer_oct_qpath(9.5, 0.34))
+        else:
+            painter.drawEllipse(QPointF(0.0, 0.0), 9.5, 9.5)
+        painter.restore()
         painter.end()
+
+
+class _StyleEmblemWidget(QWidget):
+    """Crisp 36x36 miniature SVG-like style emblem for WheelStyleCard."""
+    def __init__(self, style_id: str, selected: bool = False, parent=None):
+        super().__init__(parent)
+        self.style_id = resolve_wheel_style(style_id)
+        self.selected = selected
+        self.setFixedSize(36, 36)
+
+    def set_selected(self, selected: bool):
+        self.selected = selected
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.translate(18.0, 18.0)
+
+        fg = QColor("#ffffff") if self.selected else QColor("#a1a1aa")
+        sub = QColor(255, 255, 255, 110) if self.selected else QColor(161, 161, 170, 90)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+
+        if self.style_id == "arcana":
+            p.setPen(QPen(fg, 1.3))
+            p.drawEllipse(QPointF(0.0, 0.0), 14.5, 14.5)
+            p.setPen(QPen(sub, 0.9, Qt.PenStyle.DashLine))
+            p.drawEllipse(QPointF(0.0, 0.0), 10.5, 10.5)
+            p.setPen(QPen(fg, 1.0))
+            p.drawPolygon(QPolygonF([QPointF(0.0, -9.5), QPointF(8.2, 4.8), QPointF(-8.2, 4.8)]))
+            p.drawPolygon(QPolygonF([QPointF(0.0, 9.5), QPointF(8.2, -4.8), QPointF(-8.2, -4.8)]))
+        elif self.style_id == "minimalistic":
+            p.setPen(QPen(fg, 1.3))
+            p.drawEllipse(QPointF(0.0, 0.0), 14.0, 14.0)
+            p.setPen(QPen(sub, 0.9))
+            p.drawEllipse(QPointF(0.0, 0.0), 7.5, 7.5)
+            p.setBrush(QBrush(fg))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawEllipse(QPointF(0.0, 0.0), 1.8, 1.8)
+        elif self.style_id == "soulslike":
+            p.setPen(QPen(fg, 1.25))
+            p.drawPath(_build_gothic_thorn_qpath(15.2, 12, 2.8))
+            p.drawPolygon(QPolygonF([QPointF(0.0, -9.5), QPointF(3.6, 0.0), QPointF(0.0, 9.5), QPointF(-3.6, 0.0)]))
+            p.drawPolygon(QPolygonF([QPointF(-9.5, 0.0), QPointF(0.0, -3.6), QPointF(9.5, 0.0), QPointF(0.0, 3.6)]))
+        elif self.style_id == "steampunk":
+            p.setPen(QPen(fg, 1.25))
+            p.drawPath(_build_gear_qpath(15.0, 2.6, 12))
+            p.setPen(QPen(sub, 1.0))
+            p.drawEllipse(QPointF(0.0, 0.0), 8.2, 8.2)
+            p.drawLine(QPointF(-8.2, 0.0), QPointF(8.2, 0.0))
+            p.drawLine(QPointF(0.0, -8.2), QPointF(0.0, 8.2))
+        elif self.style_id == "futuristic":
+            p.setPen(QPen(fg, 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+            r_arc = QRectF(-14.5, -14.5, 29.0, 29.0)
+            for q in range(4):
+                p.drawArc(r_arc, int((-(q * 90.0 + 14.0) + 90.0) * 16), int(-58.0 * 16))
+            p.setPen(QPen(sub, 1.0))
+            p.drawPath(_build_chamfer_oct_qpath(8.8, 0.34))
+            p.setPen(QPen(fg, 1.0))
+            p.drawLine(QPointF(-4.5, 0.0), QPointF(4.5, 0.0))
+            p.drawLine(QPointF(0.0, -4.5), QPointF(0.0, 4.5))
+        p.end()
+
+
+class WheelStyleCard(QFrame):
+    """Clickable matte obsidian card for selecting one of the 5 architectural wheel styles."""
+    def __init__(
+        self,
+        style_id: str,
+        name: str,
+        tag: str,
+        desc: str,
+        selected: bool,
+        on_select,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.style_id = resolve_wheel_style(style_id)
+        self.on_select = on_select
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(12, 11, 12, 11)
+        root.setSpacing(6)
+
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(8)
+        self.emblem = _StyleEmblemWidget(self.style_id, selected=selected)
+        top.addWidget(self.emblem, 0, Qt.AlignmentFlag.AlignCenter)
+
+        name_col = QVBoxLayout()
+        name_col.setSpacing(1)
+        lbl_name = QLabel(name)
+        lbl_name.setStyleSheet("font-size: 12px; font-weight: 700; color: #ffffff; background: transparent;")
+        lbl_tag = QLabel(tag.upper())
+        lbl_tag.setStyleSheet("font-family: Consolas, monospace; font-size: 9px; color: #a1a1aa; background: transparent;")
+        name_col.addWidget(lbl_name)
+        name_col.addWidget(lbl_tag)
+        top.addLayout(name_col, 1)
+
+        self.lbl_check = QLabel("✓")
+        self.lbl_check.setStyleSheet("font-size: 12px; font-weight: 700; color: #ffffff; background: transparent;")
+        top.addWidget(self.lbl_check, 0, Qt.AlignmentFlag.AlignTop)
+        root.addLayout(top)
+
+        lbl_desc = QLabel(desc)
+        lbl_desc.setWordWrap(True)
+        lbl_desc.setStyleSheet("font-size: 10px; color: #a1a1aa; background: transparent;")
+        root.addWidget(lbl_desc)
+
+        self.set_selected(selected)
+
+    def set_selected(self, selected: bool):
+        obj_name = "ThemeCardSelected" if selected else "ThemeCard"
+        if self.objectName() != obj_name:
+            self.setObjectName(obj_name)
+            self.style().unpolish(self)
+            self.style().polish(self)
+        self.emblem.set_selected(selected)
+        self.lbl_check.setVisible(selected)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.on_select(self.style_id)
+        super().mousePressEvent(event)
 
 
 SLOT_TYPE_LABELS = {
@@ -4451,6 +5375,9 @@ class SettingsDialog(QDialog):
 
         raw_theme_name = self.config.get("settings", {}).get("theme", {}).get("name", "Solar Grimoire & Lapis Lazuli")
         self.selected_theme_name: str = resolve_theme_name(raw_theme_name)
+        self.selected_wheel_style: str = resolve_wheel_style(
+            self.config.get("settings", {}).get("wheel_style", "arcana")
+        )
         self.hub_logo_image: str = str(self.config.get("settings", {}).get("hub_logo_image", "")).strip()
         self.selected_mouse_trigger: str = self._normalize_mouse_trigger(
             self.config.get("settings", {}).get("mouse_trigger", "none")
@@ -4845,7 +5772,7 @@ class SettingsDialog(QDialog):
         tab_specs = [
             (f"Wheel Slots ({len(self.slot_items)})", self.create_slots_tab(), "TabBtn"),
             ("Logo && Name", self.create_branding_tab(), "TabBtn"),
-            ("Themes && Radius", self.create_appearance_tab(), "TabBtn"),
+            ("Styles && Themes", self.create_appearance_tab(), "TabBtn"),
             ("Cursor && Flick", self.create_triggers_tab(), "TabBtn"),
             ("Memory", self.create_performance_tab(), "TabBtn"),
             ("Safe Mode", self.create_safe_mode_tab(), "SafeTabBtn"),
@@ -5121,13 +6048,69 @@ class SettingsDialog(QDialog):
         return widget
 
     def create_appearance_tab(self) -> QWidget:
-        """Tab 3: Themes & Radius (Exact 3-column Color Profile card grid + horizontal sliders matching Web Preview)."""
+        """Tab 3: Styles & Themes (5 Visual Styles + 14 OLED Color Profiles + Radius Sliders)."""
         widget = QWidget()
         layout = QVBoxLayout(widget)
         layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(20)
 
-        # Color Profile 2-column grid (8 Arcana themes with Main & Subfolder Alternate hues)
+        # ── Wheel Visual Style 5-card grid ──────────────────────────────────
+        style_section = QVBoxLayout()
+        style_section.setSpacing(10)
+        style_hdr = QHBoxLayout()
+        lbl_style = QLabel("Wheel Visual Style")
+        lbl_style.setObjectName("SectionLabel")
+        style_hdr.addWidget(lbl_style)
+        style_hdr.addStretch()
+        lbl_style_sub = QLabel("Architecture · Combines with any Color Profile")
+        lbl_style_sub.setStyleSheet("font-size: 11px; color: #71717a;")
+        style_hdr.addWidget(lbl_style_sub)
+        style_section.addLayout(style_hdr)
+
+        style_grid_wrap = QWidget()
+        style_grid = QGridLayout(style_grid_wrap)
+        style_grid.setContentsMargins(0, 0, 0, 0)
+        style_grid.setSpacing(10)
+        self._style_cards: Dict[str, WheelStyleCard] = {}
+
+        def select_wheel_style(style_id: str):
+            self.selected_wheel_style = resolve_wheel_style(style_id)
+            for sid, card in self._style_cards.items():
+                card.set_selected(sid == self.selected_wheel_style)
+            accent_hex = THEME_PRESETS.get(self.selected_theme_name, {}).get("accent_color", "#FBBF24")
+            if hasattr(self, "wheel_preview"):
+                self.wheel_preview.set_preview_state(
+                    self.spin_slot_count.value(),
+                    self.slot_items,
+                    accent_hex,
+                    wheel_style=self.selected_wheel_style,
+                )
+
+        style_cols = 3
+        for idx, st in enumerate(WHEEL_STYLE_PRESETS):
+            sid = st["id"]
+            scard = WheelStyleCard(
+                style_id=sid,
+                name=st["name"],
+                tag=st["tag"],
+                desc=st["desc"],
+                selected=(sid == self.selected_wheel_style),
+                on_select=select_wheel_style,
+            )
+            self._style_cards[sid] = scard
+            style_grid.addWidget(scard, idx // style_cols, idx % style_cols)
+        for c in range(style_cols):
+            style_grid.setColumnStretch(c, 1)
+
+        style_section.addWidget(style_grid_wrap)
+        layout.addLayout(style_section)
+
+        style_div = QFrame()
+        style_div.setFixedHeight(1)
+        style_div.setStyleSheet("background-color: rgba(255, 255, 255, 0.14); border: none;")
+        layout.addWidget(style_div)
+
+        # Color Profile 2-column grid (14 OLED themes with Main & Subfolder Alternate hues)
         prof_section = QVBoxLayout()
         prof_section.setSpacing(10)
         prof_hdr = QHBoxLayout()
@@ -5153,7 +6136,12 @@ class SettingsDialog(QDialog):
                 card.set_selected(name == self.selected_theme_name)
             accent_hex = THEME_PRESETS.get(self.selected_theme_name, {}).get("accent_color", "#FBBF24")
             if hasattr(self, "wheel_preview"):
-                self.wheel_preview.set_preview_state(self.spin_slot_count.value(), self.slot_items, accent_hex)
+                self.wheel_preview.set_preview_state(
+                    self.spin_slot_count.value(),
+                    self.slot_items,
+                    accent_hex,
+                    wheel_style=self.selected_wheel_style,
+                )
             self._refresh_header_logo()
 
         cols = 2
@@ -5765,7 +6753,12 @@ class SettingsDialog(QDialog):
         pv_v.setContentsMargins(10, 8, 10, 8)
         pv_v.setSpacing(3)
         accent_hex = THEME_PRESETS.get(self.selected_theme_name, {}).get("accent_color", "#FBBF24")
-        self.wheel_preview = WheelPreviewWidget(curr_slots, self.slot_items, accent_color=accent_hex)
+        self.wheel_preview = WheelPreviewWidget(
+            curr_slots,
+            self.slot_items,
+            accent_color=accent_hex,
+            wheel_style=self.selected_wheel_style,
+        )
         pv_v.addWidget(self.wheel_preview, 0, Qt.AlignmentFlag.AlignCenter)
         self.lbl_preview_cap = QLabel()
         self.lbl_preview_cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -6709,6 +7702,7 @@ class SettingsDialog(QDialog):
         s["center_deadzone"] = deadzone_r
         s["inner_radius"] = max(32, min(96, int(round(deadzone_r * 1.28))))
 
+        s["wheel_style"] = resolve_wheel_style(self.selected_wheel_style)
         resolved_theme = resolve_theme_name(self.selected_theme_name)
         theme_dict = dict(THEME_PRESETS[resolved_theme])
         theme_dict["name"] = resolved_theme

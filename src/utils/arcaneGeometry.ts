@@ -197,6 +197,22 @@ export interface ArcaneCircleGeometry {
   astrolabeArcs: string[];
   astrolabeFinials: AstrolabeFinial[];
   innerConnectorLines: { x1: number; y1: number; x2: number; y2: number }[];
+  /** Steampunk style precomputed gear paths & studs */
+  gearOuterPath: string;
+  gearMiddlePath: string;
+  gearInnerHubPath: string;
+  gearSpokes: { x1: number; y1: number; x2: number; y2: number }[];
+  gearRivets: { x: number; y: number }[];
+  /** Soulslike style gothic arches, thorns & cathedral diamond tracery */
+  gothicThornOuterPath: string;
+  gothicRoseArches: string[];
+  gothicMiddleTracery: string;
+  gothicCardinalCrests: { x: number; y: number; angle: number }[];
+  /** Futuristic HUD segmented arcs, octagon & coordinate markers */
+  futuristicOuterArcs: string[];
+  futuristicMiddleArcs: string[];
+  futuristicInnerOctagon: string;
+  futuristicBracketMarks: { x: number; y: number; angle: number; label: string }[];
 }
 
 export interface DecoLayout {
@@ -450,6 +466,73 @@ function arcSegmentPath(cx: number, cy: number, radius: number, startDeg: number
 }
 
 /**
+ * Generates an SVG gear-tooth ring path centered at (cx, cy).
+ */
+export function gearCirclePathD(
+  cx: number,
+  cy: number,
+  tipRadius: number,
+  rootRadius: number,
+  teeth: number,
+  offsetDeg: number = 0
+): string {
+  const safeTeeth = Math.max(6, Math.round(teeth));
+  const step = 360 / safeTeeth;
+  const parts: string[] = [];
+  for (let i = 0; i < safeTeeth; i++) {
+    const base = offsetDeg + i * step;
+    const a0 = base;
+    const a1 = base + step * 0.14;
+    const a2 = base + step * 0.48;
+    const a3 = base + step * 0.62;
+    const p0 = polarToCartesian(cx, cy, rootRadius, a0);
+    const p1 = polarToCartesian(cx, cy, tipRadius, a1);
+    const p2 = polarToCartesian(cx, cy, tipRadius, a2);
+    const p3 = polarToCartesian(cx, cy, rootRadius, a3);
+    parts.push(
+      `${i === 0 ? 'M' : 'L'} ${p0.x.toFixed(2)} ${p0.y.toFixed(2)}`,
+      `L ${p1.x.toFixed(2)} ${p1.y.toFixed(2)}`,
+      `L ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`,
+      `L ${p3.x.toFixed(2)} ${p3.y.toFixed(2)}`
+    );
+  }
+  return `${parts.join(' ')} Z`;
+}
+
+/**
+ * Generates a chamfered octagon SVG path (futuristic HUD node / frame).
+ */
+export function chamferedOctagonPathD(cx: number, cy: number, radius: number, offsetDeg: number = 22.5): string {
+  return polygonPath(cx, cy, radius, 8, offsetDeg).d;
+}
+
+/**
+ * Generates a spiked gothic thorn-ring path centered at (cx, cy).
+ */
+export function gothicThornRingPathD(
+  cx: number,
+  cy: number,
+  baseRadius: number,
+  spikeRadius: number,
+  points: number,
+  offsetDeg: number = 0
+): string {
+  const safePts = Math.max(4, Math.round(points));
+  const step = 360 / safePts;
+  const parts: string[] = [];
+  for (let i = 0; i < safePts; i++) {
+    const mid = offsetDeg + i * step;
+    const pL = polarToCartesian(cx, cy, baseRadius, mid - step * 0.16);
+    const pTip = polarToCartesian(cx, cy, spikeRadius, mid);
+    const pR = polarToCartesian(cx, cy, baseRadius, mid + step * 0.16);
+    parts.push(
+      `M ${pL.x.toFixed(2)} ${pL.y.toFixed(2)} L ${pTip.x.toFixed(2)} ${pTip.y.toFixed(2)} L ${pR.x.toFixed(2)} ${pR.y.toFixed(2)}`
+    );
+  }
+  return parts.join(' ');
+}
+
+/**
  * Computes (or returns cached) arcane ring paths, glyph placements, tick lines,
  * satellite circles, and animated center mandala / astrolabe geometry for a given size.
  */
@@ -628,6 +711,72 @@ export function getCachedArcaneGeometry(size: number, hubRadiusOverride?: number
     };
   });
 
+  // Steampunk clockwork gear teeth, balance spokes & bezel rivets
+  const gearOuterPath = gearCirclePathD(center, center, outerR + key * 0.011, outerR - key * 0.004, 36, -5);
+  const gearMiddlePath = gearCirclePathD(center, center, middleOuterR + key * 0.0085, middleOuterR - key * 0.0045, 24, 0);
+  const gearInnerHubPath = gearCirclePathD(center, center, innerAstrolabeR + key * 0.006, innerAstrolabeR - key * 0.004, 16, 11.25);
+  const gearSpokes = [0, 90, 180, 270].map((deg) => {
+    const s = polarToCartesian(center, center, hubCollarR, deg);
+    const e = polarToCartesian(center, center, middleInnerR, deg);
+    return {
+      x1: Number(s.x.toFixed(2)),
+      y1: Number(s.y.toFixed(2)),
+      x2: Number(e.x.toFixed(2)),
+      y2: Number(e.y.toFixed(2)),
+    };
+  });
+  const gearRivets = Array.from({ length: 12 }, (_, idx) => {
+    const pt = polarToCartesian(center, center, (outerR + outerInnerLineR) / 2, idx * 30 + 15);
+    return { x: Number(pt.x.toFixed(2)), y: Number(pt.y.toFixed(2)) };
+  });
+
+  // Soulslike cathedral gothic thorns, pointed arches & crest anchors
+  const gothicThornOuterPath = gothicThornRingPathD(center, center, outerR, outerR + key * 0.014, 16, 0);
+  const gothicRoseArches: string[] = [];
+  for (let i = 0; i < 8; i++) {
+    const aDeg = i * 45;
+    const pL = polarToCartesian(center, center, innerCoreR * 0.92, aDeg - 19);
+    const pPeak = polarToCartesian(center, center, middleInnerR * 0.96, aDeg);
+    const pR = polarToCartesian(center, center, innerCoreR * 0.92, aDeg + 19);
+    const cL = polarToCartesian(center, center, innerGeomR * 1.15, aDeg - 10);
+    const cR = polarToCartesian(center, center, innerGeomR * 1.15, aDeg + 10);
+    gothicRoseArches.push(
+      `M ${pL.x.toFixed(2)} ${pL.y.toFixed(2)} Q ${cL.x.toFixed(2)} ${cL.y.toFixed(2)} ${pPeak.x.toFixed(2)} ${pPeak.y.toFixed(2)} Q ${cR.x.toFixed(2)} ${cR.y.toFixed(2)} ${pR.x.toFixed(2)} ${pR.y.toFixed(2)}`
+    );
+  }
+  const gothicMiddleTracery = polygonPath(center, center, middleOuterR, 8, 22.5).d;
+  const gothicCardinalCrests = [0, 45, 90, 135, 180, 225, 270, 315].map((angle) => {
+    const pt = polarToCartesian(center, center, middleRuneR, angle);
+    return { x: Number(pt.x.toFixed(2)), y: Number(pt.y.toFixed(2)), angle };
+  });
+
+  // Futuristic orbital HUD segmented arcs, octagon & degree coordinates
+  const futuristicOuterArcs = [
+    arcSegmentPath(center, center, outerR + 1.5, 10, 78),
+    arcSegmentPath(center, center, outerR + 1.5, 100, 168),
+    arcSegmentPath(center, center, outerR + 1.5, 190, 258),
+    arcSegmentPath(center, center, outerR + 1.5, 280, 348),
+    arcSegmentPath(center, center, outerInnerLineR - 2, 26, 64),
+    arcSegmentPath(center, center, outerInnerLineR - 2, 116, 154),
+    arcSegmentPath(center, center, outerInnerLineR - 2, 206, 244),
+    arcSegmentPath(center, center, outerInnerLineR - 2, 296, 334),
+  ];
+  const futuristicMiddleArcs = [
+    arcSegmentPath(center, center, middleOuterR, 14, 106),
+    arcSegmentPath(center, center, middleOuterR, 134, 226),
+    arcSegmentPath(center, center, middleOuterR, 254, 346),
+  ];
+  const futuristicInnerOctagon = chamferedOctagonPathD(center, center, innerGeomR, 22.5);
+  const futuristicBracketMarks = [0, 45, 90, 135, 180, 225, 270, 315].map((angle) => {
+    const pt = polarToCartesian(center, center, romanR, angle);
+    return {
+      x: Number(pt.x.toFixed(2)),
+      y: Number(pt.y.toFixed(2)),
+      angle,
+      label: `${String(angle).padStart(3, '0')}°`,
+    };
+  });
+
   const result: ArcaneCircleGeometry = {
     size: key,
     center,
@@ -659,6 +808,19 @@ export function getCachedArcaneGeometry(size: number, hubRadiusOverride?: number
     astrolabeArcs,
     astrolabeFinials,
     innerConnectorLines,
+    gearOuterPath,
+    gearMiddlePath,
+    gearInnerHubPath,
+    gearSpokes,
+    gearRivets,
+    gothicThornOuterPath,
+    gothicRoseArches,
+    gothicMiddleTracery,
+    gothicCardinalCrests,
+    futuristicOuterArcs,
+    futuristicMiddleArcs,
+    futuristicInnerOctagon,
+    futuristicBracketMarks,
   };
 
   if (GEOMETRY_CACHE.size >= MAX_CACHE_ENTRIES) {

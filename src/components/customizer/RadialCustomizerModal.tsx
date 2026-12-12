@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { RadialItem, RadialSettings, RadialTheme, ActivationTrigger, UserFolder } from '../../types/radial';
+import { RadialItem, RadialSettings, RadialTheme, RadialWheelStyle, ActivationTrigger, UserFolder } from '../../types/radial';
 import { DEFAULT_ROOT_MENU, DEFAULT_SETTINGS } from '../../data/defaultRadialData';
 import {
   X,
@@ -29,7 +29,14 @@ import {
 } from 'lucide-react';
 import { soundManager } from '../../utils/audio';
 import { DynamicIcon } from '../common/DynamicIcon';
-import { THEME_CONFIG, normalizeThemeId } from '../../utils/themeConfig';
+import {
+  THEME_CONFIG,
+  WHEEL_STYLE_PRESETS,
+  hexToRgba,
+  normalizeThemeId,
+  normalizeWheelStyle,
+} from '../../utils/themeConfig';
+import { chamferedOctagonPathD, gearCirclePathD, gothicThornRingPathD } from '../../utils/arcaneGeometry';
 
 interface RadialCustomizerModalProps {
   isOpen: boolean;
@@ -83,6 +90,57 @@ function regulateGeometryForOuterRadius(outerRadius: number) {
   const regulatedInner = Math.max(32, Math.min(96, Math.round(regulatedDeadzone * 1.28)));
   return { outerRadius: clampedOuter, centerDeadzone: regulatedDeadzone, innerRadius: regulatedInner };
 }
+
+const MiniStyleEmblem: React.FC<{ styleId: RadialWheelStyle; accent: string }> = ({ styleId, accent }) => {
+  return (
+    <svg width="36" height="36" viewBox="-20 -20 40 40" className="shrink-0" aria-hidden="true">
+      {styleId === 'arcana' && (
+        <>
+          <circle cx="0" cy="0" r="17" fill="none" stroke={hexToRgba(accent, 0.85)} strokeWidth="1.2" />
+          <circle cx="0" cy="0" r="13.5" fill="none" stroke="rgba(226,232,240,0.45)" strokeWidth="0.8" strokeDasharray="2 2" />
+          <polygon points="0,-10.5 9.1,5.2 -9.1,5.2" fill="none" stroke={accent} strokeWidth="0.95" />
+          <polygon points="0,10.5 9.1,-5.2 -9.1,-5.2" fill="none" stroke="rgba(226,232,240,0.65)" strokeWidth="0.9" />
+          <circle cx="0" cy="0" r="2.2" fill={accent} />
+        </>
+      )}
+      {styleId === 'minimalistic' && (
+        <>
+          <circle cx="0" cy="0" r="16.5" fill="none" stroke="rgba(244,244,245,0.75)" strokeWidth="1.15" />
+          <circle cx="0" cy="0" r="9.5" fill="none" stroke={hexToRgba(accent, 0.55)} strokeWidth="0.85" />
+          <line x1="0" y1="-16.5" x2="0" y2="-13.5" stroke={accent} strokeWidth="1.1" />
+          <line x1="0" y1="13.5" x2="0" y2="16.5" stroke={accent} strokeWidth="1.1" />
+          <line x1="-16.5" y1="0" x2="-13.5" y2="0" stroke={accent} strokeWidth="1.1" />
+          <line x1="13.5" y1="0" x2="16.5" y2="0" stroke={accent} strokeWidth="1.1" />
+          <circle cx="0" cy="0" r="2.1" fill={accent} />
+        </>
+      )}
+      {styleId === 'soulslike' && (
+        <>
+          <path d={gothicThornRingPathD(0, 0, 14.5, 18.2, 8, 0)} fill="none" stroke="rgba(226,232,240,0.7)" strokeWidth="1.05" />
+          <circle cx="0" cy="0" r="14.5" fill="none" stroke={hexToRgba(accent, 0.8)} strokeWidth="1.15" />
+          <path d="M 0 -11.5 L 2.8 -2.8 L 11.5 0 L 2.8 2.8 L 0 11.5 L -2.8 2.8 L -11.5 0 L -2.8 -2.8 Z" fill="none" stroke={accent} strokeWidth="1.0" />
+          <circle cx="0" cy="0" r="2.2" fill={accent} />
+        </>
+      )}
+      {styleId === 'steampunk' && (
+        <>
+          <path d={gearCirclePathD(0, 0, 17.5, 14.2, 12, 0)} fill="none" stroke={hexToRgba(accent, 0.9)} strokeWidth="1.1" strokeLinejoin="round" />
+          <circle cx="0" cy="0" r="10.2" fill="none" stroke="rgba(226,232,240,0.65)" strokeWidth="0.95" />
+          <line x1="-10" y1="0" x2="10" y2="0" stroke="rgba(226,232,240,0.5)" strokeWidth="1.2" />
+          <line x1="0" y1="-10" x2="0" y2="10" stroke="rgba(226,232,240,0.5)" strokeWidth="1.2" />
+          <circle cx="0" cy="0" r="2.8" fill="#09090b" stroke={accent} strokeWidth="1.1" />
+        </>
+      )}
+      {styleId === 'futuristic' && (
+        <>
+          <path d="M 4 -16.5 A 17 17 0 0 1 16.5 -4 M 16.5 4 A 17 17 0 0 1 4 16.5 M -4 16.5 A 17 17 0 0 1 -16.5 4 M -16.5 -4 A 17 17 0 0 1 -4 -16.5" fill="none" stroke={accent} strokeWidth="1.35" strokeLinecap="square" />
+          <path d={chamferedOctagonPathD(0, 0, 11.2, 22.5)} fill="none" stroke="rgba(226,232,240,0.72)" strokeWidth="0.95" />
+          <path d="M -5 0 L -2 0 M 2 0 L 5 0 M 0 -5 L 0 -2 M 0 2 L 0 5" stroke={accent} strokeWidth="1.05" />
+        </>
+      )}
+    </svg>
+  );
+};
 
 export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
   isOpen,
@@ -349,7 +407,7 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
                 : 'border-transparent text-zinc-400 hover:text-white'
             }`}
           >
-            Themes &amp; Radius
+            Styles &amp; Themes
           </button>
           <button
             type="button"
@@ -428,43 +486,69 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
 
                     {/* Live Wheel Preview + Slider */}
                     <div className="flex flex-col sm:flex-row items-center gap-5">
-                      <div className="shrink-0 bg-black/60 border border-white/20 rounded-xl p-2.5 flex flex-col items-center">
-                        <svg width="108" height="108" viewBox="0 0 108 108" aria-label="Live Wheel Preview">
-                          <circle cx="54" cy="54" r="49" fill="rgba(7,7,12,0.9)" stroke="rgba(226,232,240,0.35)" strokeWidth="1" />
-                          <circle cx="54" cy="54" r="45" fill="none" stroke="rgba(226,232,240,0.18)" strokeWidth="0.7" />
-                          <circle cx="54" cy="54" r="24" fill="none" stroke="rgba(123,79,176,0.32)" strokeWidth="0.7" strokeDasharray="2 2" />
-                          {isDual && (
-                            <circle cx="54" cy="54" r="29" fill="none" stroke="rgba(226,232,240,0.22)" strokeDasharray="2 2" strokeWidth="1" />
-                          )}
-                          {Array.from({ length: currentSlotCount }).map((_, idx) => {
-                            const item = menuItems[idx];
-                            const sectors = isDual ? 8 : currentSlotCount;
-                            const ring = isDual && idx >= 8 ? 1 : 0;
-                            const s = isDual ? idx % 8 : idx;
-                            const step = (2 * Math.PI) / sectors;
-                            const a = s * step;
-                            const r = isDual ? (ring === 0 ? 19 : 38) : (isExpanded ? 36 : 33);
-                            const px = 54 + r * Math.sin(a);
-                            const py = 54 - r * Math.cos(a);
-                            return (
-                              <g key={idx}>
-                                <circle
-                                  cx={px}
-                                  cy={py}
-                                  r={isDual ? 4.4 : currentSlotCount > 10 ? 4.4 : 5.4}
-                                  fill="rgba(10,10,16,0.95)"
-                                  stroke={item ? '#b78ef0' : 'rgba(226,232,240,0.3)'}
-                                  strokeWidth="1.1"
+                      {(() => {
+                        const previewTheme = THEME_CONFIG[normalizeThemeId(settings.theme)];
+                        const previewStyle = normalizeWheelStyle(settings.wheelStyle);
+                        const previewAccent = previewTheme.accent;
+                        return (
+                          <div className="shrink-0 bg-black/60 border border-white/20 rounded-xl p-2.5 flex flex-col items-center">
+                            <svg width="108" height="108" viewBox="0 0 108 108" aria-label="Live Wheel Preview">
+                              {previewStyle === 'steampunk' ? (
+                                <path d={gearCirclePathD(54, 54, 51, 47.5, 24)} fill="rgba(7,7,12,0.9)" stroke={hexToRgba(previewAccent, 0.6)} strokeWidth="1" strokeLinejoin="round" />
+                              ) : previewStyle === 'soulslike' ? (
+                                <>
+                                  <path d={gothicThornRingPathD(54, 54, 48, 52, 12)} fill="none" stroke="rgba(226,232,240,0.45)" strokeWidth="0.9" />
+                                  <circle cx="54" cy="54" r="48" fill="rgba(7,7,12,0.92)" stroke={hexToRgba(previewAccent, 0.52)} strokeWidth="1.1" />
+                                </>
+                              ) : previewStyle === 'futuristic' ? (
+                                <path
+                                  d="M 62 6 A 48 48 0 0 1 102 46 M 102 62 A 48 48 0 0 1 62 102 M 46 102 A 48 48 0 0 1 6 62 M 6 46 A 48 48 0 0 1 46 6"
+                                  fill="rgba(7,7,12,0.9)"
+                                  stroke={hexToRgba(previewAccent, 0.72)}
+                                  strokeWidth="1.3"
                                 />
-                              </g>
-                            );
-                          })}
-                          <circle cx="54" cy="54" r="9.5" fill="#09070e" stroke="rgba(183,142,240,0.65)" strokeWidth="1.2" />
-                        </svg>
-                        <span className="text-[10px] font-mono tabular-nums text-zinc-400 mt-1">
-                          {isDual ? '8 Inner + ' + (currentSlotCount - 8) + ' Outer' : `${currentSlotCount} Sigil Nodes`}
-                        </span>
-                      </div>
+                              ) : (
+                                <circle cx="54" cy="54" r="49" fill="rgba(7,7,12,0.9)" stroke="rgba(226,232,240,0.35)" strokeWidth="1" />
+                              )}
+                              {previewStyle !== 'minimalistic' && (
+                                <circle cx="54" cy="54" r="44" fill="none" stroke="rgba(226,232,240,0.18)" strokeWidth="0.7" />
+                              )}
+                              <circle cx="54" cy="54" r="24" fill="none" stroke={hexToRgba(previewAccent, 0.36)} strokeWidth="0.7" strokeDasharray={previewStyle === 'minimalistic' ? undefined : '2 2'} />
+                              {isDual && (
+                                <circle cx="54" cy="54" r="29" fill="none" stroke="rgba(226,232,240,0.22)" strokeDasharray="2 2" strokeWidth="1" />
+                              )}
+                              {Array.from({ length: currentSlotCount }).map((_, idx) => {
+                                const item = menuItems[idx];
+                                const sectors = isDual ? 8 : currentSlotCount;
+                                const ring = isDual && idx >= 8 ? 1 : 0;
+                                const s = isDual ? idx % 8 : idx;
+                                const step = (2 * Math.PI) / sectors;
+                                const a = s * step;
+                                const r = isDual ? (ring === 0 ? 19 : 38) : (isExpanded ? 36 : 33);
+                                const px = 54 + r * Math.sin(a);
+                                const py = 54 - r * Math.cos(a);
+                                const nr = isDual ? 4.4 : currentSlotCount > 10 ? 4.4 : 5.4;
+                                const strokeCol = item ? previewAccent : 'rgba(226,232,240,0.3)';
+                                return (
+                                  <g key={idx}>
+                                    {previewStyle === 'futuristic' ? (
+                                      <path d={chamferedOctagonPathD(px, py, nr, 22.5)} fill="rgba(10,10,16,0.95)" stroke={strokeCol} strokeWidth="1.1" />
+                                    ) : previewStyle === 'steampunk' ? (
+                                      <path d={gearCirclePathD(px, py, nr + 1.1, nr - 0.6, 8)} fill="rgba(10,10,16,0.95)" stroke={strokeCol} strokeWidth="1" />
+                                    ) : (
+                                      <circle cx={px} cy={py} r={nr} fill="rgba(10,10,16,0.95)" stroke={strokeCol} strokeWidth="1.1" />
+                                    )}
+                                  </g>
+                                );
+                              })}
+                              <circle cx="54" cy="54" r="9.5" fill="#09070e" stroke={hexToRgba(previewAccent, 0.72)} strokeWidth="1.2" />
+                            </svg>
+                            <span className="text-[10px] font-mono tabular-nums text-zinc-400 mt-1">
+                              {isDual ? '8 Inner + ' + (currentSlotCount - 8) + ' Outer' : `${currentSlotCount} Nodes · ${WHEEL_STYLE_PRESETS.find((w) => w.id === previewStyle)?.name || 'Arcana'}`}
+                            </span>
+                          </div>
+                        );
+                      })()}
 
                       <div className="flex-1 w-full space-y-3">
                         <div className="space-y-1.5">
@@ -949,10 +1033,52 @@ export const RadialCustomizerModal: React.FC<RadialCustomizerModalProps> = ({
 
           {activeTab === 'appearance' && (
             <div className="space-y-6">
-              {/* Theme Picker */}
+              {/* Wheel Visual Style Selector */}
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <label className="text-xs font-semibold text-zinc-300">Arcana Color Profile</label>
+                  <label className="text-xs font-semibold text-zinc-300">Wheel Visual Style</label>
+                  <span className="text-[11px] text-zinc-500">Geometry &amp; Architecture · Combines with any Color Profile</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {WHEEL_STYLE_PRESETS.map((ws) => {
+                    const activeStyle = normalizeWheelStyle(settings.wheelStyle);
+                    const isSelected = activeStyle === ws.id;
+                    const activeAccent = THEME_CONFIG[normalizeThemeId(settings.theme)].accent;
+                    return (
+                      <button
+                        key={ws.id}
+                        type="button"
+                        onClick={() => {
+                          onUpdateSettings({ ...settings, wheelStyle: ws.id });
+                          soundManager.playHoverTick(0);
+                        }}
+                        className={`p-3 rounded-xl border text-left transition-all flex items-center gap-3 cursor-pointer ${
+                          isSelected
+                            ? 'border-white bg-white/[0.09]'
+                            : 'border-white/15 bg-white/[0.03] hover:border-white/30'
+                        }`}
+                      >
+                        <div className="rounded-lg bg-black/70 border border-white/15 p-1.5 shrink-0">
+                          <MiniStyleEmblem styleId={ws.id} accent={activeAccent} />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-xs font-semibold text-white truncate">{ws.name}</span>
+                            {isSelected && <Check className="w-3.5 h-3.5 text-white shrink-0" />}
+                          </div>
+                          <span className="text-[10px] font-mono text-zinc-400 block">{ws.tagline}</span>
+                          <p className="text-[10px] text-zinc-500 mt-0.5 line-clamp-2 leading-snug">{ws.desc}</p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Theme Picker */}
+              <div className="pt-4 border-t border-white/15">
+                <div className="flex items-center justify-between mb-2">
+                  <label className="text-xs font-semibold text-zinc-300">Color Profile</label>
                   <span className="text-[11px] text-zinc-500">Main Accent · Subfolder Alternate</span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

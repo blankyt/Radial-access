@@ -5,10 +5,11 @@ import {
   getCachedArcaneGeometry,
   generateRandomDecoLayout,
   createRandomDecoSeed,
+  gearCirclePathD,
   ARCANE_GLYPH_PACK,
 } from '../../utils/arcaneGeometry';
 import { soundManager } from '../../utils/audio';
-import { THEME_CONFIG, hexToRgba, mixHex, normalizeThemeId } from '../../utils/themeConfig';
+import { THEME_CONFIG, hexToRgba, mixHex, normalizeThemeId, normalizeWheelStyle } from '../../utils/themeConfig';
 import { ArcaneSigilNode } from './RadialSector';
 import { ArcaneInnerHubSigil, ArcaneInnerHubState } from './ArcaneInnerHubSigil';
 import { DynamicIcon } from '../common/DynamicIcon';
@@ -196,6 +197,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
 
   const isSubMenu = menuStack.length > 1;
   const theme = THEME_CONFIG[normalizeThemeId(settings.theme)];
+  const wheelStyle = normalizeWheelStyle(settings.wheelStyle);
 
   // Primary theme palette (used by Main Radial Wheel & blurred background root circle)
   const rootAccent = theme.accent;
@@ -1547,92 +1549,86 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
               r={rootGeom.outerR + 6}
               fill="url(#arcane-bg-disc-grad)"
             />
-            {rootDecoLayout.decoChords.map((ch, idx) => (
-              <line
-                key={`bg-ch-${idx}`}
-                x1={ch.x1a}
-                y1={ch.y1a}
-                x2={ch.x2a}
-                y2={ch.y2a}
-                stroke={hexToRgba(rootSilverEtched, 0.24)}
-                strokeWidth={0.9}
-              />
-            ))}
-            {rootDecoLayout.decoCircles.map((dc) => (
-              <g key={`bg-dc-${dc.id}`} transform={`translate(${dc.cx}, ${dc.cy})`}>
-                <circle
-                  cx={0}
-                  cy={0}
-                  r={dc.r}
-                  fill="none"
-                  stroke={hexToRgba(rootSilverEtched, 0.4)}
-                  strokeWidth={0.95}
-                />
-                <circle
-                  cx={0}
-                  cy={0}
-                  r={dc.innerRimR}
-                  fill="none"
-                  stroke={hexToRgba(rootBright, 0.26)}
-                  strokeWidth={0.75}
-                />
-              </g>
-            ))}
-            <circle
-              cx={rootGeom.center}
-              cy={rootGeom.center}
-              r={rootGeom.outerR}
-              fill="none"
-              stroke={hexToRgba(rootSilverEtched, 0.56)}
-              strokeWidth={1.15}
-            />
-            <circle
-              cx={rootGeom.center}
-              cy={rootGeom.center}
-              r={rootGeom.outerInnerLineR}
-              fill="none"
-              stroke={hexToRgba(rootRingTint, 0.4)}
-              strokeWidth={0.9}
-            />
-            <circle
-              cx={rootGeom.center}
-              cy={rootGeom.center}
-              r={rootGeom.middleOuterR}
-              fill="none"
-              stroke={hexToRgba(rootSilverEtched, 0.36)}
-              strokeWidth={0.95}
-            />
-            <circle
-              cx={rootGeom.center}
-              cy={rootGeom.center}
-              r={rootGeom.middleInnerR}
-              fill="none"
-              stroke={hexToRgba(rootRingTint, 0.32)}
-              strokeWidth={0.85}
-            />
-            <path
-              d={rootGeom.mandalaSquareA}
-              fill="none"
-              stroke={hexToRgba(rootSilverEtched, 0.3)}
-              strokeWidth={0.9}
-            />
-            <path
-              d={rootGeom.mandalaSquareB}
-              fill="none"
-              stroke={hexToRgba(rootBright, 0.4)}
-              strokeWidth={0.9}
-            />
-            {rootGeom.ticks.map((t, idx) => (
-              <line
-                key={idx}
-                x1={t.x1}
-                y1={t.y1}
-                x2={t.x2}
-                y2={t.y2}
-                stroke={t.major ? hexToRgba(rootSilverEtched, 0.55) : hexToRgba(rootRingTint, 0.26)}
-                strokeWidth={t.major ? 1.1 : 0.7}
-              />
-            ))}
+            {wheelStyle === 'arcana' && (
+              <>
+                {rootDecoLayout.decoChords.map((ch, idx) => (
+                  <line
+                    key={`bg-ch-${idx}`}
+                    x1={ch.x1a}
+                    y1={ch.y1a}
+                    x2={ch.x2a}
+                    y2={ch.y2a}
+                    stroke={hexToRgba(rootSilverEtched, 0.24)}
+                    strokeWidth={0.9}
+                  />
+                ))}
+                {rootDecoLayout.decoCircles.map((dc) => (
+                  <g key={`bg-dc-${dc.id}`} transform={`translate(${dc.cx}, ${dc.cy})`}>
+                    <circle cx={0} cy={0} r={dc.r} fill="none" stroke={hexToRgba(rootSilverEtched, 0.4)} strokeWidth={0.95} />
+                    <circle cx={0} cy={0} r={dc.innerRimR} fill="none" stroke={hexToRgba(rootBright, 0.26)} strokeWidth={0.75} />
+                  </g>
+                ))}
+                <circle cx={rootGeom.center} cy={rootGeom.center} r={rootGeom.outerR} fill="none" stroke={hexToRgba(rootSilverEtched, 0.56)} strokeWidth={1.15} />
+                <circle cx={rootGeom.center} cy={rootGeom.center} r={rootGeom.outerInnerLineR} fill="none" stroke={hexToRgba(rootRingTint, 0.4)} strokeWidth={0.9} />
+                <circle cx={rootGeom.center} cy={rootGeom.center} r={rootGeom.middleOuterR} fill="none" stroke={hexToRgba(rootSilverEtched, 0.36)} strokeWidth={0.95} />
+                <circle cx={rootGeom.center} cy={rootGeom.center} r={rootGeom.middleInnerR} fill="none" stroke={hexToRgba(rootRingTint, 0.32)} strokeWidth={0.85} />
+                <path d={rootGeom.mandalaSquareA} fill="none" stroke={hexToRgba(rootSilverEtched, 0.3)} strokeWidth={0.9} />
+                <path d={rootGeom.mandalaSquareB} fill="none" stroke={hexToRgba(rootBright, 0.4)} strokeWidth={0.9} />
+                {rootGeom.ticks.map((t, idx) => (
+                  <line
+                    key={idx}
+                    x1={t.x1}
+                    y1={t.y1}
+                    x2={t.x2}
+                    y2={t.y2}
+                    stroke={t.major ? hexToRgba(rootSilverEtched, 0.55) : hexToRgba(rootRingTint, 0.26)}
+                    strokeWidth={t.major ? 1.1 : 0.7}
+                  />
+                ))}
+              </>
+            )}
+            {wheelStyle === 'minimalistic' && (
+              <>
+                <circle cx={rootGeom.center} cy={rootGeom.center} r={rootGeom.outerR} fill="none" stroke={hexToRgba(rootSilverEtched, 0.48)} strokeWidth={1.1} />
+                <circle cx={rootGeom.center} cy={rootGeom.center} r={rootGeom.middleOuterR} fill="none" stroke={hexToRgba(rootRingTint, 0.28)} strokeWidth={0.85} />
+              </>
+            )}
+            {wheelStyle === 'soulslike' && (
+              <>
+                <path d={rootGeom.gothicThornOuterPath} fill="none" stroke={hexToRgba(rootSilverEtched, 0.54)} strokeWidth={1.0} />
+                <circle cx={rootGeom.center} cy={rootGeom.center} r={rootGeom.outerR} fill="none" stroke={hexToRgba(rootSilverEtched, 0.58)} strokeWidth={1.15} />
+                <path d={rootGeom.gothicMiddleTracery} fill="none" stroke={hexToRgba(rootRingTint, 0.4)} strokeWidth={0.95} />
+                {rootGeom.gothicRoseArches.map((a, idx) => (
+                  <path key={idx} d={a} fill="none" stroke={hexToRgba(rootBright, 0.36)} strokeWidth={0.9} />
+                ))}
+              </>
+            )}
+            {wheelStyle === 'steampunk' && (
+              <>
+                {rootDecoLayout.decoCircles.slice(0, 4).map((dc) => (
+                  <path
+                    key={`bg-gear-${dc.id}`}
+                    d={gearCirclePathD(dc.cx, dc.cy, dc.r + 3, dc.r - 1.5, dc.tier === 'major' ? 16 : 12)}
+                    fill="none"
+                    stroke={hexToRgba(rootSilverEtched, 0.38)}
+                    strokeWidth={0.9}
+                  />
+                ))}
+                <path d={rootGeom.gearOuterPath} fill="none" stroke={hexToRgba(rootSilverEtched, 0.58)} strokeWidth={1.1} />
+                <path d={rootGeom.gearMiddlePath} fill="none" stroke={hexToRgba(rootBright, 0.42)} strokeWidth={0.95} />
+              </>
+            )}
+            {wheelStyle === 'futuristic' && (
+              <>
+                {rootGeom.futuristicOuterArcs.map((d, idx) => (
+                  <path key={`bg-fa-${idx}`} d={d} fill="none" stroke={hexToRgba(rootBright, 0.56)} strokeWidth={1.2} />
+                ))}
+                {rootGeom.futuristicMiddleArcs.map((d, idx) => (
+                  <path key={`bg-fma-${idx}`} d={d} fill="none" stroke={hexToRgba(rootSilverEtched, 0.4)} strokeWidth={0.95} />
+                ))}
+                <path d={rootGeom.futuristicInnerOctagon} fill="none" stroke={hexToRgba(rootBright, 0.38)} strokeWidth={0.9} />
+              </>
+            )}
             {isRootDualRing ? (
               <>
                 {rootItems.slice(0, 8).map((item, index) => (
@@ -1662,6 +1658,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                     arcaneBright={rootBright}
                     glowIntensity={0.45}
                     glowGradientId="arcane-bg-node-glow"
+                    wheelStyle={wheelStyle}
                     onSelect={() => handleBack()}
                     onHover={() => {}}
                   />
@@ -1695,6 +1692,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                       arcaneBright={rootBright}
                       glowIntensity={0.45}
                       glowGradientId="arcane-bg-node-glow"
+                      wheelStyle={wheelStyle}
                       onSelect={() => handleBack()}
                       onHover={() => {}}
                     />
@@ -1728,6 +1726,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                   arcaneBright={rootBright}
                   glowIntensity={0.45}
                   glowGradientId="arcane-bg-node-glow"
+                  wheelStyle={wheelStyle}
                   onSelect={() => handleBack()}
                   onHover={() => {}}
                 />
@@ -1742,12 +1741,16 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
               height: `${rootHubDiameter}px`,
               transform: 'translate3d(-50%, -50%, 0)',
               backgroundColor: theme.hubBg,
-              borderColor: hexToRgba(rootBright, 0.44),
+              borderColor:
+                wheelStyle === 'steampunk' || wheelStyle === 'futuristic'
+                  ? hexToRgba(rootBright, 0.22)
+                  : hexToRgba(rootBright, 0.44),
             }}
           >
             <ArcaneInnerHubSigil
               size={rootHubDiameter - 2}
               menuState="open"
+              wheelStyle={wheelStyle}
               accentColor={rootAccent}
               accentBright={rootBright}
               hoveredAngleDeg={null}
@@ -1870,314 +1873,298 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
             />
 
             {/* =================================================================
-                LAYER 0: ASYMMETRIC OFF-CENTER DECORATIVE MAGIC CIRCLES & CHORDS
-                Purely ornamental multi-epicenter circles placed randomly per level
+                LAYER 0: STYLE-TAILORED PERIMETER ARCHITECTURE & ORNAMENTS
             ================================================================== */}
-            <g
-              className={`pointer-events-none ${isClosing ? 'arcane-ring-close' : 'arcane-ring-open-1'}`}
-              style={{
-                transformOrigin: `${svgCenter}px ${svgCenter}px`,
-                opacity: isSubMenu ? 0.58 : 0.82,
-              }}
-            >
-              {/* Sacred double-line geometric chord struts connecting major satellite epicenters */}
-              {decoLayout.decoChords.map((chord, idx) => (
-                <g key={`deco-chord-${activeDecoSeed}-${idx}`}>
-                  <line
-                    x1={chord.x1a}
-                    y1={chord.y1a}
-                    x2={chord.x2a}
-                    y2={chord.y2a}
-                    stroke={hexToRgba(silverEtched, 0.34)}
-                    strokeWidth={0.95}
-                  />
-                  <line
-                    x1={chord.x1b}
-                    y1={chord.y1b}
-                    x2={chord.x2b}
-                    y2={chord.y2b}
-                    stroke={hexToRgba(activeBright, 0.28)}
-                    strokeWidth={0.85}
-                  />
-                  <circle
-                    cx={chord.midX}
-                    cy={chord.midY}
-                    r={2.4}
-                    fill="rgba(0, 0, 0, 0.9)"
-                    stroke={hexToRgba(activeBright, 0.55)}
-                    strokeWidth={0.85}
-                  />
-                </g>
-              ))}
-
-              {/* Asymmetric cluster of off-center magic circles */}
-              {decoLayout.decoCircles.map((dc, idx) => {
-                const isMajor = dc.tier === 'major';
-                return (
-                  <g key={`deco-${activeDecoSeed}-${dc.id}`} transform={`translate(${dc.cx}, ${dc.cy})`}>
-                    {/* Ambient rim glow + pitch-black OLED disc backing */}
-                    <circle
-                      cx={0}
-                      cy={0}
-                      r={dc.r + (isMajor ? 7 : 4)}
-                      fill="url(#arcane-deco-bg-grad)"
-                    />
-                    <circle
-                      cx={0}
-                      cy={0}
-                      r={dc.r}
-                      fill="none"
-                      stroke={hexToRgba(activeAccent, isMajor ? 0.24 : 0.18)}
-                      strokeWidth={isMajor ? 6 : 4}
-                    />
-
-                    {/* Outer off-center rotating ring: double hairline, ticks, lobes, runes */}
-                    <g
-                      ref={(el) => {
-                        decoOuterRefs.current[idx] = el;
-                      }}
-                      style={{ transformOrigin: '0px 0px' }}
-                    >
-                      {dc.lobes.map((lobe, lIdx) => (
-                        <g key={`lobe-${lIdx}`}>
-                          <circle
-                            cx={lobe.x}
-                            cy={lobe.y}
-                            r={lobe.r}
-                            fill="rgba(0, 0, 0, 0.85)"
-                            stroke={hexToRgba(silverEtched, 0.56)}
-                            strokeWidth={0.9}
-                          />
-                          <circle
-                            cx={lobe.x}
-                            cy={lobe.y}
-                            r={lobe.r * 0.66}
-                            fill="none"
-                            stroke={hexToRgba(activeBright, 0.42)}
-                            strokeWidth={0.7}
-                          />
-                        </g>
-                      ))}
-                      <circle
-                        cx={0}
-                        cy={0}
-                        r={dc.r}
-                        fill="none"
-                        stroke={hexToRgba(silverEtched, isMajor ? 0.72 : 0.6)}
-                        strokeWidth={isMajor ? 1.15 : 0.95}
-                      />
-                      <circle
-                        cx={0}
-                        cy={0}
-                        r={dc.innerRimR}
-                        fill="none"
-                        stroke={hexToRgba(activeBright, isMajor ? 0.52 : 0.42)}
-                        strokeWidth={0.85}
-                      />
-                      <circle
-                        cx={0}
-                        cy={0}
-                        r={dc.innerTrackR}
-                        fill="none"
-                        stroke={hexToRgba(ringTint, 0.36)}
-                        strokeWidth={0.75}
-                        strokeDasharray={isMajor ? undefined : '2.5 3.5'}
-                      />
-                      {dc.ticks.map((t, tIdx) => (
-                        <line
-                          key={tIdx}
-                          x1={t.x1}
-                          y1={t.y1}
-                          x2={t.x2}
-                          y2={t.y2}
-                          stroke={t.major ? hexToRgba(activeBright, 0.78) : hexToRgba(ringTint, 0.38)}
-                          strokeWidth={t.major ? 1.0 : 0.65}
-                        />
-                      ))}
-                      <g style={{ color: hexToRgba(silverEtched, isMajor ? 0.78 : 0.68) }}>
-                        {dc.runes.map((rune, rIdx) => (
-                          <g
-                            key={rIdx}
-                            transform={`translate(${rune.x}, ${rune.y}) rotate(${rune.angle}) scale(${rune.scale})`}
-                          >
-                            <use href={`#${rune.glyphId}`} />
+            {wheelStyle === 'arcana' && (
+              <g
+                className={`pointer-events-none ${isClosing ? 'arcane-ring-close' : 'arcane-ring-open-1'}`}
+                style={{
+                  transformOrigin: `${svgCenter}px ${svgCenter}px`,
+                  opacity: isSubMenu ? 0.58 : 0.82,
+                }}
+              >
+                {decoLayout.decoChords.map((chord, idx) => (
+                  <g key={`deco-chord-${activeDecoSeed}-${idx}`}>
+                    <line x1={chord.x1a} y1={chord.y1a} x2={chord.x2a} y2={chord.y2a} stroke={hexToRgba(silverEtched, 0.34)} strokeWidth={0.95} />
+                    <line x1={chord.x1b} y1={chord.y1b} x2={chord.x2b} y2={chord.y2b} stroke={hexToRgba(activeBright, 0.28)} strokeWidth={0.85} />
+                    <circle cx={chord.midX} cy={chord.midY} r={2.4} fill="rgba(0, 0, 0, 0.9)" stroke={hexToRgba(activeBright, 0.55)} strokeWidth={0.85} />
+                  </g>
+                ))}
+                {decoLayout.decoCircles.map((dc, idx) => {
+                  const isMajor = dc.tier === 'major';
+                  return (
+                    <g key={`deco-${activeDecoSeed}-${dc.id}`} transform={`translate(${dc.cx}, ${dc.cy})`}>
+                      <circle cx={0} cy={0} r={dc.r + (isMajor ? 7 : 4)} fill="url(#arcane-deco-bg-grad)" />
+                      <circle cx={0} cy={0} r={dc.r} fill="none" stroke={hexToRgba(activeAccent, isMajor ? 0.24 : 0.18)} strokeWidth={isMajor ? 6 : 4} />
+                      <g ref={(el) => { decoOuterRefs.current[idx] = el; }} style={{ transformOrigin: '0px 0px' }}>
+                        {dc.lobes.map((lobe, lIdx) => (
+                          <g key={`lobe-${lIdx}`}>
+                            <circle cx={lobe.x} cy={lobe.y} r={lobe.r} fill="rgba(0, 0, 0, 0.85)" stroke={hexToRgba(silverEtched, 0.56)} strokeWidth={0.9} />
+                            <circle cx={lobe.x} cy={lobe.y} r={lobe.r * 0.66} fill="none" stroke={hexToRgba(activeBright, 0.42)} strokeWidth={0.7} />
                           </g>
                         ))}
+                        <circle cx={0} cy={0} r={dc.r} fill="none" stroke={hexToRgba(silverEtched, isMajor ? 0.72 : 0.6)} strokeWidth={isMajor ? 1.15 : 0.95} />
+                        <circle cx={0} cy={0} r={dc.innerRimR} fill="none" stroke={hexToRgba(activeBright, isMajor ? 0.52 : 0.42)} strokeWidth={0.85} />
+                        <circle cx={0} cy={0} r={dc.innerTrackR} fill="none" stroke={hexToRgba(ringTint, 0.36)} strokeWidth={0.75} strokeDasharray={isMajor ? undefined : '2.5 3.5'} />
+                        {dc.ticks.map((t, tIdx) => (
+                          <line key={tIdx} x1={t.x1} y1={t.y1} x2={t.x2} y2={t.y2} stroke={t.major ? hexToRgba(activeBright, 0.78) : hexToRgba(ringTint, 0.38)} strokeWidth={t.major ? 1.0 : 0.65} />
+                        ))}
+                        <g style={{ color: hexToRgba(silverEtched, isMajor ? 0.78 : 0.68) }}>
+                          {dc.runes.map((rune, rIdx) => (
+                            <g key={rIdx} transform={`translate(${rune.x}, ${rune.y}) rotate(${rune.angle}) scale(${rune.scale})`}>
+                              <use href={`#${rune.glyphId}`} />
+                            </g>
+                          ))}
+                        </g>
+                      </g>
+                      <g ref={(el) => { decoInnerRefs.current[idx] = el; }} style={{ transformOrigin: '0px 0px' }}>
+                        {dc.innerPolyPaths.map((polyD, pIdx) => (
+                          <path key={pIdx} d={polyD} fill="none" stroke={hexToRgba(pIdx === 0 ? activeBright : silverEtched, 0.5)} strokeWidth={0.9} />
+                        ))}
+                        <circle cx={0} cy={0} r={dc.coreR} fill="rgba(0, 0, 0, 0.88)" stroke={hexToRgba(activeBright, 0.66)} strokeWidth={0.95} />
+                        <g transform={`scale(${dc.crestScale})`} style={{ color: hexToRgba(activeHighlight, 0.92) }}>
+                          <use href={`#${dc.glyphId}`} />
+                        </g>
                       </g>
                     </g>
+                  );
+                })}
+              </g>
+            )}
 
-                    {/* Inner counter-rotating sacred polygon & central crest glyph */}
-                    <g
-                      ref={(el) => {
-                        decoInnerRefs.current[idx] = el;
-                      }}
-                      style={{ transformOrigin: '0px 0px' }}
-                    >
-                      {dc.innerPolyPaths.map((polyD, pIdx) => (
-                        <path
-                          key={pIdx}
-                          d={polyD}
-                          fill="none"
-                          stroke={hexToRgba(pIdx === 0 ? activeBright : silverEtched, 0.5)}
-                          strokeWidth={0.9}
-                        />
-                      ))}
-                      <circle
-                        cx={0}
-                        cy={0}
-                        r={dc.coreR}
-                        fill="rgba(0, 0, 0, 0.88)"
-                        stroke={hexToRgba(activeBright, 0.66)}
-                        strokeWidth={0.95}
-                      />
-                      <g
-                        transform={`scale(${dc.crestScale})`}
-                        style={{ color: hexToRgba(activeHighlight, 0.92) }}
-                      >
-                        <use href={`#${dc.glyphId}`} />
+            {wheelStyle === 'steampunk' && (
+              <g
+                className={`pointer-events-none ${isClosing ? 'arcane-ring-close' : 'arcane-ring-open-1'}`}
+                style={{
+                  transformOrigin: `${svgCenter}px ${svgCenter}px`,
+                  opacity: isSubMenu ? 0.55 : 0.78,
+                }}
+              >
+                {decoLayout.decoChords.map((chord, idx) => (
+                  <g key={`gear-rod-${activeDecoSeed}-${idx}`}>
+                    <line x1={chord.x1a} y1={chord.y1a} x2={chord.x2a} y2={chord.y2a} stroke={hexToRgba(silverEtched, 0.36)} strokeWidth={1.1} />
+                    <line x1={chord.x1b} y1={chord.y1b} x2={chord.x2b} y2={chord.y2b} stroke={hexToRgba(activeBright, 0.28)} strokeWidth={0.9} />
+                  </g>
+                ))}
+                {decoLayout.decoCircles.slice(0, isSubMenu ? 3 : 5).map((dc, idx) => {
+                  const isMajor = dc.tier === 'major';
+                  const teeth = isMajor ? 18 : 12;
+                  const outerGearD = gearCirclePathD(0, 0, dc.r + 3.2, dc.r - 1.4, teeth, 0);
+                  const innerPinionD = gearCirclePathD(0, 0, dc.coreR + 2.4, dc.coreR - 1.0, 8, 22.5);
+                  return (
+                    <g key={`deco-gear-${activeDecoSeed}-${dc.id}`} transform={`translate(${dc.cx}, ${dc.cy})`}>
+                      <circle cx={0} cy={0} r={dc.r + 5} fill="url(#arcane-deco-bg-grad)" />
+                      <g ref={(el) => { decoOuterRefs.current[idx] = el; }} style={{ transformOrigin: '0px 0px' }}>
+                        <path d={outerGearD} fill="rgba(4, 3, 2, 0.86)" stroke={hexToRgba(silverEtched, isMajor ? 0.76 : 0.6)} strokeWidth={1.05} strokeLinejoin="round" />
+                        <circle cx={0} cy={0} r={dc.innerRimR * 0.86} fill="none" stroke={hexToRgba(activeBright, 0.48)} strokeWidth={0.85} />
+                        {[0, 90, 180, 270].map((deg) => (
+                          <line key={deg} x1={0} y1={dc.coreR} x2={0} y2={dc.innerRimR * 0.86} transform={`rotate(${deg})`} stroke={hexToRgba(silverEtched, 0.56)} strokeWidth={1.3} />
+                        ))}
+                      </g>
+                      <g ref={(el) => { decoInnerRefs.current[idx] = el; }} style={{ transformOrigin: '0px 0px' }}>
+                        <path d={innerPinionD} fill="rgba(0, 0, 0, 0.9)" stroke={hexToRgba(activeBright, 0.7)} strokeWidth={0.95} strokeLinejoin="round" />
+                        <circle cx={0} cy={0} r={2.2} fill={activeHighlight} />
                       </g>
                     </g>
-                  </g>
-                );
-              })}
-            </g>
+                  );
+                })}
+              </g>
+            )}
+
+            {wheelStyle === 'soulslike' && (
+              <g
+                className={`pointer-events-none ${isClosing ? 'arcane-ring-close' : 'arcane-ring-open-1'}`}
+                style={{
+                  transformOrigin: `${svgCenter}px ${svgCenter}px`,
+                  opacity: isSubMenu ? 0.52 : 0.76,
+                }}
+              >
+                {[45, 135, 225, 315].map((deg) => {
+                  const pt = polarToCartesian(svgCenter, svgCenter, geom.outerR + svgSize * 0.045, deg);
+                  return (
+                    <g key={`soul-buttress-${deg}`} transform={`translate(${pt.x}, ${pt.y}) rotate(${deg})`}>
+                      <path
+                        d="M 0 -13 L 7 0 L 0 13 L -7 0 Z"
+                        fill="rgba(0, 0, 0, 0.9)"
+                        stroke={hexToRgba(silverEtched, 0.65)}
+                        strokeWidth={1.05}
+                      />
+                      <circle cx={0} cy={0} r={2.4} fill={hexToRgba(activeBright, 0.8)} />
+                    </g>
+                  );
+                })}
+              </g>
+            )}
+
+            {wheelStyle === 'futuristic' && (
+              <g
+                className={`pointer-events-none ${isClosing ? 'arcane-ring-close' : 'arcane-ring-open-1'}`}
+                style={{
+                  transformOrigin: `${svgCenter}px ${svgCenter}px`,
+                  opacity: isSubMenu ? 0.55 : 0.8,
+                }}
+              >
+                {[45, 135, 225, 315].map((deg) => {
+                  const p1 = polarToCartesian(svgCenter, svgCenter, geom.middleOuterR, deg);
+                  const p2 = polarToCartesian(svgCenter, svgCenter, geom.outerR + 24, deg);
+                  return (
+                    <g key={`fut-rail-${deg}`}>
+                      <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke={hexToRgba(activeBright, 0.36)} strokeWidth={0.9} strokeDasharray="4 4" />
+                      <rect
+                        x={p2.x - 2.2}
+                        y={p2.y - 2.2}
+                        width={4.4}
+                        height={4.4}
+                        transform={`rotate(${deg + 45}, ${p2.x}, ${p2.y})`}
+                        fill="rgba(0,0,0,0.9)"
+                        stroke={activeBright}
+                        strokeWidth={1}
+                      />
+                    </g>
+                  );
+                })}
+              </g>
+            )}
 
             {/* =================================================================
-                LAYER 1: ANIMATED CENTER SACRED MANDALA + ASTROLABE + FLOWING COLLAR
-                Replaces static center star with counter-rotating geometry layers
+                LAYER 1: INNER ARCHITECTURE RING & FLOWING HUB COLLAR
             ================================================================== */}
             <g
               className={isClosing ? 'arcane-ring-close' : 'arcane-ring-open-0'}
               style={{ transformOrigin: `${svgCenter}px ${svgCenter}px` }}
             >
-              {/* Flowing energy collar ring directly framing the center hub */}
               <circle
                 cx={svgCenter}
                 cy={svgCenter}
                 r={geom.hubCollarR}
                 fill="none"
                 stroke={activeBright}
-                strokeOpacity={0.6}
-                strokeWidth={1.15}
-                strokeDasharray="10 6 3 5"
-                className={!isReducedMotion && !isClosing ? 'arcane-collar-flow pointer-events-none' : 'pointer-events-none'}
+                strokeOpacity={wheelStyle === 'minimalistic' ? 0.4 : 0.6}
+                strokeWidth={wheelStyle === 'minimalistic' ? 0.95 : 1.15}
+                strokeDasharray={wheelStyle === 'minimalistic' ? undefined : wheelStyle === 'futuristic' ? '14 6 3 6' : '10 6 3 5'}
+                className={!isReducedMotion && !isClosing && wheelStyle !== 'minimalistic' ? 'arcane-collar-flow pointer-events-none' : 'pointer-events-none'}
               />
 
-              {/* Clockwise Sacred Octagram & Vesica Lotus Petals */}
               <g
                 ref={innerGeomGroupRef}
                 style={{ transformOrigin: `${svgCenter}px ${svgCenter}px` }}
                 className="pointer-events-none"
               >
-                <circle
-                  cx={svgCenter}
-                  cy={svgCenter}
-                  r={geom.innerGeomR}
-                  fill="none"
-                  pathLength={100}
-                  stroke={hexToRgba(silverEtched, 0.32)}
-                  strokeWidth={1}
-                  className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open'}
-                />
-                <circle
-                  cx={svgCenter}
-                  cy={svgCenter}
-                  r={geom.innerCoreR}
-                  fill="none"
-                  stroke={hexToRgba(activeBright, 0.34)}
-                  strokeWidth={0.9}
-                  strokeDasharray="3 4"
-                />
-                {/* Interlocking rotated squares forming 8-pointed sacred octagram */}
-                <path
-                  d={geom.mandalaSquareA}
-                  fill="none"
-                  pathLength={100}
-                  stroke={hexToRgba(silverEtched, 0.32)}
-                  strokeWidth={1}
-                  className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open'}
-                />
-                <path
-                  d={geom.mandalaSquareB}
-                  fill="none"
-                  pathLength={100}
-                  stroke={hexToRgba(activeBright, 0.42)}
-                  strokeWidth={0.95}
-                  className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open'}
-                />
-                {/* 8 Curved Vesica Lotus Petal Arcs */}
-                {geom.mandalaPetalPaths.map((p, idx) => (
-                  <path
-                    key={idx}
-                    d={p}
-                    fill="none"
-                    pathLength={100}
-                    stroke={hexToRgba(ringTint, 0.28)}
-                    strokeWidth={0.85}
-                    className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open'}
-                  />
-                ))}
-                {/* Vertex anchor pips + thin radial chords */}
-                {geom.mandalaDiamondPts.map((pt, idx) => (
-                  <circle
-                    key={`p-${idx}`}
-                    cx={pt.x}
-                    cy={pt.y}
-                    r={1.7}
-                    fill={activeBright}
-                    opacity={0.78}
-                  />
-                ))}
-                {geom.innerConnectorLines.map((ln, idx) => (
-                  <line
-                    key={idx}
-                    x1={ln.x1}
-                    y1={ln.y1}
-                    x2={ln.x2}
-                    y2={ln.y2}
-                    stroke={hexToRgba(silverEtched, 0.18)}
-                    strokeWidth={0.75}
-                  />
-                ))}
+                {wheelStyle === 'minimalistic' && (
+                  <>
+                    <circle cx={svgCenter} cy={svgCenter} r={geom.innerAstrolabeR} fill="none" stroke={hexToRgba(silverEtched, 0.24)} strokeWidth={0.85} />
+                    {[0, 90, 180, 270].map((deg) => {
+                      const s = polarToCartesian(svgCenter, svgCenter, geom.hubCollarR + 4, deg);
+                      const e = polarToCartesian(svgCenter, svgCenter, geom.middleOuterR - 4, deg);
+                      return (
+                        <line key={deg} x1={s.x} y1={s.y} x2={e.x} y2={e.y} stroke={hexToRgba(silverEtched, 0.16)} strokeWidth={0.75} strokeDasharray="3 5" />
+                      );
+                    })}
+                  </>
+                )}
+
+                {wheelStyle === 'soulslike' && (
+                  <>
+                    <circle cx={svgCenter} cy={svgCenter} r={geom.innerGeomR} fill="none" stroke={hexToRgba(silverEtched, 0.36)} strokeWidth={1.05} />
+                    <circle cx={svgCenter} cy={svgCenter} r={geom.innerCoreR} fill="none" stroke={hexToRgba(activeBright, 0.36)} strokeWidth={0.9} strokeDasharray="2 4" />
+                    {geom.gothicRoseArches.map((archD, idx) => (
+                      <path
+                        key={idx}
+                        d={archD}
+                        fill="none"
+                        pathLength={100}
+                        stroke={hexToRgba(activeBright, 0.44)}
+                        strokeWidth={1.0}
+                        className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open'}
+                      />
+                    ))}
+                    <path d={geom.mandalaSquareA} fill="none" stroke={hexToRgba(silverEtched, 0.28)} strokeWidth={0.95} />
+                    <path d={geom.mandalaSquareB} fill="none" stroke={hexToRgba(activeBright, 0.38)} strokeWidth={0.95} />
+                  </>
+                )}
+
+                {wheelStyle === 'steampunk' && (
+                  <>
+                    <path
+                      d={geom.gearInnerHubPath}
+                      fill="none"
+                      stroke={hexToRgba(activeBright, 0.56)}
+                      strokeWidth={1.1}
+                      strokeLinejoin="round"
+                    />
+                    <circle cx={svgCenter} cy={svgCenter} r={geom.innerCoreR} fill="none" stroke={hexToRgba(silverEtched, 0.38)} strokeWidth={0.9} />
+                    {geom.gearSpokes.map((sp, idx) => (
+                      <line key={idx} x1={sp.x1} y1={sp.y1} x2={sp.x2} y2={sp.y2} stroke={hexToRgba(silverEtched, 0.42)} strokeWidth={2.0} strokeLinecap="round" />
+                    ))}
+                  </>
+                )}
+
+                {wheelStyle === 'futuristic' && (
+                  <>
+                    <path
+                      d={geom.futuristicInnerOctagon}
+                      fill="none"
+                      pathLength={100}
+                      stroke={hexToRgba(activeBright, 0.46)}
+                      strokeWidth={1.05}
+                      className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open'}
+                    />
+                    <circle cx={svgCenter} cy={svgCenter} r={geom.innerCoreR} fill="none" stroke={hexToRgba(silverEtched, 0.34)} strokeWidth={0.85} strokeDasharray="8 4" />
+                    {geom.innerConnectorLines.filter((_, i) => i % 2 === 0).map((ln, idx) => (
+                      <line key={idx} x1={ln.x1} y1={ln.y1} x2={ln.x2} y2={ln.y2} stroke={hexToRgba(activeBright, 0.24)} strokeWidth={0.85} strokeDasharray="3 3" />
+                    ))}
+                  </>
+                )}
+
+                {wheelStyle === 'arcana' && (
+                  <>
+                    <circle cx={svgCenter} cy={svgCenter} r={geom.innerGeomR} fill="none" pathLength={100} stroke={hexToRgba(silverEtched, 0.32)} strokeWidth={1} className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open'} />
+                    <circle cx={svgCenter} cy={svgCenter} r={geom.innerCoreR} fill="none" stroke={hexToRgba(activeBright, 0.34)} strokeWidth={0.9} strokeDasharray="3 4" />
+                    <path d={geom.mandalaSquareA} fill="none" pathLength={100} stroke={hexToRgba(silverEtched, 0.32)} strokeWidth={1} className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open'} />
+                    <path d={geom.mandalaSquareB} fill="none" pathLength={100} stroke={hexToRgba(activeBright, 0.42)} strokeWidth={0.95} className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open'} />
+                    {geom.mandalaPetalPaths.map((p, idx) => (
+                      <path key={idx} d={p} fill="none" pathLength={100} stroke={hexToRgba(ringTint, 0.28)} strokeWidth={0.85} className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open'} />
+                    ))}
+                    {geom.mandalaDiamondPts.map((pt, idx) => (
+                      <circle key={`p-${idx}`} cx={pt.x} cy={pt.y} r={1.7} fill={activeBright} opacity={0.78} />
+                    ))}
+                    {geom.innerConnectorLines.map((ln, idx) => (
+                      <line key={idx} x1={ln.x1} y1={ln.y1} x2={ln.x2} y2={ln.y2} stroke={hexToRgba(silverEtched, 0.18)} strokeWidth={0.75} />
+                    ))}
+                  </>
+                )}
               </g>
 
-              {/* Counter-rotating Astrolabe Brackets & Cardinal Spear Finials */}
+              {/* Counter-rotating Astrolabe Brackets & Cardinal Spear Finials (Arcana, Soulslike, Futuristic) */}
               <g
                 ref={innerAstrolabeGroupRef}
                 style={{ transformOrigin: `${svgCenter}px ${svgCenter}px` }}
                 className="pointer-events-none"
               >
-                {geom.astrolabeArcs.map((arcD, idx) => (
-                  <path
-                    key={idx}
-                    d={arcD}
-                    fill="none"
-                    pathLength={100}
-                    stroke={hexToRgba(activeBright, 0.54)}
-                    strokeWidth={1.15}
-                    strokeLinecap="round"
-                    className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open'}
-                  />
-                ))}
-                {geom.astrolabeFinials.map((fin, idx) => (
-                  <g
-                    key={idx}
-                    transform={`translate(${fin.x}, ${fin.y}) rotate(${fin.angle})`}
-                  >
+                {(wheelStyle === 'arcana' || wheelStyle === 'soulslike' || wheelStyle === 'futuristic') &&
+                  geom.astrolabeArcs.map((arcD, idx) => (
                     <path
-                      d={fin.path}
-                      fill={hexToRgba(discCenterBg, 0.95)}
-                      stroke={activeBright}
-                      strokeWidth={1.05}
+                      key={idx}
+                      d={arcD}
+                      fill="none"
+                      pathLength={100}
+                      stroke={hexToRgba(activeBright, wheelStyle === 'futuristic' ? 0.65 : 0.54)}
+                      strokeWidth={wheelStyle === 'futuristic' ? 1.35 : 1.15}
+                      strokeLinecap={wheelStyle === 'futuristic' ? 'square' : 'round'}
+                      className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open'}
                     />
-                  </g>
-                ))}
+                  ))}
+                {(wheelStyle === 'arcana' || wheelStyle === 'soulslike') &&
+                  geom.astrolabeFinials.map((fin, idx) => (
+                    <g key={idx} transform={`translate(${fin.x}, ${fin.y}) rotate(${fin.angle})`}>
+                      <path d={fin.path} fill={hexToRgba(discCenterBg, 0.95)} stroke={activeBright} strokeWidth={1.05} />
+                    </g>
+                  ))}
               </g>
             </g>
 
             {/* =================================================================
-                LAYER 2: MIDDLE RING (SVG Glyph Pack + 6 Satellite Sigil Circles)
-                Rotates counter-clockwise at a distinct speed as a single GPU layer
+                LAYER 2: MIDDLE RING (Style-Specific Rotating Structural Band)
             ================================================================== */}
             <g
               className={isClosing ? 'arcane-ring-close' : 'arcane-ring-open-1'}
@@ -2188,84 +2175,111 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                 style={{ transformOrigin: `${svgCenter}px ${svgCenter}px` }}
                 className="pointer-events-none"
               >
-                <circle
-                  cx={svgCenter}
-                  cy={svgCenter}
-                  r={geom.middleOuterR}
-                  fill="none"
-                  pathLength={100}
-                  stroke={hexToRgba(silverEtched, 0.38)}
-                  strokeWidth={1}
-                  className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open-delay-1'}
-                />
-                <circle
-                  cx={svgCenter}
-                  cy={svgCenter}
-                  r={geom.middleInnerR}
-                  fill="none"
-                  pathLength={100}
-                  stroke={hexToRgba(ringTint, 0.34)}
-                  strokeWidth={0.9}
-                  className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open-delay-1'}
-                />
-                <circle
-                  cx={svgCenter}
-                  cy={svgCenter}
-                  r={(geom.middleOuterR + geom.middleInnerR) / 2}
-                  fill="none"
-                  stroke={hexToRgba(activeBright, 0.22)}
-                  strokeWidth={0.7}
-                  strokeDasharray="2 5"
-                />
+                {wheelStyle === 'minimalistic' && (
+                  <circle cx={svgCenter} cy={svgCenter} r={geom.middleOuterR} fill="none" stroke={hexToRgba(silverEtched, 0.34)} strokeWidth={0.95} />
+                )}
 
-                {/* Middle Ring Alchemical / Runic Glyphs from <defs> pack */}
-                <g style={{ color: hexToRgba(ringTint, 0.62) }}>
-                  {geom.middleRunes.map((rune, idx) => (
-                    <g
-                      key={idx}
-                      ref={(el) => {
-                        middleRuneRefs.current[idx] = el;
-                      }}
-                      transform={`translate(${rune.x}, ${rune.y}) rotate(${rune.angle}) scale(${rune.scale})`}
-                    >
-                      <use href={`#${rune.glyphId}`} />
-                    </g>
-                  ))}
-                </g>
+                {wheelStyle === 'soulslike' && (
+                  <>
+                    <path d={geom.gothicMiddleTracery} fill="none" stroke={hexToRgba(silverEtched, 0.42)} strokeWidth={1.05} />
+                    <circle cx={svgCenter} cy={svgCenter} r={geom.middleOuterR} fill="none" stroke={hexToRgba(silverEtched, 0.38)} strokeWidth={1.0} />
+                    <circle cx={svgCenter} cy={svgCenter} r={geom.middleInnerR} fill="none" stroke={hexToRgba(ringTint, 0.36)} strokeWidth={0.95} />
+                    {geom.gothicCardinalCrests.map((cr, idx) => (
+                      <g key={idx} transform={`translate(${cr.x}, ${cr.y}) rotate(${cr.angle})`}>
+                        <path
+                          d="M 0 -5 L 3.4 0 L 0 5 L -3.4 0 Z"
+                          fill={hexToRgba(discCenterBg, 0.95)}
+                          stroke={hexToRgba(activeBright, 0.72)}
+                          strokeWidth={0.95}
+                        />
+                      </g>
+                    ))}
+                  </>
+                )}
 
-                {/* Small Satellite Sigil Circles around Middle Ring */}
-                {geom.satellites.map((sat, idx) => (
-                  <g key={idx} transform={`translate(${sat.x}, ${sat.y})`}>
-                    <circle
-                      cx={0}
-                      cy={0}
-                      r={sat.r}
-                      fill={hexToRgba(discCenterBg, 0.94)}
-                      stroke={hexToRgba(silverEtched, 0.6)}
-                      strokeWidth={1.05}
-                    />
-                    <circle
-                      cx={0}
-                      cy={0}
-                      r={sat.r - 2.3}
-                      fill="none"
-                      stroke={hexToRgba(activeBright, 0.45)}
-                      strokeWidth={0.7}
-                    />
-                    <g
-                      transform={`rotate(${sat.angle}) scale(${(sat.r * 0.055).toFixed(3)})`}
-                      style={{ color: hexToRgba(activeHighlight, 0.84) }}
-                    >
-                      <use href={`#${sat.glyphId}`} />
+                {wheelStyle === 'steampunk' && (
+                  <>
+                    <path d={geom.gearMiddlePath} fill="none" stroke={hexToRgba(activeBright, 0.56)} strokeWidth={1.15} strokeLinejoin="round" />
+                    <circle cx={svgCenter} cy={svgCenter} r={geom.middleInnerR} fill="none" stroke={hexToRgba(silverEtched, 0.44)} strokeWidth={1.0} />
+                    <circle cx={svgCenter} cy={svgCenter} r={(geom.middleOuterR + geom.middleInnerR) / 2} fill="none" stroke={hexToRgba(ringTint, 0.28)} strokeWidth={0.8} strokeDasharray="3 4" />
+                    {geom.satellites.map((sat, idx) => (
+                      <g key={idx} transform={`translate(${sat.x}, ${sat.y})`}>
+                        <path
+                          d={gearCirclePathD(0, 0, sat.r + 1.5, sat.r - 1.2, 10)}
+                          fill={hexToRgba(discCenterBg, 0.96)}
+                          stroke={hexToRgba(silverEtched, 0.7)}
+                          strokeWidth={1.0}
+                          strokeLinejoin="round"
+                        />
+                        <circle cx={0} cy={0} r={sat.r * 0.42} fill="none" stroke={hexToRgba(activeBright, 0.65)} strokeWidth={0.85} />
+                        <circle cx={0} cy={0} r={1.8} fill={activeHighlight} />
+                      </g>
+                    ))}
+                  </>
+                )}
+
+                {wheelStyle === 'futuristic' && (
+                  <>
+                    {geom.futuristicMiddleArcs.map((arcD, idx) => (
+                      <path
+                        key={idx}
+                        d={arcD}
+                        fill="none"
+                        pathLength={100}
+                        stroke={hexToRgba(activeBright, 0.55)}
+                        strokeWidth={1.2}
+                        className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open-delay-1'}
+                      />
+                    ))}
+                    <circle cx={svgCenter} cy={svgCenter} r={geom.middleInnerR} fill="none" stroke={hexToRgba(silverEtched, 0.34)} strokeWidth={0.85} strokeDasharray="6 4 2 4" />
+                    {geom.satellites.map((sat, idx) => (
+                      <g key={idx} transform={`translate(${sat.x}, ${sat.y})`}>
+                        <polygon
+                          points={`0,${-sat.r} ${sat.r * 0.86},${-sat.r * 0.5} ${sat.r * 0.86},${sat.r * 0.5} 0,${sat.r} ${-sat.r * 0.86},${sat.r * 0.5} ${-sat.r * 0.86},${-sat.r * 0.5}`}
+                          fill={hexToRgba(discCenterBg, 0.94)}
+                          stroke={hexToRgba(activeBright, 0.66)}
+                          strokeWidth={0.95}
+                        />
+                        <circle cx={0} cy={0} r={1.8} fill={activeHighlight} />
+                      </g>
+                    ))}
+                  </>
+                )}
+
+                {wheelStyle === 'arcana' && (
+                  <>
+                    <circle cx={svgCenter} cy={svgCenter} r={geom.middleOuterR} fill="none" pathLength={100} stroke={hexToRgba(silverEtched, 0.38)} strokeWidth={1} className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open-delay-1'} />
+                    <circle cx={svgCenter} cy={svgCenter} r={geom.middleInnerR} fill="none" pathLength={100} stroke={hexToRgba(ringTint, 0.34)} strokeWidth={0.9} className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open-delay-1'} />
+                    <circle cx={svgCenter} cy={svgCenter} r={(geom.middleOuterR + geom.middleInnerR) / 2} fill="none" stroke={hexToRgba(activeBright, 0.22)} strokeWidth={0.7} strokeDasharray="2 5" />
+                    <g style={{ color: hexToRgba(ringTint, 0.62) }}>
+                      {geom.middleRunes.map((rune, idx) => (
+                        <g
+                          key={idx}
+                          ref={(el) => {
+                            middleRuneRefs.current[idx] = el;
+                          }}
+                          transform={`translate(${rune.x}, ${rune.y}) rotate(${rune.angle}) scale(${rune.scale})`}
+                        >
+                          <use href={`#${rune.glyphId}`} />
+                        </g>
+                      ))}
                     </g>
-                  </g>
-                ))}
+                    {geom.satellites.map((sat, idx) => (
+                      <g key={idx} transform={`translate(${sat.x}, ${sat.y})`}>
+                        <circle cx={0} cy={0} r={sat.r} fill={hexToRgba(discCenterBg, 0.94)} stroke={hexToRgba(silverEtched, 0.6)} strokeWidth={1.05} />
+                        <circle cx={0} cy={0} r={sat.r - 2.3} fill="none" stroke={hexToRgba(activeBright, 0.45)} strokeWidth={0.7} />
+                        <g transform={`rotate(${sat.angle}) scale(${(sat.r * 0.055).toFixed(3)})`} style={{ color: hexToRgba(activeHighlight, 0.84) }}>
+                          <use href={`#${sat.glyphId}`} />
+                        </g>
+                      </g>
+                    ))}
+                  </>
+                )}
               </g>
             </g>
 
             {/* =================================================================
-                LAYER 3: OUTER RING (Double Hairline, Ticks, Cinzel Roman Marks & Elder Futhark Pack)
-                Rotates slowly clockwise as a single GPU layer
+                LAYER 3: OUTER RING (Bezel, Ticks, Marks & Style Crown)
             ================================================================== */}
             <g
               className={isClosing ? 'arcane-ring-close' : 'arcane-ring-open-2'}
@@ -2276,91 +2290,155 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                 style={{ transformOrigin: `${svgCenter}px ${svgCenter}px` }}
                 className="pointer-events-none"
               >
-                {/* Thin Double Outer Lines */}
-                <circle
-                  cx={svgCenter}
-                  cy={svgCenter}
-                  r={geom.outerR}
-                  fill="none"
-                  pathLength={100}
-                  stroke={hexToRgba(silverEtched, 0.72)}
-                  strokeWidth={1.3}
-                  className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open-delay-2'}
-                />
-                <circle
-                  cx={svgCenter}
-                  cy={svgCenter}
-                  r={geom.outerInnerLineR}
-                  fill="none"
-                  pathLength={100}
-                  stroke={hexToRgba(ringTint, 0.56)}
-                  strokeWidth={1.0}
-                  className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open-delay-2'}
-                />
-                <circle
-                  cx={svgCenter}
-                  cy={svgCenter}
-                  r={geom.outerRuneR - 11}
-                  fill="none"
-                  stroke={hexToRgba(activeBright, 0.42)}
-                  strokeWidth={0.85}
-                />
+                {wheelStyle === 'minimalistic' && (
+                  <>
+                    <circle cx={svgCenter} cy={svgCenter} r={geom.outerR} fill="none" pathLength={100} stroke={hexToRgba(silverEtched, 0.68)} strokeWidth={1.25} className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open-delay-2'} />
+                    <circle cx={svgCenter} cy={svgCenter} r={geom.outerInnerLineR} fill="none" stroke={hexToRgba(ringTint, 0.28)} strokeWidth={0.75} />
+                    {geom.ticks.filter((t) => t.major).map((t, idx) => (
+                      <line key={idx} x1={t.x1} y1={t.y1} x2={t.x2} y2={t.y2} stroke={hexToRgba(activeBright, 0.72)} strokeWidth={1.05} />
+                    ))}
+                  </>
+                )}
 
-                {/* Circumferential Degree Tick Marks */}
-                {geom.ticks.map((t, idx) => (
-                  <line
-                    key={idx}
-                    x1={t.x1}
-                    y1={t.y1}
-                    x2={t.x2}
-                    y2={t.y2}
-                    stroke={t.major ? hexToRgba(activeBright, 0.84) : hexToRgba(ringTint, 0.44)}
-                    strokeWidth={t.major ? 1.2 : 0.8}
-                  />
-                ))}
-
-                {/* Cinzel Roman-Numeral-Style Marks around Outer Ring */}
-                {geom.romanMarks.map((mark, idx) => (
-                  <text
-                    key={idx}
-                    x={0}
-                    y={0}
-                    transform={`translate(${mark.x}, ${mark.y}) rotate(${mark.angle})`}
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    fill={hexToRgba(activeBright, 0.9)}
-                    fontSize={Math.max(7.2, svgSize * 0.0195)}
-                    fontFamily="var(--font-arcane), 'Cinzel', Georgia, serif"
-                    fontWeight="600"
-                    letterSpacing="0.08em"
-                  >
-                    {mark.label}
-                  </text>
-                ))}
-
-                {/* Sharp Elder Futhark Runic Ring instanced from SVG Glyph Pack */}
-                <g style={{ color: hexToRgba(silverEtched, 0.82) }}>
-                  {geom.outerRunes.map((rune, idx) => (
-                    <React.Fragment key={idx}>
-                      <g
-                        ref={(el) => {
-                          outerRuneRefs.current[idx] = el;
-                        }}
-                        transform={`translate(${rune.x}, ${rune.y}) rotate(${rune.angle}) scale(${rune.scale})`}
+                {wheelStyle === 'soulslike' && (
+                  <>
+                    <path d={geom.gothicThornOuterPath} fill="none" stroke={hexToRgba(silverEtched, 0.78)} strokeWidth={1.15} strokeLinejoin="miter" />
+                    <circle cx={svgCenter} cy={svgCenter} r={geom.outerR} fill="none" pathLength={100} stroke={hexToRgba(silverEtched, 0.74)} strokeWidth={1.45} className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open-delay-2'} />
+                    <circle cx={svgCenter} cy={svgCenter} r={geom.outerInnerLineR} fill="none" pathLength={100} stroke={hexToRgba(ringTint, 0.56)} strokeWidth={1.0} className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open-delay-2'} />
+                    {geom.ticks.map((t, idx) => (
+                      <line key={idx} x1={t.x1} y1={t.y1} x2={t.x2} y2={t.y2} stroke={t.major ? hexToRgba(activeBright, 0.88) : hexToRgba(ringTint, 0.42)} strokeWidth={t.major ? 1.3 : 0.75} />
+                    ))}
+                    {geom.romanMarks.map((mark, idx) => (
+                      <text
+                        key={idx}
+                        x={0}
+                        y={0}
+                        transform={`translate(${mark.x}, ${mark.y}) rotate(${mark.angle})`}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fill={hexToRgba(activeBright, 0.92)}
+                        fontSize={Math.max(7.6, svgSize * 0.0205)}
+                        fontFamily="var(--font-arcane), 'Cinzel', Georgia, serif"
+                        fontWeight="700"
+                        letterSpacing="0.08em"
                       >
-                        <use href={`#${rune.glyphId}`} />
-                      </g>
-                      {rune.dotX !== undefined && rune.dotY !== undefined && (
-                        <circle
-                          cx={rune.dotX}
-                          cy={rune.dotY}
-                          r={1.1}
-                          fill={hexToRgba(activeBright, 0.72)}
-                        />
-                      )}
-                    </React.Fragment>
-                  ))}
-                </g>
+                        {mark.label}
+                      </text>
+                    ))}
+                  </>
+                )}
+
+                {wheelStyle === 'steampunk' && (
+                  <>
+                    <path d={geom.gearOuterPath} fill="none" stroke={hexToRgba(silverEtched, 0.82)} strokeWidth={1.25} strokeLinejoin="round" />
+                    <circle cx={svgCenter} cy={svgCenter} r={geom.outerInnerLineR} fill="none" stroke={hexToRgba(ringTint, 0.62)} strokeWidth={1.05} />
+                    <circle cx={svgCenter} cy={svgCenter} r={geom.outerRuneR - 6} fill="none" stroke={hexToRgba(activeBright, 0.45)} strokeWidth={0.9} />
+                    {geom.ticks.map((t, idx) => (
+                      <line key={idx} x1={t.x1} y1={t.y1} x2={t.x2} y2={t.y2} stroke={t.major ? hexToRgba(activeBright, 0.88) : hexToRgba(ringTint, 0.46)} strokeWidth={t.major ? 1.25 : 0.8} />
+                    ))}
+                    {geom.gearRivets.map((rv, idx) => (
+                      <circle key={idx} cx={rv.x} cy={rv.y} r={2.2} fill="rgba(5, 4, 2, 0.95)" stroke={hexToRgba(activeHighlight, 0.88)} strokeWidth={0.95} />
+                    ))}
+                    {geom.romanMarks.map((mark, idx) => (
+                      <text
+                        key={idx}
+                        x={0}
+                        y={0}
+                        transform={`translate(${mark.x}, ${mark.y}) rotate(${mark.angle})`}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fill={hexToRgba(activeHighlight, 0.86)}
+                        fontSize={Math.max(6.8, svgSize * 0.0175)}
+                        fontFamily="var(--font-arcane), Georgia, serif"
+                        fontWeight="600"
+                      >
+                        {mark.label}
+                      </text>
+                    ))}
+                  </>
+                )}
+
+                {wheelStyle === 'futuristic' && (
+                  <>
+                    {geom.futuristicOuterArcs.map((arcD, idx) => (
+                      <path
+                        key={idx}
+                        d={arcD}
+                        fill="none"
+                        pathLength={100}
+                        stroke={idx < 4 ? hexToRgba(activeBright, 0.86) : hexToRgba(silverEtched, 0.56)}
+                        strokeWidth={idx < 4 ? 1.65 : 1.05}
+                        strokeLinecap="square"
+                        className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open-delay-2'}
+                      />
+                    ))}
+                    {geom.ticks.map((t, idx) => (
+                      <line key={idx} x1={t.x1} y1={t.y1} x2={t.x2} y2={t.y2} stroke={t.major ? hexToRgba(activeHighlight, 0.9) : hexToRgba(ringTint, 0.44)} strokeWidth={t.major ? 1.35 : 0.75} />
+                    ))}
+                    {geom.futuristicBracketMarks.map((mk, idx) => (
+                      <text
+                        key={idx}
+                        x={0}
+                        y={0}
+                        transform={`translate(${mk.x}, ${mk.y}) rotate(${mk.angle})`}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fill={hexToRgba(activeHighlight, 0.92)}
+                        fontSize={Math.max(6.6, svgSize * 0.0175)}
+                        fontFamily="var(--font-mono), monospace"
+                        fontWeight="700"
+                        letterSpacing="0.06em"
+                      >
+                        {mk.label}
+                      </text>
+                    ))}
+                  </>
+                )}
+
+                {wheelStyle === 'arcana' && (
+                  <>
+                    <circle cx={svgCenter} cy={svgCenter} r={geom.outerR} fill="none" pathLength={100} stroke={hexToRgba(silverEtched, 0.72)} strokeWidth={1.3} className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open-delay-2'} />
+                    <circle cx={svgCenter} cy={svgCenter} r={geom.outerInnerLineR} fill="none" pathLength={100} stroke={hexToRgba(ringTint, 0.56)} strokeWidth={1.0} className={isClosing ? 'arcane-stroke-close' : 'arcane-stroke-open-delay-2'} />
+                    <circle cx={svgCenter} cy={svgCenter} r={geom.outerRuneR - 11} fill="none" stroke={hexToRgba(activeBright, 0.42)} strokeWidth={0.85} />
+                    {geom.ticks.map((t, idx) => (
+                      <line key={idx} x1={t.x1} y1={t.y1} x2={t.x2} y2={t.y2} stroke={t.major ? hexToRgba(activeBright, 0.84) : hexToRgba(ringTint, 0.44)} strokeWidth={t.major ? 1.2 : 0.8} />
+                    ))}
+                    {geom.romanMarks.map((mark, idx) => (
+                      <text
+                        key={idx}
+                        x={0}
+                        y={0}
+                        transform={`translate(${mark.x}, ${mark.y}) rotate(${mark.angle})`}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fill={hexToRgba(activeBright, 0.9)}
+                        fontSize={Math.max(7.2, svgSize * 0.0195)}
+                        fontFamily="var(--font-arcane), 'Cinzel', Georgia, serif"
+                        fontWeight="600"
+                        letterSpacing="0.08em"
+                      >
+                        {mark.label}
+                      </text>
+                    ))}
+                    <g style={{ color: hexToRgba(silverEtched, 0.82) }}>
+                      {geom.outerRunes.map((rune, idx) => (
+                        <React.Fragment key={idx}>
+                          <g
+                            ref={(el) => {
+                              outerRuneRefs.current[idx] = el;
+                            }}
+                            transform={`translate(${rune.x}, ${rune.y}) rotate(${rune.angle}) scale(${rune.scale})`}
+                          >
+                            <use href={`#${rune.glyphId}`} />
+                          </g>
+                          {rune.dotX !== undefined && rune.dotY !== undefined && (
+                            <circle cx={rune.dotX} cy={rune.dotY} r={1.1} fill={hexToRgba(activeBright, 0.72)} />
+                          )}
+                        </React.Fragment>
+                      ))}
+                    </g>
+                  </>
+                )}
               </g>
             </g>
 
@@ -2429,6 +2507,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                           arcaneBright={activeBright}
                           glowIntensity={ARCANE_CIRCLE_CONFIG.glowIntensity}
                           glowGradientId="arcane-node-glow-grad"
+                          wheelStyle={wheelStyle}
                           stackedChild={stackInfo?.child}
                           stackedIndex={stackInfo?.index}
                           stackedTotal={stackInfo?.total ?? (item.children?.length || 0)}
@@ -2478,6 +2557,7 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
                         arcaneBright={activeBright}
                         glowIntensity={ARCANE_CIRCLE_CONFIG.glowIntensity}
                         glowGradientId="arcane-node-glow-grad"
+                        wheelStyle={wheelStyle}
                         stackedChild={stackInfo?.child}
                         stackedIndex={stackInfo?.index}
                         stackedTotal={stackInfo?.total ?? (item.children?.length || 0)}
@@ -2530,6 +2610,8 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
               ? activeHighlight
               : isSubMenu
               ? activeBright
+              : wheelStyle === 'steampunk' || wheelStyle === 'futuristic'
+              ? hexToRgba(activeBright, 0.22)
               : hexToRgba(activeBright, 0.48),
             boxShadow: `0 0 ${isSubMenu && isCenterHubHovered ? 28 : 22}px ${hexToRgba(
               activeAccent,
@@ -2553,11 +2635,12 @@ export const RadialMenuOverlay: React.FC<RadialMenuOverlayProps> = ({
               : 'Click hub to close · Click center sigil for Settings'
           }
         >
-          {/* Animated Multi-Layered SVG Alchemical Sigil (accelerates & pulses on hover) */}
+          {/* Animated Multi-Layered SVG Hub Sigil (accelerates & pulses on hover) */}
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
             <ArcaneInnerHubSigil
               size={hubDiameter - 2}
               menuState={innerHubState}
+              wheelStyle={wheelStyle}
               accentColor={activeAccent}
               accentBright={activeBright}
               hoveredAngleDeg={hoveredAngleDeg}

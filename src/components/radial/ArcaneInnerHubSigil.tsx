@@ -1,5 +1,11 @@
-import React, { useEffect, useId, useRef } from 'react';
-import { hexToRgba, mixHex } from '../../utils/themeConfig';
+import React, { useEffect, useId, useMemo, useRef } from 'react';
+import { RadialWheelStyle } from '../../types/radial';
+import {
+  chamferedOctagonPathD,
+  gearCirclePathD,
+  gothicThornRingPathD,
+} from '../../utils/arcaneGeometry';
+import { hexToRgba, mixHex, normalizeWheelStyle } from '../../utils/themeConfig';
 
 export type ArcaneInnerHubState =
   | 'opening'
@@ -13,6 +19,8 @@ export interface ArcaneInnerHubSigilProps {
   size: number;
   /** Current menu state driving rotation velocity and pulse cadence */
   menuState: ArcaneInnerHubState;
+  /** Visual architecture style */
+  wheelStyle?: RadialWheelStyle;
   /** Primary arcane accent hex color */
   accentColor?: string;
   /** Bright highlight hex color */
@@ -21,7 +29,7 @@ export interface ArcaneInnerHubSigilProps {
   hoveredAngleDeg?: number | null;
   /** Optional custom radial logo image URL framed inside the core */
   customLogoUrl?: string;
-  /** Whether center core should dim slightly to foreground hovered item icon/label */
+  /** Whether center core should dim slightly to foreground hovered item icon/text */
   dimCoreForLabel?: boolean;
   /** Respect reduced motion preference */
   reducedMotion?: boolean;
@@ -39,6 +47,11 @@ const RADIAL_ORIGIN_STYLE: React.CSSProperties = {
   transformBox: 'view-box',
   transformOrigin: '0px 0px',
 };
+
+const HUB_STEAMPUNK_OUTER_GEAR = gearCirclePathD(0, 0, 48.2, 44.4, 24, 0);
+const HUB_STEAMPUNK_INNER_GEAR = gearCirclePathD(0, 0, 22.8, 19.4, 12, 15);
+const HUB_FUTURISTIC_OCTAGON = chamferedOctagonPathD(0, 0, 34.5, 22.5);
+const HUB_SOULSLIKE_THORN = gothicThornRingPathD(0, 0, 42.6, 48.0, 8, 0);
 
 function updateElementPlaybackRate(el: SVGElement | null, rate: number, paused: boolean) {
   if (!el || typeof el.getAnimations !== 'function') return;
@@ -63,13 +76,13 @@ function updateElementPlaybackRate(el: SVGElement | null, rate: number, paused: 
 }
 
 /**
- * Multi-layered animated SVG alchemical sigil for the RadialMenuOverlay inner hub.
- * Replaces the static center icon with four counter-rotating concentric geometric layers
- * and a breathing core aura whose angular velocity and pulse smoothly accelerate on hover.
+ * Multi-layered animated SVG hub sigil for the RadialMenuOverlay center core.
+ * Adapts across Arcana, Minimalistic, Soulslike, Steampunk, and Futuristic styles.
  */
 export const ArcaneInnerHubSigil: React.FC<ArcaneInnerHubSigilProps> = ({
   size,
   menuState,
+  wheelStyle = 'arcana',
   accentColor = '#7b4fb0',
   accentBright = '#c09cf2',
   hoveredAngleDeg = null,
@@ -80,6 +93,7 @@ export const ArcaneInnerHubSigil: React.FC<ArcaneInnerHubSigilProps> = ({
   const uid = useId().replace(/:/g, '');
   const auraGradId = `arcane-hub-aura-${uid}`;
   const coreClipId = `arcane-hub-core-clip-${uid}`;
+  const styleId = normalizeWheelStyle(wheelStyle);
 
   const outerRingRef = useRef<SVGGElement>(null);
   const middleSealRef = useRef<SVGGElement>(null);
@@ -125,9 +139,9 @@ export const ArcaneInnerHubSigil: React.FC<ArcaneInnerHubSigilProps> = ({
         }
       }
     };
-  }, [menuState, reducedMotion, isClosing, isAnimating]);
+  }, [menuState, reducedMotion, isClosing, isAnimating, styleId]);
 
-  const degreeTicks = React.useMemo(() => {
+  const degreeTicks = useMemo(() => {
     const ticks: { x1: number; y1: number; x2: number; y2: number; major: boolean }[] = [];
     for (let i = 0; i < 24; i++) {
       const rad = ((i * 15 - 90) * Math.PI) / 180;
@@ -186,124 +200,368 @@ export const ArcaneInnerHubSigil: React.FC<ArcaneInnerHubSigilProps> = ({
         )}
       </defs>
 
-      {/* Breathing Core Aura & Energy Halo */}
+      {/* Breathing Core Aura & Style Halo */}
       <g
         ref={pulseLayerRef}
         className={isAnimating ? 'arcane-sigil-core-pulse' : undefined}
         style={RADIAL_ORIGIN_STYLE}
       >
         <circle cx="0" cy="0" r="46" fill={`url(#${auraGradId})`} />
-        <circle
-          cx="0"
-          cy="0"
-          r="48.2"
-          fill="none"
-          stroke={secondaryStroke}
-          strokeWidth={isHovering ? 1.1 : 0.75}
-          strokeOpacity={isHovering ? 0.65 : 0.28}
-          strokeDasharray="8 5 2 5"
-        />
+        {styleId !== 'minimalistic' && (
+          <circle
+            cx="0"
+            cy="0"
+            r="48.2"
+            fill="none"
+            stroke={secondaryStroke}
+            strokeWidth={isHovering ? 1.1 : 0.75}
+            strokeOpacity={isHovering ? 0.65 : 0.28}
+            strokeDasharray={styleId === 'futuristic' ? '14 6' : styleId === 'steampunk' ? undefined : '8 5 2 5'}
+          />
+        )}
       </g>
 
-      {/* Layer 1: Outer Alchemical Astrolabe Degree Ring (Clockwise) */}
+      {/* Layer 1: Outer Hub Ring */}
       <g
         ref={outerRingRef}
-        className={isAnimating ? 'arcane-sigil-spin-cw' : undefined}
+        className={isAnimating && styleId !== 'minimalistic' ? 'arcane-sigil-spin-cw' : undefined}
         style={{ ...RADIAL_ORIGIN_STYLE, opacity: ringOpacity }}
       >
-        <circle
-          cx="0"
-          cy="0"
-          r="46.8"
-          fill="none"
-          stroke={primaryStroke}
-          strokeWidth="0.95"
-          strokeOpacity={isHovering ? 0.78 : 0.46}
-        />
-        <circle
-          cx="0"
-          cy="0"
-          r="41.4"
-          fill="none"
-          stroke={secondaryStroke}
-          strokeWidth="0.7"
-          strokeOpacity={isHovering ? 0.55 : 0.3}
-        />
-
-        {degreeTicks.map((t, idx) => (
-          <line
-            key={idx}
-            x1={t.x1}
-            y1={t.y1}
-            x2={t.x2}
-            y2={t.y2}
-            stroke={t.major ? accentBright : primaryStroke}
-            strokeWidth={t.major ? 1.1 : 0.65}
-            strokeOpacity={t.major ? 0.85 : 0.42}
-          />
-        ))}
-
-        {/* Diagonal diamond Sol pips at 45°/135°/225°/315° */}
-        {[45, 135, 225, 315].map((deg) => (
-          <g key={deg} transform={`rotate(${deg}) translate(0, -44.1)`}>
-            <path
-              d="M 0 -1.9 L 1.5 0 L 0 1.9 L -1.5 0 Z"
-              fill={isHovering ? accentBright : silverEtched}
-              fillOpacity={isHovering ? 0.92 : 0.68}
-            />
-          </g>
-        ))}
-      </g>
-
-      {/* Layer 2: Counter-Rotating Alchemical Hexagram (Ignis △ + Aqua ▽) */}
-      <g
-        ref={middleSealRef}
-        className={isAnimating ? 'arcane-sigil-spin-ccw' : undefined}
-        style={{ ...RADIAL_ORIGIN_STYLE, opacity: dimCoreForLabel ? 0.32 : 0.94 }}
-      >
-        {/* Upward Fire Triangle (Ignis) */}
-        <polygon
-          points="0,-35.2 30.5,17.6 -30.5,17.6"
-          fill="none"
-          stroke={primaryStroke}
-          strokeWidth="0.95"
-          strokeOpacity={isHovering ? 0.85 : 0.5}
-          strokeLinejoin="round"
-        />
-        {/* Inverted Water Triangle (Aqua) */}
-        <polygon
-          points="0,35.2 30.5,-17.6 -30.5,-17.6"
-          fill="none"
-          stroke={secondaryStroke}
-          strokeWidth="0.95"
-          strokeOpacity={isHovering ? 0.88 : 0.54}
-          strokeLinejoin="round"
-        />
-        {/* Inscribed dotted transmutation circle */}
-        <circle
-          cx="0"
-          cy="0"
-          r="28.2"
-          fill="none"
-          stroke={secondaryStroke}
-          strokeWidth="0.7"
-          strokeDasharray="2.2 3.4"
-          strokeOpacity={isHovering ? 0.72 : 0.38}
-        />
-
-        {/* 6 Seal Vertex Nodes */}
-        {[0, 60, 120, 180, 240, 300].map((deg) => (
-          <g key={deg} transform={`rotate(${deg}) translate(0, -35.2)`}>
+        {styleId === 'minimalistic' && (
+          <>
             <circle
               cx="0"
               cy="0"
-              r="1.55"
-              fill="rgba(7, 6, 12, 0.95)"
-              stroke={deg % 120 === 0 ? primaryStroke : accentBright}
-              strokeWidth="0.9"
+              r="46.8"
+              fill="none"
+              stroke={primaryStroke}
+              strokeWidth={isHovering ? 1.15 : 0.85}
+              strokeOpacity={isHovering ? 0.84 : 0.45}
             />
-          </g>
-        ))}
+            {[0, 90, 180, 270].map((deg) => (
+              <line
+                key={deg}
+                x1="0"
+                y1="-46.8"
+                x2="0"
+                y2="-43.2"
+                transform={`rotate(${deg})`}
+                stroke={accentBright}
+                strokeWidth="1.05"
+                strokeOpacity={isHovering ? 0.86 : 0.52}
+              />
+            ))}
+          </>
+        )}
+
+        {styleId === 'soulslike' && (
+          <>
+            <path
+              d={HUB_SOULSLIKE_THORN}
+              fill="none"
+              stroke={primaryStroke}
+              strokeWidth="1.0"
+              strokeOpacity={isHovering ? 0.84 : 0.56}
+              strokeLinejoin="miter"
+            />
+            <circle
+              cx="0"
+              cy="0"
+              r="42.6"
+              fill="none"
+              stroke={primaryStroke}
+              strokeWidth="1.05"
+              strokeOpacity={isHovering ? 0.82 : 0.55}
+            />
+            <circle
+              cx="0"
+              cy="0"
+              r="38.8"
+              fill="none"
+              stroke={secondaryStroke}
+              strokeWidth="0.75"
+              strokeOpacity={isHovering ? 0.62 : 0.34}
+            />
+          </>
+        )}
+
+        {styleId === 'steampunk' && (
+          <>
+            <path
+              d={HUB_STEAMPUNK_OUTER_GEAR}
+              fill="none"
+              stroke={primaryStroke}
+              strokeWidth="1.05"
+              strokeOpacity={isHovering ? 0.88 : 0.64}
+              strokeLinejoin="round"
+            />
+            <circle
+              cx="0"
+              cy="0"
+              r="40.8"
+              fill="none"
+              stroke={secondaryStroke}
+              strokeWidth="0.85"
+              strokeOpacity={isHovering ? 0.68 : 0.42}
+            />
+            {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => (
+              <g key={deg} transform={`rotate(${deg}) translate(0, -42.6)`}>
+                <circle
+                  cx="0"
+                  cy="0"
+                  r="1.15"
+                  fill={isHovering ? highlightColor : silverEtched}
+                  fillOpacity="0.82"
+                />
+              </g>
+            ))}
+          </>
+        )}
+
+        {styleId === 'futuristic' && (
+          <>
+            {[
+              'M 9.7 -45.8 A 46.8 46.8 0 0 1 45.8 -9.7',
+              'M 45.8 9.7 A 46.8 46.8 0 0 1 9.7 45.8',
+              'M -9.7 45.8 A 46.8 46.8 0 0 1 -45.8 9.7',
+              'M -45.8 -9.7 A 46.8 46.8 0 0 1 -9.7 -45.8',
+            ].map((d, idx) => (
+              <path
+                key={idx}
+                d={d}
+                fill="none"
+                stroke={primaryStroke}
+                strokeWidth="1.25"
+                strokeLinecap="round"
+                strokeOpacity={isHovering ? 0.88 : 0.6}
+              />
+            ))}
+            {degreeTicks
+              .filter((_, i) => i % 2 === 0)
+              .map((t, idx) => (
+                <line
+                  key={idx}
+                  x1={t.x1}
+                  y1={t.y1}
+                  x2={t.x2}
+                  y2={t.y2}
+                  stroke={t.major ? accentBright : secondaryStroke}
+                  strokeWidth={t.major ? 1.2 : 0.7}
+                  strokeOpacity={t.major ? 0.9 : 0.48}
+                />
+              ))}
+          </>
+        )}
+
+        {styleId === 'arcana' && (
+          <>
+            <circle
+              cx="0"
+              cy="0"
+              r="46.8"
+              fill="none"
+              stroke={primaryStroke}
+              strokeWidth="0.95"
+              strokeOpacity={isHovering ? 0.78 : 0.46}
+            />
+            <circle
+              cx="0"
+              cy="0"
+              r="41.4"
+              fill="none"
+              stroke={secondaryStroke}
+              strokeWidth="0.7"
+              strokeOpacity={isHovering ? 0.55 : 0.3}
+            />
+            {degreeTicks.map((t, idx) => (
+              <line
+                key={idx}
+                x1={t.x1}
+                y1={t.y1}
+                x2={t.x2}
+                y2={t.y2}
+                stroke={t.major ? accentBright : primaryStroke}
+                strokeWidth={t.major ? 1.1 : 0.65}
+                strokeOpacity={t.major ? 0.85 : 0.42}
+              />
+            ))}
+            {[45, 135, 225, 315].map((deg) => (
+              <g key={deg} transform={`rotate(${deg}) translate(0, -44.1)`}>
+                <path
+                  d="M 0 -1.9 L 1.5 0 L 0 1.9 L -1.5 0 Z"
+                  fill={isHovering ? accentBright : silverEtched}
+                  fillOpacity={isHovering ? 0.92 : 0.68}
+                />
+              </g>
+            ))}
+          </>
+        )}
+      </g>
+
+      {/* Layer 2: Middle Seal / Structural Tracery */}
+      <g
+        ref={middleSealRef}
+        className={isAnimating && styleId !== 'minimalistic' ? 'arcane-sigil-spin-ccw' : undefined}
+        style={{ ...RADIAL_ORIGIN_STYLE, opacity: dimCoreForLabel ? 0.32 : 0.94 }}
+      >
+        {styleId === 'minimalistic' && (
+          <circle
+            cx="0"
+            cy="0"
+            r="31.5"
+            fill="none"
+            stroke={secondaryStroke}
+            strokeWidth="0.65"
+            strokeOpacity={isHovering ? 0.48 : 0.22}
+          />
+        )}
+
+        {styleId === 'soulslike' && (
+          <>
+            {/* 4-Point Gothic Covenant Star */}
+            <path
+              d="M 0 -35.8 L 6.4 -6.4 L 35.8 0 L 6.4 6.4 L 0 35.8 L -6.4 6.4 L -35.8 0 L -6.4 -6.4 Z"
+              fill="none"
+              stroke={primaryStroke}
+              strokeWidth="1.05"
+              strokeOpacity={isHovering ? 0.9 : 0.62}
+              strokeLinejoin="miter"
+            />
+            <polygon
+              points="0,-29 29,0 0,29 -29,0"
+              transform="rotate(45)"
+              fill="none"
+              stroke={secondaryStroke}
+              strokeWidth="0.85"
+              strokeOpacity={isHovering ? 0.78 : 0.44}
+            />
+            <circle
+              cx="0"
+              cy="0"
+              r="26.5"
+              fill="none"
+              stroke={secondaryStroke}
+              strokeWidth="0.7"
+              strokeDasharray="1.8 3.6"
+              strokeOpacity={isHovering ? 0.65 : 0.34}
+            />
+          </>
+        )}
+
+        {styleId === 'steampunk' && (
+          <>
+            <circle
+              cx="0"
+              cy="0"
+              r="33.2"
+              fill="none"
+              stroke={secondaryStroke}
+              strokeWidth="1.15"
+              strokeOpacity={isHovering ? 0.86 : 0.56}
+            />
+            {[0, 90, 180, 270].map((deg) => (
+              <line
+                key={deg}
+                x1="0"
+                y1="-33.2"
+                x2="0"
+                y2="-21"
+                transform={`rotate(${deg})`}
+                stroke={primaryStroke}
+                strokeWidth="1.5"
+                strokeOpacity={isHovering ? 0.85 : 0.58}
+              />
+            ))}
+            {[45, 135, 225, 315].map((deg) => (
+              <g key={deg} transform={`rotate(${deg}) translate(0, -33.2)`}>
+                <circle
+                  cx="0"
+                  cy="0"
+                  r="1.9"
+                  fill="rgba(7, 6, 12, 0.96)"
+                  stroke={accentBright}
+                  strokeWidth="0.95"
+                />
+              </g>
+            ))}
+          </>
+        )}
+
+        {styleId === 'futuristic' && (
+          <>
+            <path
+              d={HUB_FUTURISTIC_OCTAGON}
+              fill="none"
+              stroke={secondaryStroke}
+              strokeWidth="0.95"
+              strokeOpacity={isHovering ? 0.88 : 0.56}
+            />
+            <circle
+              cx="0"
+              cy="0"
+              r="27.4"
+              fill="none"
+              stroke={primaryStroke}
+              strokeWidth="0.75"
+              strokeDasharray="6 4 2 4"
+              strokeOpacity={isHovering ? 0.72 : 0.4}
+            />
+            {[45, 135, 225, 315].map((deg) => (
+              <path
+                key={deg}
+                d="M -2.6 -35.8 L 0 -38.4 L 2.6 -35.8"
+                transform={`rotate(${deg})`}
+                fill="none"
+                stroke={highlightColor}
+                strokeWidth="1.0"
+                strokeOpacity={isHovering ? 0.9 : 0.52}
+              />
+            ))}
+          </>
+        )}
+
+        {styleId === 'arcana' && (
+          <>
+            <polygon
+              points="0,-35.2 30.5,17.6 -30.5,17.6"
+              fill="none"
+              stroke={primaryStroke}
+              strokeWidth="0.95"
+              strokeOpacity={isHovering ? 0.85 : 0.5}
+              strokeLinejoin="round"
+            />
+            <polygon
+              points="0,35.2 30.5,-17.6 -30.5,-17.6"
+              fill="none"
+              stroke={secondaryStroke}
+              strokeWidth="0.95"
+              strokeOpacity={isHovering ? 0.88 : 0.54}
+              strokeLinejoin="round"
+            />
+            <circle
+              cx="0"
+              cy="0"
+              r="28.2"
+              fill="none"
+              stroke={secondaryStroke}
+              strokeWidth="0.7"
+              strokeDasharray="2.2 3.4"
+              strokeOpacity={isHovering ? 0.72 : 0.38}
+            />
+            {[0, 60, 120, 180, 240, 300].map((deg) => (
+              <g key={deg} transform={`rotate(${deg}) translate(0, -35.2)`}>
+                <circle
+                  cx="0"
+                  cy="0"
+                  r="1.55"
+                  fill="rgba(7, 6, 12, 0.95)"
+                  stroke={deg % 120 === 0 ? primaryStroke : accentBright}
+                  strokeWidth="0.9"
+                />
+              </g>
+            ))}
+          </>
+        )}
       </g>
 
       {/* Directional Reticle Indicator aligned toward currently hovered slot */}
@@ -339,72 +597,175 @@ export const ArcaneInnerHubSigil: React.FC<ArcaneInnerHubSigilProps> = ({
         />
       )}
 
-      {/* Layers 3 & 4: Inner Tri-Prima Orbital Ring & Central Philosopher's Core */}
+      {/* Layers 3 & 4: Inner Orbital Track & Center Core */}
       <g
         style={{
           opacity: dimCoreForLabel ? 0.11 : 1,
           transition: reducedMotion ? 'none' : 'opacity 140ms ease-out',
         }}
       >
-        {/* Layer 3: Tri-Prima Escapement Ring (Clockwise) */}
         <g
           ref={innerOrbitalRef}
-          className={isAnimating ? 'arcane-sigil-spin-inner-cw' : undefined}
+          className={isAnimating && styleId !== 'minimalistic' ? 'arcane-sigil-spin-inner-cw' : undefined}
           style={RADIAL_ORIGIN_STYLE}
         >
-          <circle
-            cx="0"
-            cy="0"
-            r="20.6"
-            fill="rgba(11, 9, 18, 0.84)"
-            stroke={secondaryStroke}
-            strokeWidth="1.05"
-          />
-          <circle
-            cx="0"
-            cy="0"
-            r="16.2"
-            fill="none"
-            stroke={primaryStroke}
-            strokeWidth="0.7"
-            strokeOpacity="0.45"
-          />
-
-          {/* 8 Escapement Gear-Notch Ticks (nodding cleanly to the interactive Settings core) */}
-          {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => (
-            <line
-              key={deg}
-              x1="0"
-              y1="-16.4"
-              x2="0"
-              y2="-19.4"
-              transform={`rotate(${deg})`}
-              stroke={deg % 90 === 0 ? accentBright : primaryStroke}
-              strokeWidth={deg % 90 === 0 ? 1.15 : 0.8}
-              strokeOpacity="0.75"
-            />
-          ))}
-
-          {/* 3 Orbiting Tri-Prima Alchemical Nodes (Sol, Luna, Salt) */}
-          {[0, 120, 240].map((deg, idx) => (
-            <g key={deg} transform={`rotate(${deg}) translate(0, -20.6)`}>
+          {styleId === 'minimalistic' && (
+            <>
               <circle
                 cx="0"
                 cy="0"
-                r="2.1"
-                fill="rgba(7, 6, 12, 0.96)"
-                stroke={idx === 0 ? highlightColor : accentBright}
+                r="19.5"
+                fill="rgba(6, 6, 10, 0.85)"
+                stroke={secondaryStroke}
                 strokeWidth="0.95"
               />
-              <circle cx="0" cy="0" r="0.7" fill={highlightColor} />
-            </g>
-          ))}
+              {[0, 90, 180, 270].map((deg) => (
+                <line
+                  key={deg}
+                  x1="0"
+                  y1="-19.5"
+                  x2="0"
+                  y2="-15.5"
+                  transform={`rotate(${deg})`}
+                  stroke={primaryStroke}
+                  strokeWidth="0.85"
+                  strokeOpacity="0.65"
+                />
+              ))}
+            </>
+          )}
+
+          {styleId === 'soulslike' && (
+            <>
+              <circle
+                cx="0"
+                cy="0"
+                r="20.6"
+                fill="rgba(9, 7, 12, 0.88)"
+                stroke={secondaryStroke}
+                strokeWidth="1.1"
+              />
+              <circle
+                cx="0"
+                cy="0"
+                r="16.2"
+                fill="none"
+                stroke={primaryStroke}
+                strokeWidth="0.75"
+                strokeOpacity="0.52"
+              />
+              {[0, 90, 180, 270].map((deg) => (
+                <g key={deg} transform={`rotate(${deg}) translate(0, -20.6)`}>
+                  <path
+                    d="M 0 -2.6 L 2.0 0 L 0 2.6 L -2.0 0 Z"
+                    fill="rgba(6, 5, 10, 0.96)"
+                    stroke={highlightColor}
+                    strokeWidth="0.9"
+                  />
+                </g>
+              ))}
+            </>
+          )}
+
+          {styleId === 'steampunk' && (
+            <>
+              <path
+                d={HUB_STEAMPUNK_INNER_GEAR}
+                fill="rgba(10, 8, 12, 0.88)"
+                stroke={secondaryStroke}
+                strokeWidth="1.05"
+                strokeLinejoin="round"
+              />
+              <circle
+                cx="0"
+                cy="0"
+                r="15.2"
+                fill="none"
+                stroke={primaryStroke}
+                strokeWidth="0.75"
+                strokeOpacity="0.6"
+              />
+            </>
+          )}
+
+          {styleId === 'futuristic' && (
+            <>
+              <circle
+                cx="0"
+                cy="0"
+                r="20.4"
+                fill="rgba(5, 8, 14, 0.86)"
+                stroke={secondaryStroke}
+                strokeWidth="0.95"
+                strokeDasharray="12 5"
+              />
+              {[0, 120, 240].map((deg) => (
+                <g key={deg} transform={`rotate(${deg}) translate(0, -20.4)`}>
+                  <rect
+                    x="-1.4"
+                    y="-1.4"
+                    width="2.8"
+                    height="2.8"
+                    fill={highlightColor}
+                  />
+                </g>
+              ))}
+            </>
+          )}
+
+          {styleId === 'arcana' && (
+            <>
+              <circle
+                cx="0"
+                cy="0"
+                r="20.6"
+                fill="rgba(11, 9, 18, 0.84)"
+                stroke={secondaryStroke}
+                strokeWidth="1.05"
+              />
+              <circle
+                cx="0"
+                cy="0"
+                r="16.2"
+                fill="none"
+                stroke={primaryStroke}
+                strokeWidth="0.7"
+                strokeOpacity="0.45"
+              />
+              {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => (
+                <line
+                  key={deg}
+                  x1="0"
+                  y1="-16.4"
+                  x2="0"
+                  y2="-19.4"
+                  transform={`rotate(${deg})`}
+                  stroke={deg % 90 === 0 ? accentBright : primaryStroke}
+                  strokeWidth={deg % 90 === 0 ? 1.15 : 0.8}
+                  strokeOpacity="0.75"
+                />
+              ))}
+              {[0, 120, 240].map((deg, idx) => (
+                <g key={deg} transform={`rotate(${deg}) translate(0, -20.6)`}>
+                  <circle
+                    cx="0"
+                    cy="0"
+                    r="2.1"
+                    fill="rgba(7, 6, 12, 0.96)"
+                    stroke={idx === 0 ? highlightColor : accentBright}
+                    strokeWidth="0.95"
+                  />
+                  <circle cx="0" cy="0" r="0.7" fill={highlightColor} />
+                </g>
+              ))}
+            </>
+          )}
         </g>
 
-        {/* Layer 4: Central Philosopher's Stone Core (Counter-Clockwise) */}
+        {/* Layer 4: Center Core */}
         <g
           ref={coreCrossRef}
-          className={isAnimating ? 'arcane-sigil-spin-core-ccw' : undefined}
+          className={isAnimating && styleId !== 'minimalistic' ? 'arcane-sigil-spin-core-ccw' : undefined}
           style={RADIAL_ORIGIN_STYLE}
         >
           {customLogoUrl ? (
@@ -426,6 +787,78 @@ export const ArcaneInnerHubSigil: React.FC<ArcaneInnerHubSigilProps> = ({
                 stroke={accentBright}
                 strokeWidth="1.05"
               />
+            </>
+          ) : styleId === 'minimalistic' ? (
+            <>
+              <circle
+                cx="0"
+                cy="0"
+                r="6.2"
+                fill={hexToRgba(accentColor, 0.22)}
+                stroke={accentBright}
+                strokeWidth="1.0"
+              />
+              <circle cx="0" cy="0" r="1.9" fill={highlightColor} />
+            </>
+          ) : styleId === 'soulslike' ? (
+            <>
+              <polygon
+                points="0,-10.5 3.2,-3.2 10.5,0 3.2,3.2 0,10.5 -3.2,3.2 -10.5,0 -3.2,-3.2"
+                fill="none"
+                stroke={primaryStroke}
+                strokeWidth="0.95"
+                strokeOpacity="0.88"
+              />
+              <circle
+                cx="0"
+                cy="0"
+                r="4.6"
+                fill={hexToRgba(accentColor, 0.34)}
+                stroke={accentBright}
+                strokeWidth="1.05"
+              />
+              <circle cx="0" cy="0" r="1.8" fill={highlightColor} />
+            </>
+          ) : styleId === 'steampunk' ? (
+            <>
+              <circle
+                cx="0"
+                cy="0"
+                r="8.8"
+                fill={hexToRgba(accentColor, 0.22)}
+                stroke={primaryStroke}
+                strokeWidth="1.05"
+              />
+              <path
+                d="M -8.8 0 L -3.6 0 M 3.6 0 L 8.8 0 M 0 -8.8 L 0 -3.6 M 0 3.6 L 0 8.8"
+                stroke={accentBright}
+                strokeWidth="1.15"
+              />
+              <circle
+                cx="0"
+                cy="0"
+                r="3.2"
+                fill="rgba(8, 6, 10, 0.96)"
+                stroke={highlightColor}
+                strokeWidth="1.0"
+              />
+              <circle cx="0" cy="0" r="1.1" fill={highlightColor} />
+            </>
+          ) : styleId === 'futuristic' ? (
+            <>
+              <polygon
+                points="0,-9.5 8.2,-4.75 8.2,4.75 0,9.5 -8.2,4.75 -8.2,-4.75"
+                fill={hexToRgba(accentColor, 0.18)}
+                stroke={accentBright}
+                strokeWidth="1.0"
+              />
+              <path
+                d="M -12.5 0 L -5 0 M 5 0 L 12.5 0 M 0 -12.5 L 0 -5 M 0 5 L 0 12.5"
+                stroke={highlightColor}
+                strokeWidth="0.95"
+                strokeLinecap="round"
+              />
+              <circle cx="0" cy="0" r="2.0" fill={highlightColor} />
             </>
           ) : (
             <>
@@ -457,7 +890,6 @@ export const ArcaneInnerHubSigil: React.FC<ArcaneInnerHubSigilProps> = ({
                 stroke={accentBright}
                 strokeWidth="1.05"
               />
-              {/* Radiant 4-point Core Cross */}
               <path
                 d="M -11.5 0 L -5.5 0 M 5.5 0 L 11.5 0 M 0 -11.5 L 0 -5.5 M 0 5.5 L 0 11.5"
                 stroke={highlightColor}

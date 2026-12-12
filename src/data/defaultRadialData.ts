@@ -130,6 +130,7 @@ Q4 2026,310500,34100,94.8%,28
 
 export const DEFAULT_SETTINGS: RadialSettings = {
   theme: 'solar_grimoire',
+  wheelStyle: 'arcana',
   outerRadius: 142,
   innerRadius: 48,
   centerDeadzone: 32,

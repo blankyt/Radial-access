@@ -24,6 +24,13 @@ export type RadialTheme =
   | 'abyssal_leviathan'
   | 'imperial_jade';
 
+export type RadialWheelStyle =
+  | 'arcana'
+  | 'minimalistic'
+  | 'soulslike'
+  | 'steampunk'
+  | 'futuristic';
+
 export type ActivationTrigger =
   | 'middle_click'
   | 'right_click'
@@ -85,6 +92,7 @@ export interface UserFile {
 
 export interface RadialSettings {
   theme: RadialTheme;
+  wheelStyle?: RadialWheelStyle;
   outerRadius: number; // e.g. 175
   innerRadius: number; // e.g. 60
   centerDeadzone: number; // e.g. 42
